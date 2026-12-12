@@ -32,6 +32,7 @@ export interface TrackerState {
   autoApplyUpgrades: boolean;
   autoSyncRebirthScreen: boolean;
   selectedMonitor: number;
+  scannerPresetVersion?: number;
 }
 
 const STORAGE_KEY = 'droid-tycoon-hud-state-v1';
@@ -97,11 +98,12 @@ export function createInitialState(): TrackerState {
     detectionLog: [],
     overlayOpacity: 0.92,
     autoScanEnabled: false,
-    scanIntervalMs: 1200,
+    scanIntervalMs: 300,
     autoApplyCardAdds: true,
     autoApplyUpgrades: true,
     autoSyncRebirthScreen: true,
-    selectedMonitor: 0,
+    selectedMonitor: -1,
+    scannerPresetVersion: 2,
   };
 }
 
@@ -126,10 +128,20 @@ export function useTrackerStore() {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as Partial<TrackerState>;
+        const needsPresetMigrate = (parsed.scannerPresetVersion ?? 1) < 2;
         return {
           ...initial,
           ...parsed,
           superRebirth: { ...DEFAULT_SUPER_REBIRTH, ...(parsed.superRebirth ?? {}) },
+          scanIntervalMs:
+            needsPresetMigrate && parsed.scanIntervalMs === 1200
+              ? 300
+              : (parsed.scanIntervalMs ?? initial.scanIntervalMs),
+          selectedMonitor:
+            needsPresetMigrate && parsed.selectedMonitor === 0
+              ? -1
+              : (parsed.selectedMonitor ?? initial.selectedMonitor),
+          scannerPresetVersion: 2,
         };
       }
     } catch {
@@ -152,10 +164,20 @@ export function useTrackerStore() {
       if (!active) return;
       if (saved && typeof saved === 'object') {
         const parsed = saved as Partial<TrackerState>;
+        const needsPresetMigrate = (parsed.scannerPresetVersion ?? 1) < 2;
         setState((prev) => ({
           ...prev,
           ...parsed,
           superRebirth: { ...prev.superRebirth, ...(parsed.superRebirth ?? {}) },
+          scanIntervalMs:
+            needsPresetMigrate && parsed.scanIntervalMs === 1200
+              ? 300
+              : (parsed.scanIntervalMs ?? prev.scanIntervalMs),
+          selectedMonitor:
+            needsPresetMigrate && parsed.selectedMonitor === 0
+              ? -1
+              : (parsed.selectedMonitor ?? prev.selectedMonitor),
+          scannerPresetVersion: 2,
         }));
       }
       setHydratedFromElectron(true);

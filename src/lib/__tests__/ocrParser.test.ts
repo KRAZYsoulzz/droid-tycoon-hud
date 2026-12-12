@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { matchDroidName, parseScannerFrame } from '../ocrParser';
+import { extractVariantFromLines, matchDroidName, parseScannerFrame } from '../ocrParser';
 
 describe('ocrParser', () => {
   it('fuzzy-matches OCR artifacts for BB-8 and J09-4MN', () => {
@@ -109,5 +109,39 @@ describe('ocrParser', () => {
       expect(res.modal.requiredRarity).toBe('LEGENDARY');
       expect(res.modal.novaReward).toBe(2);
     }
+  });
+
+  it('fuzzy-matches Kyber and noisy variant OCR tokens and never defaults unclear Droid Card tier to BASE', () => {
+    expect(extractVariantFromLines(['KY8ER EPIC'])).toBe('KYBER');
+    expect(extractVariantFromLines(['KVBER'])).toBe('KYBER');
+    expect(extractVariantFromLines(['BLUE KYBER EPIC'])).toBe('KYBER');
+    expect(extractVariantFromLines(['RAlNBOW'])).toBe('RAINBOW');
+    expect(extractVariantFromLines(['BE5KAR'])).toBe('BESKAR');
+    expect(extractVariantFromLines(['GALACT1C'])).toBe('GALACTIC');
+    expect(matchDroidName(['SENTRI'])).toBe('SEN-TRI');
+    expect(matchDroidName(['SEN-TRI'])).toBe('SEN-TRI');
+
+    const unclearCard = parseScannerFrame({
+      ok: true,
+      rois: {
+        droid_card_name: ['SEN-TRI'],
+        droid_card_meta: ['EPIC', 'LOUNGE 3/9', 'WORK 11/18'],
+        droid_card_actions: ['WORK 11/18', 'LOUNGE 3/9'],
+      },
+    });
+    expect(unclearCard.modal?.kind).toBe('droid_card');
+    if (unclearCard.modal?.kind === 'droid_card') {
+      expect(unclearCard.modal.droidId).toBe('SEN-TRI');
+      expect(unclearCard.modal.variant).toBeNull();
+    }
+
+    const hudRb = parseScannerFrame({
+      ok: true,
+      rois: {
+        hud_rebirth: ['RANK 9'],
+        hud_numbers: ['218.83B', '17.73K', '3.13K'],
+      },
+    });
+    expect(hudRb.hud.rebirthLevel).toBe(9);
   });
 });

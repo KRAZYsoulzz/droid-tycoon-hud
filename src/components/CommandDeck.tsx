@@ -1294,7 +1294,10 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
                       }
                       className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-100"
                     >
-                      {(monitors.length > 0 ? monitors : [{ index: 0, label: 'Primary Display' }]).map((m) => (
+                      {(monitors.length > 0
+                        ? monitors
+                        : [{ index: -1, label: 'Auto (Follow HUD Window)' }]
+                      ).map((m) => (
                         <option key={m.index} value={m.index}>
                           {m.label}
                         </option>
@@ -1311,9 +1314,10 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
                       }
                       className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-100"
                     >
-                      <option value={800}>Fast (0.8s)</option>
-                      <option value={1200}>Balanced (1.2s)</option>
-                      <option value={2000}>Eco (2.0s)</option>
+                      <option value={300}>Turbo (0.3s)</option>
+                      <option value={500}>Fast (0.5s)</option>
+                      <option value={800}>Balanced (0.8s)</option>
+                      <option value={1500}>Eco (1.5s)</option>
                     </select>
                   </div>
 

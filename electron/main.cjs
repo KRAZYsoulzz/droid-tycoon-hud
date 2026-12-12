@@ -236,8 +236,26 @@ ipcMain.handle('window:set-always-on-top', (_, enabled) => {
 ipcMain.handle('window:minimize', () => mainWindow?.minimize());
 ipcMain.handle('window:close', () => app.quit());
 
-ipcMain.handle('scanner:scan-screen', async (_, monitorIndex = 0) => {
-  return sendScannerCommand({ cmd: 'scan_screen', monitorIndex });
+ipcMain.handle('scanner:scan-screen', async (_, monitorIndex = -1) => {
+  const displays = screen.getAllDisplays();
+  let targetDisplay = screen.getPrimaryDisplay();
+  if (monitorIndex === -1 && mainWindow && !mainWindow.isDestroyed()) {
+    targetDisplay = screen.getDisplayMatching(mainWindow.getBounds());
+  } else if (monitorIndex >= 0 && monitorIndex < displays.length) {
+    targetDisplay = displays[monitorIndex];
+  }
+
+  let bounds = targetDisplay.bounds;
+  try {
+    if (typeof screen.dipToScreenRect === 'function') {
+      bounds = screen.dipToScreenRect(null, targetDisplay.bounds);
+    }
+  } catch {
+    // fallback to logical bounds
+  }
+
+  const resolvedIdx = Math.max(0, displays.findIndex((d) => d.id === targetDisplay.id));
+  return sendScannerCommand({ cmd: 'scan_screen', monitorIndex: resolvedIdx, bounds });
 });
 
 ipcMain.handle('scanner:scan-file', async (_, filePath) => {
@@ -255,13 +273,23 @@ ipcMain.handle('scanner:pick-file', async () => {
 });
 
 ipcMain.handle('scanner:monitors', () => {
-  return screen.getAllDisplays().map((d, idx) => ({
+  const actual = screen.getAllDisplays().map((d, idx) => ({
     index: idx,
     id: d.id,
-    label: `Display ${idx + 1} (${d.size.width}x${d.size.height})`,
+    label: `Display ${idx + 1} (${d.size.width}x${d.size.height})${d.id === screen.getPrimaryDisplay().id ? ' [Primary]' : ''}`,
     bounds: d.bounds,
     primary: d.id === screen.getPrimaryDisplay().id,
   }));
+  return [
+    {
+      index: -1,
+      id: -1,
+      label: 'Auto (Follow HUD Window)',
+      bounds: null,
+      primary: false,
+    },
+    ...actual,
+  ];
 });
 
 app.whenReady().then(() => {

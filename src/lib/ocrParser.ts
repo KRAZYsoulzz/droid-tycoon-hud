@@ -1,8 +1,9 @@
 import { GAME_DATA, getNextVariant, normalizeVariantToken } from '../data';
-import type { CycleId, RarityId, VariantId } from '../types/game';
+import type { CycleId, KyberColor, RarityId, VariantId } from '../types/game';
 
 export interface OcrScanOutput {
   ok: boolean;
+  screenKind?: string;
   width?: number;
   height?: number;
   elapsedMs?: number;
@@ -24,7 +25,8 @@ export interface ParsedUpgradeModal {
 export interface ParsedDroidCard {
   kind: 'droid_card';
   droidId: string;
-  variant: VariantId;
+  variant: VariantId | null;
+  kyberColor?: KyberColor;
   rarity: RarityId | null;
   workUsed?: number;
   workMax?: number;
@@ -42,6 +44,7 @@ export interface ParsedHudUpdate {
   creditsText?: string;
   upgradeChipsText?: string;
   kyberCrystalsText?: string;
+  rebirthLevel?: number;
   companions: string[];
 }
 
@@ -100,6 +103,7 @@ DROID_STRIPPED_MAP.set('JO94MN', 'J09-4MN');
 DROID_STRIPPED_MAP.set('094MN', 'J09-4MN');
 DROID_STRIPPED_MAP.set('094M', 'J09-4MN');
 DROID_STRIPPED_MAP.set('RIV3T', 'RIV-3T');
+DROID_STRIPPED_MAP.set('SENTRI', 'SEN-TRI');
 
 function levenshtein(a: string, b: string): number {
   const m = a.length;
@@ -169,6 +173,62 @@ export function matchDroidName(input: string | string[]): string | null {
   return bestId;
 }
 
+const VARIANT_KEYWORDS: Array<[string, VariantId]> = [
+  ['SCOURGE', 'SCOURGE'],
+  ['KYBER', 'KYBER'],
+  ['STELLAR', 'STELLAR'],
+  ['GALACTIC', 'GALACTIC'],
+  ['BESKAR', 'BESKAR'],
+  ['RAINBOW', 'RAINBOW'],
+  ['DIAMOND', 'DIAMOND'],
+  ['GOLD', 'GOLD'],
+  ['DEFAULT', 'BASE'],
+  ['BASE', 'BASE'],
+];
+
+const VARIANT_OCR_ALIASES: Record<string, VariantId> = {
+  KVBER: 'KYBER',
+  KYBR: 'KYBER',
+  KIBER: 'KYBER',
+  KYBFR: 'KYBER',
+  KY8ER: 'KYBER',
+  KVBFR: 'KYBER',
+  RAIN8OW: 'RAINBOW',
+  RA1NBOW: 'RAINBOW',
+  D1AMOND: 'DIAMOND',
+  DIAM0ND: 'DIAMOND',
+  BE5KAR: 'BESKAR',
+  B3SKAR: 'BESKAR',
+  GALACT1C: 'GALACTIC',
+  G4LACTIC: 'GALACTIC',
+  ST3LLAR: 'STELLAR',
+  DEFAUIT: 'BASE',
+  DEFAUT: 'BASE',
+  OEFAULT: 'BASE',
+  G0LD: 'GOLD',
+};
+
+function normalizeVariantOcrToken(word: string): string {
+  return word
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '')
+    .replace(/0/g, 'O')
+    .replace(/8/g, 'B')
+    .replace(/5/g, 'S')
+    .replace(/1/g, 'I')
+    .replace(/3/g, 'E')
+    .replace(/4/g, 'A');
+}
+
+export function extractKyberColorFromLines(lines: string[]): KyberColor | undefined {
+  const upper = lines.join(' ').toUpperCase();
+  if (/\bGREEN\b/.test(upper)) return 'GREEN';
+  if (/\bBLUE\b/.test(upper)) return 'BLUE';
+  if (/\bPURPLE\b/.test(upper)) return 'PURPLE';
+  if (/\bYELLOW\b/.test(upper)) return 'YELLOW';
+  return undefined;
+}
+
 export function extractVariantFromLines(lines: string[]): VariantId | null {
   const upper = lines.join(' ').toUpperCase();
   const checks: Array<[RegExp, VariantId]> = [
@@ -186,10 +246,29 @@ export function extractVariantFromLines(lines: string[]): VariantId | null {
     if (re.test(upper)) return variant;
   }
 
-  // Fuzzy single-word check
-  for (const word of upper.split(/\s+/)) {
-    const norm = normalizeVariantToken(word);
+  // Token-level normalization + alias + fuzzy Levenshtein match
+  const rawTokens = upper.split(/[\s|/\\,.;:]+/).filter(Boolean);
+  for (const raw of rawTokens) {
+    const cleanRaw = raw.replace(/[^A-Z0-9]/g, '');
+    if (VARIANT_OCR_ALIASES[cleanRaw]) return VARIANT_OCR_ALIASES[cleanRaw];
+
+    const norm = normalizeVariantToken(cleanRaw);
     if (norm) return norm;
+
+    const ocrNorm = normalizeVariantOcrToken(raw);
+    if (!ocrNorm || ocrNorm.length < 4) continue;
+    if (VARIANT_OCR_ALIASES[ocrNorm]) return VARIANT_OCR_ALIASES[ocrNorm];
+
+    const normFromOcr = normalizeVariantToken(ocrNorm);
+    if (normFromOcr) return normFromOcr;
+
+    for (const [kw, variant] of VARIANT_KEYWORDS) {
+      if (kw.length < 5) continue;
+      if (Math.abs(ocrNorm.length - kw.length) > 2) continue;
+      const dist = levenshtein(ocrNorm, kw);
+      const maxDist = kw.length >= 7 ? 2 : 1;
+      if (dist <= maxDist) return variant;
+    }
   }
   return null;
 }
@@ -231,10 +310,14 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
   const upgradeCost = [...(rois.upgrade_cost ?? []), ...(rois.upgrade_cost_raw ?? [])];
 
   const cardName = rois.droid_card_name ?? [];
+  const cardNameRaw = rois.droid_card_name_raw ?? [];
+  const cardTierRaw = rois.droid_card_tier_raw ?? [];
+  const cardTierAdaptive = rois.droid_card_tier_adaptive ?? [];
   const cardMeta = rois.droid_card_meta ?? [];
   const cardActions = rois.droid_card_actions ?? [];
 
-  const hudLines = [...(rois.hud_bottom_left ?? []), ...(rois.hud_numbers ?? [])];
+  const hudLines = [...(rois.hud_numbers ?? []), ...(rois.hud_bottom_left ?? [])];
+  const hudRebirthLines = rois.hud_rebirth ?? [];
   const feedLines = [...(rois.sandcrawler_feed ?? []), ...(rois.sandcrawler_raw ?? [])];
 
   const rebirthHeader = rois.rebirth_header ?? [];
@@ -377,7 +460,8 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
 
   // 3. Check Droid Card Modal
   if (!modal) {
-    const cardTextUpper = [...cardMeta, ...cardActions].join(' ').toUpperCase();
+    const cardAllMeta = [...cardTierRaw, ...cardTierAdaptive, ...cardMeta];
+    const cardTextUpper = [...cardAllMeta, ...cardActions].join(' ').toUpperCase();
     const looksLikeCard =
       cardTextUpper.includes('LOUNGE') ||
       cardTextUpper.includes('WORK') ||
@@ -390,24 +474,30 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
       cardTextUpper.includes('BATTLE');
 
     if (looksLikeCard) {
-      const matchedName = matchDroidName(cardName) || matchDroidName(cardMeta);
+      const matchedName =
+        matchDroidName(cardName) || matchDroidName(cardNameRaw) || matchDroidName(cardMeta);
       if (matchedName) {
-        const variant = extractVariantFromLines(cardMeta) ?? 'BASE';
-        const rarity = extractRarityFromLines(cardMeta) ?? GAME_DATA.droids[matchedName]?.rarity ?? null;
-        const workFrac = parseSlotFraction(cardActions, 'WORK') || parseSlotFraction([...cardActions, ...upgradeHeader], '');
+        const variant = extractVariantFromLines(cardAllMeta);
+        const kyberColor = variant === 'KYBER' ? extractKyberColorFromLines(cardAllMeta) : undefined;
+        const rarity =
+          extractRarityFromLines(cardAllMeta) ?? GAME_DATA.droids[matchedName]?.rarity ?? null;
+        const workFrac =
+          parseSlotFraction(cardActions, 'WORK') ||
+          parseSlotFraction([...cardActions, ...upgradeHeader], '');
         const loungeFrac = parseSlotFraction(cardActions, 'LOUNGE');
 
         modal = {
           kind: 'droid_card',
           droidId: matchedName,
           variant,
+          ...(kyberColor ? { kyberColor } : {}),
           rarity,
           workUsed: workFrac?.[0],
           workMax: workFrac?.[1],
           loungeUsed: loungeFrac?.[0],
           loungeMax: loungeFrac?.[1],
         };
-        rawSummary.push(`Droid Card: ${matchedName} [${variant}]`);
+        rawSummary.push(`Droid Card: ${matchedName} [${variant ?? 'TIER_UNCLEAR'}]`);
       }
     }
   }
@@ -423,6 +513,28 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
     if (bigNumMatches[1]) hud.upgradeChipsText = bigNumMatches[1];
     if (bigNumMatches[2]) hud.kyberCrystalsText = bigNumMatches[2];
     rawSummary.push(`HUD: ${bigNumMatches.join(' | ')}`);
+  }
+
+  if (hudRebirthLines.length > 0) {
+    const rbJoined = hudRebirthLines
+      .join(' ')
+      .toUpperCase()
+      .replace(/\bRANK\s+([A-Z0-9]{1,2})/g, (_, d: string) => {
+        const fixed = d
+          .replace(/[ILT]/g, '1')
+          .replace(/(?<=[1-5])[OQ]/g, '0')
+          .replace(/S/g, '5')
+          .replace(/B/g, '8');
+        return `RANK ${fixed}`;
+      });
+    const rbMatch = rbJoined.match(/RANK\s*(\d{1,2})\b/) ?? rbJoined.match(/\b(\d{1,2})\b/);
+    if (rbMatch) {
+      const n = Number(rbMatch[1]);
+      if (n >= 1 && n <= 50) {
+        hud.rebirthLevel = n;
+        rawSummary.push(`HUD RB ${n}`);
+      }
+    }
   }
 
   for (const line of hudLines) {

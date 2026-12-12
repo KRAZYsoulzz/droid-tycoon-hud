@@ -47,6 +47,7 @@ export function App() {
   const lastCardKeyRef = useRef<string | null>(null);
   const lastRebirthKeyRef = useRef<string | null>(null);
   const lastSuperKeyRef = useRef<string | null>(null);
+  const pendingHudRbRef = useRef<{ value: number; count: number } | null>(null);
   const pendingUpgradeRef = useRef<{ droidId: string; fromVariant: VariantId; toVariant: VariantId } | null>(null);
   const scanInFlightRef = useRef(false);
 
@@ -95,13 +96,39 @@ export function App() {
       const parsed = parseScannerFrame(res);
 
       // Update live HUD numbers if found
-      if (parsed.hud.creditsText || parsed.hud.upgradeChipsText || parsed.hud.companions.length > 0) {
+      if (
+        parsed.hud.creditsText ||
+        parsed.hud.upgradeChipsText ||
+        parsed.hud.kyberCrystalsText ||
+        parsed.hud.companions.length > 0
+      ) {
         updateTelemetry({
           ...(parsed.hud.creditsText ? { creditsText: parsed.hud.creditsText } : {}),
           ...(parsed.hud.upgradeChipsText ? { upgradeChipsText: parsed.hud.upgradeChipsText } : {}),
           ...(parsed.hud.kyberCrystalsText ? { kyberCrystalsText: parsed.hud.kyberCrystalsText } : {}),
           ...(parsed.hud.companions.length > 0 ? { companions: parsed.hud.companions } : {}),
         });
+      }
+
+      if (typeof parsed.hud.rebirthLevel === 'number') {
+        const detectedRb = parsed.hud.rebirthLevel;
+        if (isManual) {
+          pendingHudRbRef.current = { value: detectedRb, count: 2 };
+          if (detectedRb !== state.currentRebirth) {
+            setCurrentRebirth(detectedRb);
+          }
+        } else if (pendingHudRbRef.current?.value === detectedRb) {
+          pendingHudRbRef.current.count += 1;
+          if (pendingHudRbRef.current.count >= 2 && detectedRb !== state.currentRebirth) {
+            setCurrentRebirth(detectedRb);
+            pushDetection({
+              type: 'hud',
+              summary: `HUD Rebirth Sync: RB ${detectedRb}`,
+            });
+          }
+        } else {
+          pendingHudRbRef.current = { value: detectedRb, count: 1 };
+        }
       }
 
       // Sandcrawler spawn alerts
@@ -223,7 +250,7 @@ export function App() {
 
         if (parsed.modal?.kind === 'droid_card') {
           const card = parsed.modal;
-          const cardKey = `${card.droidId}:${card.variant}`;
+          const cardKey = `${card.droidId}:${card.variant ?? 'UNCLEAR'}`;
 
           if (typeof card.workUsed === 'number' && typeof card.workMax === 'number') {
             updateTelemetry({ workSlotsUsed: card.workUsed, workSlotsMax: card.workMax });
@@ -232,13 +259,21 @@ export function App() {
             updateTelemetry({ loungeSlotsUsed: card.loungeUsed, loungeSlotsMax: card.loungeMax });
           }
 
-          if (cardKey !== lastCardKeyRef.current || isManual) {
+          if (card.variant === null) {
+            if (isManual) {
+              pushDetection({
+                type: 'droid_card',
+                summary: `Detected ${card.droidId} — tier unclear, hold card briefly`,
+                rawLines: parsed.rawSummary,
+              });
+            }
+          } else if (cardKey !== lastCardKeyRef.current || isManual) {
             lastCardKeyRef.current = cardKey;
             const alreadyInBase = state.inventory.some(
               (i) => i.droidId === card.droidId && i.variant === card.variant
             );
             if (state.autoApplyCardAdds && !alreadyInBase) {
-              addDroid(card.droidId, card.variant, 'work', 'ocr-card');
+              addDroid(card.droidId, card.variant, 'work', 'ocr-card', card.kyberColor);
               pushDetection({
                 type: 'droid_card',
                 summary: `Added from Card: ${card.droidId} [${card.variant}]`,
@@ -367,7 +402,7 @@ export function App() {
     if (!state.autoScanEnabled) return;
     const timer = setInterval(() => {
       runLiveScan(false);
-    }, Math.max(500, state.scanIntervalMs));
+    }, Math.max(250, state.scanIntervalMs));
     return () => clearInterval(timer);
   }, [runLiveScan, state.autoScanEnabled, state.scanIntervalMs]);
 
