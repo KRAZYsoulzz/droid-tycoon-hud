@@ -100,14 +100,14 @@ export function createInitialState(): TrackerState {
     detectionLog: [],
     overlayOpacity: 0.92,
     autoScanEnabled: false,
-    scanIntervalMs: 300,
+    scanIntervalMs: 120,
     autoApplyCardAdds: true,
     autoApplyUpgrades: true,
     autoRemoveSold: true,
     autoSyncRebirthScreen: true,
     visitingMode: false,
     selectedMonitor: -1,
-    scannerPresetVersion: 2,
+    scannerPresetVersion: 3,
   };
 }
 
@@ -132,21 +132,21 @@ export function useTrackerStore() {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as Partial<TrackerState>;
-        const needsPresetMigrate = (parsed.scannerPresetVersion ?? 1) < 2;
+        const needsPresetMigrate = (parsed.scannerPresetVersion ?? 1) < 3;
         return {
           ...initial,
           ...parsed,
           advisorOptions: { ...DEFAULT_ADVISOR_OPTIONS, ...(parsed.advisorOptions ?? {}) },
           superRebirth: { ...DEFAULT_SUPER_REBIRTH, ...(parsed.superRebirth ?? {}) },
           scanIntervalMs:
-            needsPresetMigrate && parsed.scanIntervalMs === 1200
-              ? 300
+            needsPresetMigrate && (parsed.scanIntervalMs === 1200 || parsed.scanIntervalMs === 300)
+              ? 120
               : (parsed.scanIntervalMs ?? initial.scanIntervalMs),
           selectedMonitor:
             needsPresetMigrate && parsed.selectedMonitor === 0
               ? -1
               : (parsed.selectedMonitor ?? initial.selectedMonitor),
-          scannerPresetVersion: 2,
+          scannerPresetVersion: 3,
         };
       }
     } catch {
@@ -169,21 +169,21 @@ export function useTrackerStore() {
       if (!active) return;
       if (saved && typeof saved === 'object') {
         const parsed = saved as Partial<TrackerState>;
-        const needsPresetMigrate = (parsed.scannerPresetVersion ?? 1) < 2;
+        const needsPresetMigrate = (parsed.scannerPresetVersion ?? 1) < 3;
         setState((prev) => ({
           ...prev,
           ...parsed,
           advisorOptions: { ...DEFAULT_ADVISOR_OPTIONS, ...prev.advisorOptions, ...(parsed.advisorOptions ?? {}) },
           superRebirth: { ...prev.superRebirth, ...(parsed.superRebirth ?? {}) },
           scanIntervalMs:
-            needsPresetMigrate && parsed.scanIntervalMs === 1200
-              ? 300
+            needsPresetMigrate && (parsed.scanIntervalMs === 1200 || parsed.scanIntervalMs === 300)
+              ? 120
               : (parsed.scanIntervalMs ?? prev.scanIntervalMs),
           selectedMonitor:
             needsPresetMigrate && parsed.selectedMonitor === 0
               ? -1
               : (parsed.selectedMonitor ?? prev.selectedMonitor),
-          scannerPresetVersion: 2,
+          scannerPresetVersion: 3,
         }));
       }
       setHydratedFromElectron(true);

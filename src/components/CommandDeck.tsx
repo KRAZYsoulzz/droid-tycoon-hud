@@ -1577,10 +1577,10 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
                       }
                       className="rounded-md border border-white/[0.10] bg-[#0D1016] px-2.5 py-1.5 text-xs text-slate-100 outline-none"
                     >
-                      <option value={300}>Turbo (0.3s)</option>
-                      <option value={500}>Fast (0.5s)</option>
-                      <option value={800}>Balanced (0.8s)</option>
-                      <option value={1500}>Eco (1.5s)</option>
+                      <option value={120}>Hyper (~8 FPS)</option>
+                      <option value={160}>Fast (~6 FPS)</option>
+                      <option value={300}>Turbo (3 FPS)</option>
+                      <option value={500}>Balanced (2 FPS)</option>
                     </select>
                   </div>
 

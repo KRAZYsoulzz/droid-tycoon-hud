@@ -653,7 +653,7 @@ export function App() {
     if (!state.autoScanEnabled) return;
     const timer = setInterval(() => {
       runLiveScan(false);
-    }, Math.max(250, state.scanIntervalMs));
+    }, Math.max(100, state.scanIntervalMs));
     return () => clearInterval(timer);
   }, [runLiveScan, state.autoScanEnabled, state.scanIntervalMs]);
 
