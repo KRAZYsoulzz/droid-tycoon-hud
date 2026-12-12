@@ -518,9 +518,8 @@ export function App() {
           lastViewedCardRef.current && Date.now() - lastViewedCardRef.current.seenAt < 45_000
             ? lastViewedCardRef.current
             : null;
-        const targetDroidId = sold.droidId ?? recentCard?.droidId ?? null;
-        const targetVariant =
-          sold.variant ?? (recentCard && recentCard.droidId === targetDroidId ? recentCard.variant : null);
+        const targetDroidId = recentCard?.droidId ?? sold.droidId ?? null;
+        const targetVariant = recentCard?.variant ?? sold.variant ?? null;
 
         if (isManual && targetDroidId && state.autoRemoveSold) {
           const match = findBestSellMatch(targetDroidId, targetVariant);
