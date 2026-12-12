@@ -59,11 +59,11 @@ public static class FastOcrHelper {
             int srbDark    = countBox(0.05, 0.10, 0.95, 0.90, (r, g, b) => r < 30 && g < 20 && b < 45);
             int srbPurple  = countBox(0.02, 0.02, 0.98, 0.12, (r, g, b) => r > 60 && b > 120 && g < 70);
 
-            if (srbDark >= 240 && srbPurple >= 3 && cardYellow < 20 && cardActionBtns < 25 && cardCloseGray < 35) {
+            if (srbDark >= 240 && srbPurple >= 3 && cardYellow < 18 && cardActionBtns < 20 && cardCloseGray < 25) {
                 return "super_rebirth_modal";
             }
 
-            if (cardDark >= 75 && (cardYellow >= 20 || cardActionBtns >= 25 || cardCyan >= 6 || cardCloseGray >= 35)) {
+            if (cardDark >= 45 && (cardYellow >= 18 || cardActionBtns >= 20 || cardCyan >= 5 || cardCloseGray >= 25)) {
                 return "droid_card";
             }
 
@@ -502,24 +502,29 @@ function Invoke-RoiMap {
 }
 
 function Analyze-Bitmap {
-    param([System.Drawing.Bitmap]$Bitmap)
+    param(
+        [System.Drawing.Bitmap]$Bitmap,
+        [bool]$ForceCardCheck = $false
+    )
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
 
     $screenKind = [FastOcrHelper]::DetectScreenKind($Bitmap)
     $results = @{}
     $badges = @{}
 
+    $cardRois = @{
+        droid_card_name          = @{ rx = 0.06; ry = 0.22; rw = 0.39; rh = 0.18; scale = 2.2; filter = 'white_on_black_inv' }
+        droid_card_name_raw      = @{ rx = 0.06; ry = 0.22; rw = 0.39; rh = 0.18; scale = 2.0; filter = 'none' }
+        droid_card_tier_raw      = @{ rx = 0.10; ry = 0.31; rw = 0.35; rh = 0.14; scale = 2.4; filter = 'none' }
+        droid_card_tier_adaptive = @{ rx = 0.10; ry = 0.31; rw = 0.35; rh = 0.14; scale = 2.5; filter = 'adaptive_bright_inv' }
+        droid_card_income        = @{ rx = 0.10; ry = 0.50; rw = 0.26; rh = 0.16; scale = 2.6; filter = 'white_on_black_inv' }
+        droid_card_meta          = @{ rx = 0.10; ry = 0.32; rw = 0.35; rh = 0.36; scale = 2.0; filter = 'none' }
+        droid_card_actions       = @{ rx = 0.43; ry = 0.18; rw = 0.39; rh = 0.62; scale = 1.8; filter = 'none' }
+    }
+
     switch ($screenKind) {
         'droid_card' {
-            $rois = @{
-                droid_card_name          = @{ rx = 0.06; ry = 0.22; rw = 0.39; rh = 0.18; scale = 2.2; filter = 'white_on_black_inv' }
-                droid_card_name_raw      = @{ rx = 0.06; ry = 0.22; rw = 0.39; rh = 0.18; scale = 2.0; filter = 'none' }
-                droid_card_tier_raw      = @{ rx = 0.10; ry = 0.31; rw = 0.35; rh = 0.14; scale = 2.4; filter = 'none' }
-                droid_card_tier_adaptive = @{ rx = 0.10; ry = 0.31; rw = 0.35; rh = 0.14; scale = 2.5; filter = 'adaptive_bright_inv' }
-                droid_card_meta          = @{ rx = 0.10; ry = 0.32; rw = 0.35; rh = 0.36; scale = 2.0; filter = 'none' }
-                droid_card_actions       = @{ rx = 0.43; ry = 0.18; rw = 0.39; rh = 0.62; scale = 1.8; filter = 'none' }
-            }
-            Invoke-RoiMap -Bitmap $Bitmap -Rois $rois -Results $results
+            Invoke-RoiMap -Bitmap $Bitmap -Rois $cardRois -Results $results
         }
         'upgrade_modal' {
             $rois = @{
@@ -587,6 +592,9 @@ function Analyze-Bitmap {
                     }
                 }
             }
+            if ($ForceCardCheck) {
+                Invoke-RoiMap -Bitmap $Bitmap -Rois $cardRois -Results $results
+            }
         }
     }
 
@@ -620,7 +628,8 @@ while ($true) {
             }
             $bmp = [System.Drawing.Bitmap]::FromFile($req.path)
             try {
-                $out = Analyze-Bitmap -Bitmap $bmp
+                $forceCard = [bool]($req.forceCardCheck)
+                $out = Analyze-Bitmap -Bitmap $bmp -ForceCardCheck $forceCard
                 ($out | ConvertTo-Json -Compress -Depth 6)
             } finally {
                 $bmp.Dispose()
@@ -630,7 +639,8 @@ while ($true) {
             $monIdx = if ($null -ne $req.monitorIndex) { [int]$req.monitorIndex } else { 0 }
             $bmp = Capture-ScreenBitmap -MonitorIndex $monIdx -Bounds $req.bounds
             try {
-                $out = Analyze-Bitmap -Bitmap $bmp
+                $forceCard = [bool]($req.forceCardCheck)
+                $out = Analyze-Bitmap -Bitmap $bmp -ForceCardCheck $forceCard
                 ($out | ConvertTo-Json -Compress -Depth 6)
             } finally {
                 $bmp.Dispose()

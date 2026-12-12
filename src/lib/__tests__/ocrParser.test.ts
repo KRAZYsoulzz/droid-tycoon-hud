@@ -233,4 +233,72 @@ describe('ocrParser', () => {
     expect(res.hud.kyberCrystalsText).toBe('21');
     expect(res.hud.rebirthLevel).toBe(27);
   });
+
+  it('handles /5 income typos, bare droid_card_income crops (Stellar Legendary & Galactic Epic), and sellUpgradeChips fallback', () => {
+    // 1. /5 OCR typo on STRIKE-ORB Galactic Epic
+    const strikeSlash5 = parseScannerFrame({
+      ok: true,
+      screenKind: 'droid_card',
+      rois: {
+        droid_card_name: ['STRIKE-ORB'],
+        droid_card_meta: ['EPIC', '28.08K/5', 'Battle'],
+        droid_card_actions: ['WORK 30/33', 'SELL'],
+      },
+    });
+    expect(strikeSlash5.modal?.kind).toBe('droid_card');
+    if (strikeSlash5.modal?.kind === 'droid_card') {
+      expect(strikeSlash5.modal.droidId).toBe('STRIKE-ORB');
+      expect(strikeSlash5.modal.variant).toBe('GALACTIC');
+    }
+
+    // 2. Clipped /s in dedicated droid_card_income on AMP WALKER Galactic Epic
+    const ampClipped = parseScannerFrame({
+      ok: true,
+      screenKind: 'droid_card',
+      rois: {
+        droid_card_name: ['AMP WALKER'],
+        droid_card_income: ['29.64K'],
+        droid_card_meta: ['EPIC', 'Worker'],
+        droid_card_actions: ['WORK 30/33', 'SELL'],
+      },
+    });
+    expect(ampClipped.modal?.kind).toBe('droid_card');
+    if (ampClipped.modal?.kind === 'droid_card') {
+      expect(ampClipped.modal.droidId).toBe('AMP WALKER');
+      expect(ampClipped.modal.variant).toBe('GALACTIC');
+    }
+
+    // 3. Clipped /s in dedicated droid_card_income on CYCLO-GRAV Stellar Legendary
+    const cycloStellar = parseScannerFrame({
+      ok: true,
+      screenKind: 'droid_card',
+      rois: {
+        droid_card_name: ['CYCLO-GRAV'],
+        droid_card_income: ['189.00K'],
+        droid_card_meta: ['LEGENDARY', 'Battle'],
+        droid_card_actions: ['WORK 30/33', 'SELL'],
+      },
+    });
+    expect(cycloStellar.modal?.kind).toBe('droid_card');
+    if (cycloStellar.modal?.kind === 'droid_card') {
+      expect(cycloStellar.modal.droidId).toBe('CYCLO-GRAV');
+      expect(cycloStellar.modal.variant).toBe('STELLAR');
+    }
+
+    // 4. sellUpgradeChips fallback when tier text and income/s are both missing
+    const optiSellFallback = parseScannerFrame({
+      ok: true,
+      screenKind: 'droid_card',
+      rois: {
+        droid_card_name: ['OPTI-POD'],
+        droid_card_meta: ['EPIC', 'Worker'],
+        droid_card_actions: ['WORK 30/33', 'LOUNGE 5/11', 'SELL 1.07B 42'],
+      },
+    });
+    expect(optiSellFallback.modal?.kind).toBe('droid_card');
+    if (optiSellFallback.modal?.kind === 'droid_card') {
+      expect(optiSellFallback.modal.droidId).toBe('OPTI-POD');
+      expect(optiSellFallback.modal.variant).toBe('GALACTIC');
+    }
+  });
 });

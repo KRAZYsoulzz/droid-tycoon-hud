@@ -9,7 +9,7 @@ export interface DroidHudBridge {
   setAlwaysOnTop: (enabled: boolean) => Promise<void>;
   minimize: () => Promise<void>;
   close: () => Promise<void>;
-  scanScreen: (monitorIndex?: number) => Promise<OcrScanOutput>;
+  scanScreen: (monitorIndex?: number, forceCardCheck?: boolean) => Promise<OcrScanOutput>;
   scanFile: (filePath: string) => Promise<OcrScanOutput>;
   pickScreenshot: () => Promise<string | null>;
   getMonitors: () => Promise<Array<{ index: number; id: number; label: string; primary: boolean }>>;

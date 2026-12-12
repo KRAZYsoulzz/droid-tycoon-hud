@@ -350,9 +350,14 @@ export function App() {
               });
             }
           } else if (isManual && parsed.rawSummary.length === 0) {
+            const nonEmptyRois = Object.entries(res.rois ?? {})
+              .filter(([, lines]) => Array.isArray(lines) && lines.length > 0)
+              .slice(0, 4)
+              .map(([k, lines]) => `${k}: ${lines.join(' ')}`);
             pushDetection({
               type: 'hud',
-              summary: `Scanned (${res.elapsedMs ?? 0}ms) \u2022 No active Droid Card or Modal found`,
+              summary: `Scanned (${res.elapsedMs ?? 0}ms, ${res.screenKind ?? 'hud'}) \u2022 No active Droid Card or Modal found`,
+              ...(nonEmptyRois.length > 0 ? { rawLines: nonEmptyRois } : {}),
             });
           } else if (isManual && parsed.rawSummary.length > 0) {
             pushDetection({
@@ -398,7 +403,7 @@ export function App() {
       scanInFlightRef.current = true;
       setIsScanning(true);
       try {
-        const res = await window.droidHud.scanScreen(state.selectedMonitor);
+        const res = await window.droidHud.scanScreen(state.selectedMonitor, isManual);
         processScanResult(res, isManual);
       } finally {
         scanInFlightRef.current = false;

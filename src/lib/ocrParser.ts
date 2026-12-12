@@ -336,23 +336,73 @@ const SUFFIX_MULT: Record<string, number> = {
   QI: 1e18,
 };
 
-export function extractIncomeCandidates(lines: string[]): number[] {
+export function extractIncomeCandidates(
+  lines: string[],
+  dedicatedIncomeLines: string[] = []
+): number[] {
   const candidates = new Set<number>();
-  const joined = lines.join(' ');
-  const re = /(\d+(?:\.\d+)?)\s*(Qi|Qa|T|B|M|K)?\s*\/\s*s/gi;
-  for (const m of joined.matchAll(re)) {
-    const rawStr = m[1];
+  const addScaled = (rawStr: string, sufRaw?: string) => {
     const rawNum = Number(rawStr);
-    if (!Number.isFinite(rawNum) || rawNum <= 0) continue;
-    const suf = (m[2] ?? '').toUpperCase();
+    if (!Number.isFinite(rawNum) || rawNum <= 0) return;
+    const suf = (sufRaw ?? '').toUpperCase();
     const mult = suf ? SUFFIX_MULT[suf] ?? 1 : 1;
     candidates.add(rawNum * mult);
     // Recover dropped decimal point in WinRT OCR (e.g. "255.20K/s" -> "25520K/s", "1.29K/s" -> "129K/s")
     if (suf && !rawStr.includes('.') && rawNum >= 100) {
       candidates.add((rawNum / 100) * mult);
     }
+  };
+
+  const joined = lines.join(' ');
+  const reSlash = /(\d+(?:\.\d+)?)\s*(Qi|Qa|T|B|M|K)?\s*(?:\/|\\)\s*[s5](?![A-Za-z0-9])/gi;
+  for (const m of joined.matchAll(reSlash)) {
+    addScaled(m[1], m[2]);
+  }
+  const reCompact = /(\d+(?:\.\d+)?)\s*(Qi|Qa|T|B|M|K)\s*[s5](?![A-Za-z0-9])/gi;
+  for (const m of joined.matchAll(reCompact)) {
+    addScaled(m[1], m[2]);
+  }
+
+  if (dedicatedIncomeLines.length > 0) {
+    const dedJoined = dedicatedIncomeLines.join(' ');
+    const reBare = /(?<![A-Za-z0-9.])(\d+(?:\.\d+)?)\s*(Qi|Qa|T|B|M|K)(?![A-Za-z0-9])/gi;
+    for (const m of dedJoined.matchAll(reBare)) {
+      addScaled(m[1], m[2]);
+    }
+    const rePlain = /(?<![A-Za-z0-9./])(\d{1,5})(?![A-Za-z0-9./%])/g;
+    for (const m of dedJoined.matchAll(rePlain)) {
+      addScaled(m[1]);
+    }
   }
   return [...candidates];
+}
+
+export function inferVariantFromSellChips(
+  droidId: string,
+  actionLines: string[]
+): VariantId | null {
+  const droid = GAME_DATA.droids[droidId];
+  if (!droid?.sellUpgradeChips) return null;
+  const joined = actionLines.join(' ').toUpperCase();
+  if (!joined.includes('SELL')) return null;
+
+  // Strip fractions like 30/33, 5/11, 1/3, 2/2 before extracting standalone chip integers
+  const withoutFractions = joined.replace(/\d+\s*[/\\]\s*\d+/g, ' ');
+  const intMatches = [...withoutFractions.matchAll(/(?<![A-Za-z0-9.])(\d{1,4})(?![A-Za-z0-9.%])/g)].map(
+    (m) => Number(m[1])
+  );
+  if (intMatches.length === 0) return null;
+
+  const chipEntries = Object.entries(droid.sellUpgradeChips).filter(
+    ([, chips]) => typeof chips === 'number' && chips > 0
+  );
+  const hits = new Set<VariantId>();
+  for (const val of intMatches) {
+    for (const [v, chips] of chipEntries) {
+      if (chips === val) hits.add(v as VariantId);
+    }
+  }
+  return hits.size === 1 ? [...hits][0] : null;
 }
 
 function normalizeIncomeVariantKey(key: string): { variant: VariantId; kyberColor?: KyberColor } | null {
@@ -478,6 +528,7 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
   const cardNameRaw = rois.droid_card_name_raw ?? [];
   const cardTierRaw = rois.droid_card_tier_raw ?? [];
   const cardTierAdaptive = rois.droid_card_tier_adaptive ?? [];
+  const cardIncome = rois.droid_card_income ?? [];
   const cardMeta = rois.droid_card_meta ?? [];
   const cardActions = rois.droid_card_actions ?? [];
 
@@ -625,7 +676,7 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
 
   // 3. Check Droid Card Modal
   if (!modal) {
-    const cardAllMeta = [...cardTierRaw, ...cardTierAdaptive, ...cardMeta];
+    const cardAllMeta = [...cardTierRaw, ...cardTierAdaptive, ...cardIncome, ...cardMeta];
     const cardTextUpper = [...cardAllMeta, ...cardActions].join(' ').toUpperCase();
     const looksLikeCard =
       scan.screenKind === 'droid_card' ||
@@ -648,7 +699,11 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
       cardTextUpper.includes('BATTLE');
 
     if (looksLikeCard) {
-      const matchedName = matchDroidName(cardName) || matchDroidName(cardNameRaw);
+      const cleanMetaNameLines = cardMeta.filter((l) => !/[/%+]/.test(l));
+      const matchedName =
+        matchDroidName(cardName) ||
+        matchDroidName(cardNameRaw) ||
+        matchDroidName(cleanMetaNameLines);
       const ocrVariant = extractVariantFromLines(cardAllMeta);
       const ocrRarity =
         extractRarityFromLines(cardAllMeta) ??
@@ -656,7 +711,7 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
       const ocrType =
         extractDroidTypeFromLines(cardAllMeta) ??
         (matchedName ? GAME_DATA.droids[matchedName]?.type ?? null : null);
-      const incomeCandidates = extractIncomeCandidates(cardAllMeta);
+      const incomeCandidates = extractIncomeCandidates(cardAllMeta, cardIncome);
 
       const resolved = inferDroidAndVariantByStats(
         matchedName,
@@ -668,7 +723,8 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
       );
 
       if (resolved) {
-        const variant = resolved.variant ?? ocrVariant;
+        const sellVariant = inferVariantFromSellChips(resolved.droidId, cardActions);
+        const variant = resolved.variant ?? ocrVariant ?? sellVariant;
         const kyberColor =
           resolved.kyberColor ??
           (variant === 'KYBER' ? extractKyberColorFromLines(cardAllMeta) : undefined);
