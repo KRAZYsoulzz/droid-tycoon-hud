@@ -547,15 +547,6 @@ function Analyze-Bitmap {
             Invoke-RoiMap -Bitmap $Bitmap -Rois $sellRois -Results $results
         }
         'droid_card' {
-            Invoke-RoiMap -Bitmap $Bitmap -Rois $cardRois -Results $results
-            $prefNameBmp = [FastOcrHelper]::CropAnchoredHudBox($Bitmap, [int]($Bitmap.Width * 0.21), [int]($Bitmap.Height * 0.25), [int]($Bitmap.Width * 0.20), [int]($Bitmap.Height * 0.11), 2.4, 'white', 'DROID')
-            if ($null -ne $prefNameBmp) {
-                try {
-                    $results['droid_card_name_prefixed'] = Invoke-OcrBitmap -Bitmap $prefNameBmp
-                } finally {
-                    $prefNameBmp.Dispose()
-                }
-            }
             if ($IncludeCardImage) {
                 $cx = [int]($Bitmap.Width * 0.08); $cy = [int]($Bitmap.Height * 0.10)
                 $cw = [int]($Bitmap.Width * 0.42); $ch = [int]($Bitmap.Height * 0.65)
@@ -567,6 +558,16 @@ function Analyze-Bitmap {
                 $cardBmp.Save($cms, [System.Drawing.Imaging.ImageFormat]::Jpeg)
                 $cardImageBase64 = [Convert]::ToBase64String($cms.ToArray())
                 $cms.Dispose(); $cardBmp.Dispose()
+            } else {
+                Invoke-RoiMap -Bitmap $Bitmap -Rois $cardRois -Results $results
+                $prefNameBmp = [FastOcrHelper]::CropAnchoredHudBox($Bitmap, [int]($Bitmap.Width * 0.21), [int]($Bitmap.Height * 0.25), [int]($Bitmap.Width * 0.20), [int]($Bitmap.Height * 0.11), 2.4, 'white', 'DROID')
+                if ($null -ne $prefNameBmp) {
+                    try {
+                        $results['droid_card_name_prefixed'] = Invoke-OcrBitmap -Bitmap $prefNameBmp
+                    } finally {
+                        $prefNameBmp.Dispose()
+                    }
+                }
             }
         }
         'upgrade_modal' {
