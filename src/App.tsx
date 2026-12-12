@@ -52,6 +52,7 @@ export function App() {
   const pendingHudMetricsRef = useRef<{
     credits?: { value: string; count: number };
     chips?: { value: string; count: number };
+    nova?: { value: string; count: number };
     kyber?: { value: string; count: number };
   }>({});
   const pendingUpgradeRef = useRef<{ droidId: string; fromVariant: VariantId; toVariant: VariantId } | null>(null);
@@ -116,7 +117,7 @@ export function App() {
 
       // Update live HUD numbers if found (require 2 consecutive matching readings on auto-scans)
       const commitMetric = (
-        key: 'credits' | 'chips' | 'kyber',
+        key: 'credits' | 'chips' | 'nova' | 'kyber',
         val: string | undefined
       ): string | undefined => {
         if (!val) return undefined;
@@ -135,12 +136,20 @@ export function App() {
 
       const confirmedCredits = commitMetric('credits', parsed.hud.creditsText);
       const confirmedChips = commitMetric('chips', parsed.hud.upgradeChipsText);
+      const confirmedNova = commitMetric('nova', parsed.hud.novaCrystalsText);
       const confirmedKyber = commitMetric('kyber', parsed.hud.kyberCrystalsText);
 
-      if (confirmedCredits || confirmedChips || confirmedKyber || parsed.hud.companions.length > 0) {
+      if (
+        confirmedCredits ||
+        confirmedChips ||
+        confirmedNova ||
+        confirmedKyber ||
+        parsed.hud.companions.length > 0
+      ) {
         updateTelemetry({
           ...(confirmedCredits ? { creditsText: confirmedCredits } : {}),
           ...(confirmedChips ? { upgradeChipsText: confirmedChips } : {}),
+          ...(confirmedNova ? { novaCrystalsText: confirmedNova } : {}),
           ...(confirmedKyber ? { kyberCrystalsText: confirmedKyber } : {}),
           ...(parsed.hud.companions.length > 0 ? { companions: parsed.hud.companions } : {}),
         });

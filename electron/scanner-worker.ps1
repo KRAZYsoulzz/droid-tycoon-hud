@@ -180,6 +180,111 @@ public static class FastOcrHelper {
         return results;
     }
 
+    public static int[] FindRebirthAnchor(Bitmap src) {
+        int x0 = (int)(src.Width * 0.12), x1 = (int)(src.Width * 0.24);
+        int y0 = (int)(src.Height * 0.78), y1 = (int)(src.Height * 0.90);
+        int w = Math.Max(1, x1 - x0), h = Math.Max(1, y1 - y0);
+        int[] colCounts = new int[w];
+        int[] rowCounts = new int[h];
+        var rect = new Rectangle(x0, y0, w, h);
+        var bd = src.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
+        try {
+            int st = bd.Stride;
+            byte[] buf = new byte[st * h];
+            Marshal.Copy(bd.Scan0, buf, 0, buf.Length);
+            for (int y = 0; y < h; y++) {
+                int ro = y * st;
+                for (int x = 0; x < w; x++) {
+                    int i = ro + x * 3;
+                    byte b = buf[i], g = buf[i + 1], r = buf[i + 2];
+                    if (g > 165 && (g - r) > 70 && (g - b) > 50) {
+                        colCounts[x]++;
+                        rowCounts[y]++;
+                    }
+                }
+            }
+        } finally {
+            src.UnlockBits(bd);
+        }
+
+        int minY = -1, maxY = -1;
+        for (int y = 0; y < h; y++) {
+            if (rowCounts[y] >= 3) {
+                if (minY == -1) minY = y;
+                maxY = y;
+            }
+        }
+        if (minY == -1) return null;
+        int iconH = maxY - minY + 1;
+        if (iconH < 6 || iconH > (int)(src.Height * 0.06)) return null;
+
+        int iconStart = -1, iconEnd = -1;
+        for (int x = 0; x < w; x++) {
+            if (colCounts[x] >= 2) {
+                if (iconStart == -1) iconStart = x;
+                iconEnd = x;
+            } else if (iconStart != -1 && (x - iconStart) >= iconH * 0.65) {
+                break;
+            }
+        }
+        if (iconStart == -1 || (iconEnd - iconStart) > iconH * 1.8) return null;
+        return new int[] { x0 + iconStart, y0 + minY, iconH, x0 + iconEnd };
+    }
+
+    public static Bitmap CropAnchoredHudBox(Bitmap src, int sx, int sy, int sw, int sh, double scale, string mode, string prefix) {
+        sx = Math.Max(0, Math.Min(src.Width - 2, sx));
+        sy = Math.Max(0, Math.Min(src.Height - 2, sy));
+        sw = Math.Max(6, Math.Min(src.Width - sx, sw));
+        sh = Math.Max(6, Math.Min(src.Height - sy, sh));
+        int dw = Math.Max(8, (int)Math.Round(sw * scale));
+        int dh = Math.Max(8, (int)Math.Round(sh * scale));
+        var crop = new Bitmap(dw, dh, PixelFormat.Format24bppRgb);
+        using (var g = Graphics.FromImage(crop)) {
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.DrawImage(src, new Rectangle(0, 0, dw, dh), new Rectangle(sx, sy, sw, sh), GraphicsUnit.Pixel);
+        }
+        if (!string.IsNullOrEmpty(mode) && mode != "none") {
+            var bd = crop.LockBits(new Rectangle(0, 0, dw, dh), ImageLockMode.ReadWrite, PixelFormat.Format24bppRgb);
+            try {
+                int st = bd.Stride;
+                byte[] buf = new byte[st * dh];
+                Marshal.Copy(bd.Scan0, buf, 0, buf.Length);
+                for (int y = 0; y < dh; y++) {
+                    int ro = y * st;
+                    for (int x = 0; x < dw; x++) {
+                        int i = ro + x * 3;
+                        byte b = buf[i], g = buf[i + 1], r = buf[i + 2];
+                        int maxC = Math.Max(r, Math.Max(g, b)), minC = Math.Min(r, Math.Min(g, b));
+                        bool isText = false;
+                        if (mode == "white") isText = (minC >= 195 && (maxC - minC) <= 55);
+                        else if (mode == "white_soft") isText = (minC >= 170 && (maxC - minC) <= 75);
+                        else if (mode == "green") isText = (g >= 175 && (g - r) >= 60 && (g - b) >= 40);
+                        byte v = isText ? (byte)0 : (byte)255;
+                        buf[i] = v; buf[i + 1] = v; buf[i + 2] = v;
+                    }
+                }
+                Marshal.Copy(buf, 0, bd.Scan0, buf.Length);
+            } finally {
+                crop.UnlockBits(bd);
+            }
+        }
+        if (!string.IsNullOrEmpty(prefix)) {
+            int pad = 18;
+            int prefW = (int)(dh * 2.5);
+            var canvas = new Bitmap(prefW + dw + pad, dh + pad * 2, PixelFormat.Format24bppRgb);
+            using (var g = Graphics.FromImage(canvas)) {
+                g.Clear(Color.White);
+                using (var font = new Font("Segoe UI", (float)(dh * 0.65), FontStyle.Bold, GraphicsUnit.Pixel)) {
+                    g.DrawString(prefix, font, Brushes.Black, 10, pad);
+                }
+                g.DrawImage(crop, prefW - 10, pad);
+            }
+            crop.Dispose();
+            return canvas;
+        }
+        return crop;
+    }
+
     public static Bitmap BuildHudRebirthCrop(Bitmap src) {
         return BuildHudRebirthCrop(src, false);
     }
@@ -449,27 +554,37 @@ function Analyze-Bitmap {
         }
         default {
             $rois = @{
-                hud_credits      = @{ rx = 0.035; ry = 0.805; rw = 0.110; rh = 0.065; scale = 2.8; filter = 'white_on_black_inv' }
-                hud_chips        = @{ rx = 0.140; ry = 0.805; rw = 0.078; rh = 0.055; scale = 3.2; filter = 'white_soft_inv' }
-                hud_kyber        = @{ rx = 0.205; ry = 0.805; rw = 0.075; rh = 0.055; scale = 3.2; filter = 'white_soft_inv' }
                 hud_bottom_left  = @{ rx = 0.00; ry = 0.90; rw = 0.38; rh = 0.10; scale = 1.8; filter = 'none' }
                 sandcrawler_feed = @{ rx = 0.00; ry = 0.31; rw = 0.36; rh = 0.19; scale = 2.0; filter = 'none' }
             }
             Invoke-RoiMap -Bitmap $Bitmap -Rois $rois -Results $results
-            $rbCrop = [FastOcrHelper]::BuildHudRebirthCrop($Bitmap, $false)
-            if ($null -ne $rbCrop) {
-                try {
-                    $results['hud_rebirth'] = Invoke-OcrBitmap -Bitmap $rbCrop
-                } finally {
-                    $rbCrop.Dispose()
+
+            $anchor = [FastOcrHelper]::FindRebirthAnchor($Bitmap)
+            if ($null -ne $anchor) {
+                $ax = $anchor[0]
+                $ay = $anchor[1]
+                $h = $anchor[2]
+                $endX = $anchor[3]
+                $sc = [Math]::Max(2.2, 54.0 / $h)
+
+                $anchoredSpecs = @{
+                    hud_credits = @{ sx = [int]($ax - $h * 7.6); sy = [int]($ay - $h * 1.9); sw = [int]($h * 7.2); sh = [int]($h * 2.2); scale = [Math]::Max(2.0, 48.0 / $h); mode = 'white'; prefix = '' }
+                    hud_chips   = @{ sx = [int]($endX + 1); sy = [int]($ay - $h * 1.8); sw = [int]($h * 4.4); sh = [int]($h * 1.6); scale = $sc; mode = 'white_soft'; prefix = '' }
+                    hud_nova    = @{ sx = [int]($ax + $h * 6.0); sy = [int]($ay - $h * 1.8); sw = [int]($h * 4.5); sh = [int]($h * 1.6); scale = $sc; mode = 'white_soft'; prefix = 'VAL' }
+                    hud_rebirth = @{ sx = [int]($endX + 1); sy = [int]($ay - 3); sw = [int]($h * 2.0); sh = [int]($h + 6); scale = $sc; mode = 'green'; prefix = 'RANK' }
+                    hud_kyber   = @{ sx = [int]($ax + $h * 3.8); sy = [int]($ay - 3); sw = [int]($h * 3.0); sh = [int]($h + 6); scale = $sc; mode = 'white_soft'; prefix = 'VAL' }
                 }
-            }
-            $rbCropRaw = [FastOcrHelper]::BuildHudRebirthCrop($Bitmap, $true)
-            if ($null -ne $rbCropRaw) {
-                try {
-                    $results['hud_rebirth_raw'] = Invoke-OcrBitmap -Bitmap $rbCropRaw
-                } finally {
-                    $rbCropRaw.Dispose()
+
+                foreach ($key in $anchoredSpecs.Keys) {
+                    $sp = $anchoredSpecs[$key]
+                    $bmpCrop = [FastOcrHelper]::CropAnchoredHudBox($Bitmap, $sp.sx, $sp.sy, $sp.sw, $sp.sh, $sp.scale, $sp.mode, $sp.prefix)
+                    if ($null -ne $bmpCrop) {
+                        try {
+                            $results[$key] = Invoke-OcrBitmap -Bitmap $bmpCrop
+                        } finally {
+                            $bmpCrop.Dispose()
+                        }
+                    }
                 }
             }
         }

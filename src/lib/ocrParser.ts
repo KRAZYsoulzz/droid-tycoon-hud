@@ -43,6 +43,7 @@ export interface ParsedSandcrawlerSpawn {
 export interface ParsedHudUpdate {
   creditsText?: string;
   upgradeChipsText?: string;
+  novaCrystalsText?: string;
   kyberCrystalsText?: string;
   rebirthLevel?: number;
   companions: string[];
@@ -297,6 +298,17 @@ export function extractFormattedMetric(lines: string[]): string | undefined {
       ? 'Qa'
       : suffixRaw.toUpperCase();
   return `${m[1]}${suffix}`;
+}
+
+export function extractHudCountOrMetric(lines: string[]): string | undefined {
+  const formatted = extractFormattedMetric(lines);
+  if (formatted) return formatted;
+  const stripped = lines
+    .join(' ')
+    .replace(/\b(?:VAL|RANK)\b/gi, ' ')
+    .trim();
+  const intMatch = stripped.match(/(?<![A-Za-z0-9.])(\d{1,4})(?![A-Za-z0-9.%])/);
+  return intMatch ? intMatch[1] : undefined;
 }
 
 export function extractRarityFromLines(lines: string[]): RarityId | null {
@@ -685,16 +697,22 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
 
   // 4. Parse HUD bottom-left telemetry
   const hud: ParsedHudUpdate = { companions: [] };
-  const hasDedicatedHudRois = Boolean(rois.hud_credits || rois.hud_chips || rois.hud_kyber);
+  const hasDedicatedHudRois = Boolean(
+    rois.hud_credits || rois.hud_chips || rois.hud_nova || rois.hud_kyber
+  );
 
   if (hasDedicatedHudRois) {
-    const credits = extractFormattedMetric(rois.hud_credits ?? []);
-    const chips = extractFormattedMetric(rois.hud_chips ?? []);
-    const kyber = extractFormattedMetric(rois.hud_kyber ?? []);
+    const credits =
+      extractFormattedMetric(rois.hud_credits ?? []) ??
+      extractHudCountOrMetric(rois.hud_credits ?? []);
+    const chips = extractHudCountOrMetric(rois.hud_chips ?? []);
+    const nova = extractHudCountOrMetric(rois.hud_nova ?? []);
+    const kyber = extractHudCountOrMetric(rois.hud_kyber ?? []);
     if (credits) hud.creditsText = credits;
     if (chips) hud.upgradeChipsText = chips;
+    if (nova) hud.novaCrystalsText = nova;
     if (kyber) hud.kyberCrystalsText = kyber;
-    const found = [credits, chips, kyber].filter(Boolean);
+    const found = [credits, chips, nova, kyber].filter(Boolean);
     if (found.length > 0) {
       rawSummary.push(`HUD: ${found.join(' | ')}`);
     }

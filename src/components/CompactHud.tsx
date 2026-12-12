@@ -258,18 +258,34 @@ export const CompactHud: React.FC<CompactHudProps> = ({
         </div>
 
         {/* Live Telemetry Chips */}
-        <div className="grid grid-cols-3 gap-1.5 text-[11px]">
-          <div className="flex items-center gap-1.5 rounded-md border border-slate-800 bg-slate-900/75 px-2 py-1">
+        <div className="grid grid-cols-4 gap-1 text-[10px]">
+          <div
+            title="Credits"
+            className="flex items-center gap-1 rounded-md border border-slate-800 bg-slate-900/75 px-1.5 py-1"
+          >
             <Coins className="h-3 w-3 text-amber-400 shrink-0" />
             <span className="truncate font-semibold text-amber-200">{state.telemetry.creditsText || '0'}</span>
           </div>
-          <div className="flex items-center gap-1.5 rounded-md border border-slate-800 bg-slate-900/75 px-2 py-1">
+          <div
+            title="Upgrade Chips"
+            className="flex items-center gap-1 rounded-md border border-slate-800 bg-slate-900/75 px-1.5 py-1"
+          >
             <Cpu className="h-3 w-3 text-orange-400 shrink-0" />
             <span className="truncate font-semibold text-orange-200">{state.telemetry.upgradeChipsText || '0'}</span>
           </div>
-          <div className="flex items-center gap-1.5 rounded-md border border-slate-800 bg-slate-900/75 px-2 py-1">
-            <Gem className="h-3 w-3 text-cyan-400 shrink-0" />
-            <span className="truncate font-semibold text-cyan-200">{state.telemetry.kyberCrystalsText || '0'}</span>
+          <div
+            title="Nova Crystals"
+            className="flex items-center gap-1 rounded-md border border-slate-800 bg-slate-900/75 px-1.5 py-1"
+          >
+            <Sparkles className="h-3 w-3 text-purple-400 shrink-0" />
+            <span className="truncate font-semibold text-purple-200">{state.telemetry.novaCrystalsText || '0'}</span>
+          </div>
+          <div
+            title="Kyber Crystals"
+            className="flex items-center gap-1 rounded-md border border-slate-800 bg-slate-900/75 px-1.5 py-1"
+          >
+            <Gem className="h-3 w-3 text-emerald-400 shrink-0" />
+            <span className="truncate font-semibold text-emerald-200">{state.telemetry.kyberCrystalsText || '0'}</span>
           </div>
         </div>
       </div>

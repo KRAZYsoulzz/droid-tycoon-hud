@@ -366,7 +366,7 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
           ))}
         </div>
 
-        <div className="flex items-center gap-3 text-[11px] text-slate-400">
+        <div className="flex items-center gap-3 text-[11px] text-slate-400 whitespace-nowrap">
           <span>
             Credits: <strong className="text-amber-200">{state.telemetry.creditsText}</strong>
           </span>
@@ -374,7 +374,10 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
             Chips: <strong className="text-orange-200">{state.telemetry.upgradeChipsText}</strong>
           </span>
           <span>
-            Kyber: <strong className="text-cyan-200">{state.telemetry.kyberCrystalsText}</strong>
+            Nova: <strong className="text-purple-200">{state.telemetry.novaCrystalsText}</strong>
+          </span>
+          <span>
+            Kyber: <strong className="text-emerald-200">{state.telemetry.kyberCrystalsText}</strong>
           </span>
         </div>
       </div>

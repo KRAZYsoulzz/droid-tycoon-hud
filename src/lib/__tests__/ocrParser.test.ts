@@ -214,4 +214,23 @@ describe('ocrParser', () => {
       expect(sentriCard.modal.variant).toBe('KYBER');
     }
   });
+
+  it('parses all 5 anchored HUD values (Credits, Chips, Nova, Kyber, and Rebirth)', () => {
+    const res = parseScannerFrame({
+      ok: true,
+      screenKind: 'hud',
+      rois: {
+        hud_credits: ['15.26T'],
+        hud_chips: ['74.02K'],
+        hud_nova: ['VAL', '895'],
+        hud_kyber: ['VAL', '21'],
+        hud_rebirth: ['RANK 27'],
+      },
+    });
+    expect(res.hud.creditsText).toBe('15.26T');
+    expect(res.hud.upgradeChipsText).toBe('74.02K');
+    expect(res.hud.novaCrystalsText).toBe('895');
+    expect(res.hud.kyberCrystalsText).toBe('21');
+    expect(res.hud.rebirthLevel).toBe(27);
+  });
 });
