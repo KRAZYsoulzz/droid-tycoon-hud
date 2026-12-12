@@ -1,6 +1,12 @@
 @import "tailwindcss";
 
 @layer base {
+  :root {
+    --font-display: 'Outfit', system-ui, -apple-system, sans-serif;
+    --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  }
+
   html,
   body,
   #root {
@@ -8,9 +14,30 @@
     margin: 0;
     padding: 0;
     background: transparent;
-    font-family: 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+    font-family: var(--font-sans);
+    letter-spacing: 0.008em;
     overflow: hidden;
   }
+
+  button,
+  select,
+  input {
+    font-family: inherit;
+  }
+
+  select option {
+    background-color: #141820;
+    color: #eceef2;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
 .app-drag {
@@ -21,12 +48,12 @@
   -webkit-app-region: no-drag;
 }
 
-/* Beskar tactical backdrop using Nano Banana 3 painted texture */
+/* Forged Beskar obsidian surface with fine Damascus grain */
 .beskar-shell {
-  background-color: rgba(7, 11, 20, 0.92);
+  background-color: rgba(11, 13, 17, 0.96);
   background-image:
-    linear-gradient(160deg, rgba(6, 182, 212, 0.08) 0%, rgba(7, 11, 20, 0.88) 42%, rgba(245, 158, 11, 0.06) 100%),
-    url('./assets/beskar-panel-bg.png');
+    linear-gradient(180deg, rgba(16, 19, 26, 0.90) 0%, rgba(11, 13, 17, 0.95) 55%, rgba(9, 11, 15, 0.97) 100%),
+    url('./assets/images/beskar_surface_texture_1797062005442.jpg');
   background-size: cover;
   background-position: center;
 }
@@ -37,20 +64,23 @@
 }
 
 .hud-scroll::-webkit-scrollbar-track {
-  background: rgba(15, 23, 42, 0.4);
+  background: transparent;
 }
 
 .hud-scroll::-webkit-scrollbar-thumb {
-  background: rgba(56, 189, 248, 0.28);
+  background: rgba(255, 255, 255, 0.14);
   border-radius: 9999px;
 }
 
 .hud-scroll::-webkit-scrollbar-thumb:hover {
-  background: rgba(56, 189, 248, 0.55);
+  background: rgba(245, 166, 35, 0.45);
 }
 
-.bullet-sep::before {
-  content: "\2022";
-  margin: 0 0.35rem;
-  opacity: 0.55;
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }

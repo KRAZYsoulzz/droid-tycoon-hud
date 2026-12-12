@@ -1,27 +1,40 @@
 import React, { useMemo, useState } from 'react';
 import {
-  ArrowUpCircle,
-  CheckCircle2,
-  Coins,
-  Cpu,
+  ArrowUp,
+  Check,
   Eye,
   EyeOff,
-  Gem,
   Lock,
   Maximize2,
   Minus,
   Plus,
   Radar,
   ScanSearch,
-  Sparkles,
+  ShieldAlert,
   Trash2,
+  Undo2,
   Unlock,
   X,
 } from 'lucide-react';
-import { GAME_DATA, RARITY_STYLES, VARIANT_ORDER, VARIANT_RANK, VARIANT_STYLES, getNextVariant } from '../data';
+import droidEmblemUrl from '../assets/images/droid_emblem_mark_1797062006742.jpg';
+import {
+  GAME_DATA,
+  RARITY_STYLES,
+  VARIANT_ORDER,
+  VARIANT_RANK,
+  VARIANT_STYLES,
+  getNextVariant,
+} from '../data';
 import { getNextRebirthProgress, getUpcomingNeeds } from '../lib/sellAdvisor';
 import type { TrackerState } from '../store/useTrackerStore';
-import type { AdvisorOptions, CycleId, OwnedDroid, SellVerdict, VariantId } from '../types/game';
+import type {
+  AdvisorOptions,
+  CycleId,
+  OwnedDroid,
+  SellVerdict,
+  UndoableNotice,
+  VariantId,
+} from '../types/game';
 import { RarityBadge, VariantBadge, VerdictBadge } from './Badges';
 
 interface CompactHudProps {
@@ -29,10 +42,14 @@ interface CompactHudProps {
   verdicts: Record<string, SellVerdict>;
   isClickThrough: boolean;
   isScanning: boolean;
+  undoNotice: UndoableNotice | null;
+  onUndoNotice: () => void;
+  onDismissUndo: () => void;
   onToggleMode: () => void;
   onToggleClickThrough: () => void;
   onScanNow: () => void;
   onToggleAutoScan: () => void;
+  onToggleVisitingMode: () => void;
   onChangeCycle: (cycleId: CycleId) => void;
   onChangeRebirth: (rb: number) => void;
   onUpdateAdvisorOptions: (patch: Partial<AdvisorOptions>) => void;
@@ -52,10 +69,14 @@ export const CompactHud: React.FC<CompactHudProps> = ({
   verdicts,
   isClickThrough,
   isScanning,
+  undoNotice,
+  onUndoNotice,
+  onDismissUndo,
   onToggleMode,
   onToggleClickThrough,
   onScanNow,
   onToggleAutoScan,
+  onToggleVisitingMode,
   onChangeCycle,
   onChangeRebirth,
   onUpdateAdvisorOptions,
@@ -68,6 +89,7 @@ export const CompactHud: React.FC<CompactHudProps> = ({
   const [tab, setTab] = useState<FilterTab>('all');
   const [quickDroid, setQuickDroid] = useState('J09-4MN');
   const [quickVariant, setQuickVariant] = useState<VariantId>('BASE');
+  const [emblemError, setEmblemError] = useState(false);
 
   const nextRb = useMemo(
     () => getNextRebirthProgress(state.inventory, state.cycleId, state.currentRebirth),
@@ -104,12 +126,13 @@ export const CompactHud: React.FC<CompactHudProps> = ({
 
   const filteredInventory = useMemo(() => {
     if (tab === 'sell') return safeToSellItems;
-    if (tab === 'keep') return state.inventory.filter((item) => verdicts[item.uid]?.kind !== 'SAFE_TO_SELL');
+    if (tab === 'keep') {
+      return state.inventory.filter((item) => verdicts[item.uid]?.kind !== 'SAFE_TO_SELL');
+    }
     return state.inventory;
   }, [tab, state.inventory, safeToSellItems, verdicts]);
 
   const latestAlert = state.alerts[0];
-
   const superRbGoal = state.superRebirth;
   const superRbRankMet = state.currentRebirth >= superRbGoal.requiredRebirthRank;
   const superRbDroidMet = useMemo(() => {
@@ -122,104 +145,179 @@ export const CompactHud: React.FC<CompactHudProps> = ({
     );
   }, [state.inventory, superRbGoal.requiredRarity, superRbGoal.requiredVariant]);
 
+  const missingNeedCount = useMemo(
+    () => upcomingNeeds.filter((n) => n.status !== 'READY').length,
+    [upcomingNeeds]
+  );
+
   return (
     <div
-      className="beskar-shell flex h-full w-full flex-col overflow-hidden rounded-2xl border border-cyan-400/30 shadow-[0_0_32px_rgba(6,182,212,0.18)]"
+      className="beskar-shell flex h-full w-full flex-col overflow-hidden rounded-xl border border-white/[0.11] text-[#ECEEF2]"
       style={{ opacity: state.overlayOpacity }}
     >
-      {/* Top Drag Titlebar */}
-      <div className="app-drag flex items-center justify-between border-b border-cyan-500/20 bg-slate-950/75 px-3 py-2">
-        <div className="flex items-center gap-2">
-          <img
-            src="./art/datapad-emblem.png"
-            alt="Emblem"
-            className="h-6 w-6 rounded-md border border-cyan-400/40 object-cover"
-          />
-          <div>
-            <div className="flex items-center gap-1.5 text-xs font-bold tracking-wider text-cyan-100 uppercase">
-              <span>Droid HUD</span>
-              <span
-                className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[9px] font-bold ${
-                  state.autoScanEnabled
-                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40'
-                    : 'bg-slate-800 text-slate-400 border border-slate-700'
-                }`}
-              >
-                <span className={`h-1.5 w-1.5 rounded-full ${state.autoScanEnabled ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'}`} />
-                {state.autoScanEnabled ? 'LIVE' : 'IDLE'}
-              </span>
+      {/* Top Frameless Drag Bar */}
+      <div className="app-drag flex items-center justify-between border-b border-white/[0.08] bg-[#0B0D11]/90 px-3.5 py-2.5">
+        <div className="flex items-center gap-2.5 min-w-0">
+          {!emblemError ? (
+            <img
+              src={droidEmblemUrl}
+              alt="Droid Tycoon"
+              referrerPolicy="no-referrer"
+              onError={() => setEmblemError(true)}
+              className="h-6 w-6 rounded-md border border-white/10 object-cover shrink-0"
+            />
+          ) : (
+            <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-[#F5A623]/30 bg-[#191F29] text-[10px] font-bold text-[#F6C453]">
+              DT
             </div>
-          </div>
+          )}
+          <span className="font-display text-sm font-semibold tracking-tight text-white whitespace-nowrap">
+            Droid Tycoon
+          </span>
         </div>
 
-        <div className="app-no-drag flex items-center gap-1">
+        <div className="app-no-drag flex items-center gap-1 shrink-0">
           <button
             onClick={onToggleAutoScan}
-            title={state.autoScanEnabled ? 'Pause live watcher' : 'Start live watcher'}
-            className={`rounded-md p-1.5 text-xs transition ${
+            title={state.autoScanEnabled ? 'Watcher Active — click to pause' : 'Watcher Paused — click to start'}
+            className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium whitespace-nowrap transition-colors duration-150 ${
               state.autoScanEnabled
-                ? 'bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30'
-                : 'bg-slate-800/80 text-slate-300 hover:bg-slate-700'
+                ? 'bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
+                : 'text-slate-400 hover:bg-white/[0.06] hover:text-slate-200'
             }`}
           >
             {state.autoScanEnabled ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+            <span>{state.autoScanEnabled ? 'Watch' : 'Off'}</span>
           </button>
+
+          <button
+            onClick={onToggleVisitingMode}
+            title={
+              state.visitingMode
+                ? "Visiting Mode ON (buddy's base) — auto-logging paused"
+                : "Enable Visiting Mode when visiting a friend's base"
+            }
+            className={`rounded-md p-1.5 transition-colors duration-150 ${
+              state.visitingMode
+                ? 'bg-amber-500/20 text-[#F6C453]'
+                : 'text-slate-400 hover:bg-white/[0.06] hover:text-slate-200'
+            }`}
+          >
+            <ShieldAlert className="h-3.5 w-3.5" />
+          </button>
+
           <button
             onClick={onScanNow}
             title="Scan screen now (F9)"
-            className="rounded-md bg-cyan-500/15 p-1.5 text-cyan-300 transition hover:bg-cyan-500/30"
+            className="rounded-md p-1.5 text-[#F6C453] transition-colors duration-150 hover:bg-[#F5A623]/15"
           >
             <ScanSearch className={`h-3.5 w-3.5 ${isScanning ? 'animate-spin' : ''}`} />
           </button>
+
           <button
             onClick={onToggleClickThrough}
             title="Toggle click-through lock (F8)"
-            className={`rounded-md p-1.5 transition ${
+            className={`rounded-md p-1.5 transition-colors duration-150 ${
               isClickThrough
-                ? 'bg-amber-500/25 text-amber-300'
-                : 'bg-slate-800/80 text-slate-300 hover:bg-slate-700'
+                ? 'bg-amber-500/20 text-[#F6C453]'
+                : 'text-slate-400 hover:bg-white/[0.06] hover:text-slate-200'
             }`}
           >
             {isClickThrough ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
           </button>
+
           <button
             onClick={onToggleMode}
-            title="Open Full Command Deck (F10)"
-            className="rounded-md bg-slate-800/80 p-1.5 text-cyan-200 transition hover:bg-cyan-500/25"
+            title="Expand to Command Deck (F10)"
+            className="rounded-md p-1.5 text-slate-300 transition-colors duration-150 hover:bg-white/[0.08] hover:text-white"
           >
             <Maximize2 className="h-3.5 w-3.5" />
           </button>
+
           <button
             onClick={onMinimize}
             title="Minimize"
-            className="rounded-md p-1 text-slate-400 transition hover:bg-slate-800 hover:text-slate-200"
+            className="rounded-md p-1.5 text-slate-500 transition-colors duration-150 hover:bg-white/[0.06] hover:text-slate-200"
           >
             <Minus className="h-3.5 w-3.5" />
           </button>
+
           <button
             onClick={onClose}
-            title="Quit"
-            className="rounded-md p-1 text-slate-400 transition hover:bg-rose-500/20 hover:text-rose-300"
+            title="Close"
+            className="rounded-md p-1.5 text-slate-500 transition-colors duration-150 hover:bg-rose-500/15 hover:text-rose-300"
           >
             <X className="h-3.5 w-3.5" />
           </button>
         </div>
       </div>
 
-      {/* Click-through warning banner */}
+      {/* Contextual Status Banners (only shown when active) */}
       {isClickThrough && (
-        <div className="bg-amber-500/20 px-3 py-1 text-center text-[10px] font-bold tracking-wider text-amber-200 uppercase border-b border-amber-400/30">
-          {'HUD Locked (Click-Through) \u2022 Press F8 to Unlock'}
+        <div className="border-b border-[#F5A623]/25 bg-[#F5A623]/12 px-3.5 py-1.5 text-center text-[11px] font-medium text-[#F6C453]">
+          Overlay locked (click-through) · Press F8 to unlock
         </div>
       )}
 
-      {/* Path & Rebirth Selector + Telemetry Strip */}
-      <div className="border-b border-slate-800/90 bg-slate-950/60 px-3 py-2 space-y-2">
+      {state.visitingMode && (
+        <div className="flex items-center justify-between gap-2 border-b border-amber-500/25 bg-amber-500/10 px-3.5 py-1.5 text-[11px] text-amber-200">
+          <span className="truncate font-medium">Visiting Mode — Auto-logging paused</span>
+          <button
+            onClick={onToggleVisitingMode}
+            className="shrink-0 font-semibold text-[#F6C453] hover:underline whitespace-nowrap"
+          >
+            Resume
+          </button>
+        </div>
+      )}
+
+      {undoNotice && (
+        <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] bg-[#191F29] px-3.5 py-1.5 text-[11px]">
+          <span className="truncate text-slate-200">{undoNotice.message}</span>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              onClick={onUndoNotice}
+              className="inline-flex items-center gap-1 font-semibold text-[#F6C453] hover:underline whitespace-nowrap"
+            >
+              <Undo2 className="h-3 w-3" />
+              Undo
+            </button>
+            <button
+              onClick={onDismissUndo}
+              className="text-slate-500 hover:text-slate-300"
+              aria-label="Dismiss"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {latestAlert && Date.now() - latestAlert.timestamp < 120_000 && (
+        <div className="flex items-center justify-between gap-2 border-b border-amber-500/20 bg-[#181511] px-3.5 py-1.5 text-[11px] text-amber-200">
+          <div className="flex items-center gap-1.5 truncate">
+            <Radar className="h-3.5 w-3.5 shrink-0 text-[#F5A623]" />
+            <span className="truncate">
+              Sandcrawler: {VARIANT_STYLES[latestAlert.variant].label}
+              {latestAlert.rarity ? ` · ${RARITY_STYLES[latestAlert.rarity].label}` : ''}
+            </span>
+          </div>
+          {latestAlert.isNeeded && (
+            <span className="shrink-0 text-[11px] font-semibold text-emerald-400 whitespace-nowrap">
+              Needed
+            </span>
+          )}
+        </div>
+      )}
+
+      {/* Run Context & 4-Column Tabular Telemetry */}
+      <div className="border-b border-white/[0.08] bg-[#10131A]/85 px-3.5 py-2.5 space-y-2.5">
         <div className="flex items-center justify-between gap-2">
           <select
             value={state.cycleId}
             onChange={(e) => onChangeCycle(e.target.value as CycleId)}
-            className="rounded-lg border border-cyan-500/35 bg-slate-900/90 px-2 py-1 text-xs font-semibold text-cyan-200 outline-none focus:border-cyan-400"
+            aria-label="Rebirth Path"
+            className="rounded-md border border-white/[0.10] bg-[#161B24] px-2.5 py-1 text-xs font-medium text-slate-100 outline-none transition-colors focus:border-[#F5A623]/60"
           >
             {GAME_DATA.cycles.map((c) => (
               <option key={c.id} value={c.id}>
@@ -228,28 +326,26 @@ export const CompactHud: React.FC<CompactHudProps> = ({
             ))}
           </select>
 
-          <div className="flex items-center gap-1.5">
-            <span
-              title={`Super Rebirth Rank ${superRbGoal.superRebirthRank}`}
-              className="inline-flex items-center gap-1 rounded-lg border border-purple-400/40 bg-purple-500/15 px-1.5 py-0.5 text-[11px] font-bold text-purple-200 whitespace-nowrap"
-            >
-              <Sparkles className="h-3 w-3 text-purple-300" />
-              SRB {superRbGoal.superRebirthRank}
+          <div className="flex items-center gap-3">
+            <span className="font-mono-tabular text-[11px] text-slate-400 whitespace-nowrap">
+              SRB <strong className="font-semibold text-violet-300">{superRbGoal.superRebirthRank}</strong>
             </span>
 
-            <div className="flex items-center gap-1 rounded-lg border border-slate-700/80 bg-slate-900/90 px-1.5 py-0.5">
+            <div className="flex items-center rounded-md border border-white/[0.10] bg-[#161B24]">
               <button
                 onClick={() => onChangeRebirth(state.currentRebirth - 1)}
-                className="rounded px-1 text-xs font-bold text-slate-300 hover:bg-slate-800"
+                className="px-2 py-0.5 text-xs font-medium text-slate-400 transition-colors hover:text-white"
+                aria-label="Decrease Rebirth"
               >
                 -
               </button>
-              <span className="px-1.5 text-xs font-bold text-amber-300">
+              <span className="font-mono-tabular px-1.5 text-xs font-semibold text-[#F6C453] whitespace-nowrap">
                 RB {state.currentRebirth}
               </span>
               <button
                 onClick={() => onChangeRebirth(state.currentRebirth + 1)}
-                className="rounded px-1 text-xs font-bold text-slate-300 hover:bg-slate-800"
+                className="px-2 py-0.5 text-xs font-medium text-slate-400 transition-colors hover:text-white"
+                aria-label="Increase Rebirth"
               >
                 +
               </button>
@@ -257,216 +353,188 @@ export const CompactHud: React.FC<CompactHudProps> = ({
           </div>
         </div>
 
-        {/* Live Telemetry Chips */}
-        <div className="grid grid-cols-4 gap-1 text-[10px]">
-          <div
-            title="Credits"
-            className="flex items-center gap-1 rounded-md border border-slate-800 bg-slate-900/75 px-1.5 py-1"
-          >
-            <Coins className="h-3 w-3 text-amber-400 shrink-0" />
-            <span className="truncate font-semibold text-amber-200">{state.telemetry.creditsText || '0'}</span>
+        {/* Hairline-divided Currency Readout (no 4 nested boxes) */}
+        <div className="grid grid-cols-4 divide-x divide-white/[0.08] border-t border-white/[0.06] pt-2">
+          <div className="pr-2">
+            <div className="text-[10px] text-slate-500">Credits</div>
+            <div className="font-mono-tabular truncate text-xs font-semibold text-[#F6C453]">
+              {state.telemetry.creditsText || '0'}
+            </div>
           </div>
-          <div
-            title="Upgrade Chips"
-            className="flex items-center gap-1 rounded-md border border-slate-800 bg-slate-900/75 px-1.5 py-1"
-          >
-            <Cpu className="h-3 w-3 text-orange-400 shrink-0" />
-            <span className="truncate font-semibold text-orange-200">{state.telemetry.upgradeChipsText || '0'}</span>
+          <div className="px-2">
+            <div className="text-[10px] text-slate-500">Chips</div>
+            <div className="font-mono-tabular truncate text-xs font-semibold text-slate-100">
+              {state.telemetry.upgradeChipsText || '0'}
+            </div>
           </div>
-          <div
-            title="Nova Crystals"
-            className="flex items-center gap-1 rounded-md border border-slate-800 bg-slate-900/75 px-1.5 py-1"
-          >
-            <Sparkles className="h-3 w-3 text-purple-400 shrink-0" />
-            <span className="truncate font-semibold text-purple-200">{state.telemetry.novaCrystalsText || '0'}</span>
+          <div className="px-2">
+            <div className="text-[10px] text-slate-500">Nova</div>
+            <div className="font-mono-tabular truncate text-xs font-semibold text-violet-300">
+              {state.telemetry.novaCrystalsText || '0'}
+            </div>
           </div>
-          <div
-            title="Kyber Crystals"
-            className="flex items-center gap-1 rounded-md border border-slate-800 bg-slate-900/75 px-1.5 py-1"
-          >
-            <Gem className="h-3 w-3 text-emerald-400 shrink-0" />
-            <span className="truncate font-semibold text-emerald-200">{state.telemetry.kyberCrystalsText || '0'}</span>
+          <div className="pl-2">
+            <div className="text-[10px] text-slate-500">Kyber</div>
+            <div className="font-mono-tabular truncate text-xs font-semibold text-emerald-300">
+              {state.telemetry.kyberCrystalsText || '0'}
+            </div>
           </div>
         </div>
       </div>
 
-      {/* Sandcrawler Live Alert Banner */}
-      {latestAlert && Date.now() - latestAlert.timestamp < 120_000 && (
-        <div className="flex items-center justify-between gap-2 border-b border-orange-400/30 bg-orange-500/15 px-3 py-1.5 text-[11px] text-orange-200">
-          <div className="flex items-center gap-1.5 truncate">
-            <Radar className="h-3.5 w-3.5 shrink-0 text-orange-300 animate-pulse" />
-            <span className="truncate font-medium">
-              Sandcrawler: {VARIANT_STYLES[latestAlert.variant].label}{' '}
-              {latestAlert.rarity ? `(${latestAlert.rarity})` : ''}
-            </span>
-          </div>
-          {latestAlert.isNeeded && (
-            <span className="shrink-0 rounded bg-emerald-500/25 px-1.5 py-0.5 text-[9px] font-bold text-emerald-200">
-              NEEDED
-            </span>
-          )}
-        </div>
-      )}
-
-      {/* Next Rebirth Target Card */}
+      {/* Next Rebirth Target Strip */}
       {nextRb.step && (
-        <div className="border-b border-slate-800/80 bg-slate-900/50 px-3 py-2">
-          <div className="mb-1.5 flex items-center justify-between">
-            <span className="text-[11px] font-bold tracking-wider text-cyan-300 uppercase">
-              Next: RB {nextRb.step.to} ({nextRb.metCount}/3)
-            </span>
-            <span className="text-[11px] font-semibold text-amber-300">
+        <div className="border-b border-white/[0.08] bg-[#0D1016]/75 px-3.5 py-2.5">
+          <div className="mb-2 flex items-baseline justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="font-display text-xs font-semibold text-white">
+                Next · RB {nextRb.step.to}
+              </span>
+              <span className="font-mono-tabular text-[11px] text-slate-400">
+                {nextRb.metCount}/3 ready
+              </span>
+            </div>
+            <span className="font-mono-tabular truncate text-[11px] text-slate-400">
               {nextRb.step.credits} cr
-              {nextRb.step.unlocks ? ` \u2022 ${nextRb.step.unlocks}` : ''}
+              {nextRb.step.unlocks ? ` · ${nextRb.step.unlocks}` : ''}
             </span>
           </div>
-          <div className="grid grid-cols-3 gap-1.5">
+
+          <div className="grid grid-cols-3 divide-x divide-white/[0.08] rounded-lg border border-white/[0.07] bg-[#141820]/90">
             {nextRb.slots.map((slot) => {
-              const colorClass =
+              const statusText =
                 slot.status === 'MET'
-                  ? 'border-emerald-400/50 bg-emerald-500/10'
+                  ? slot.fulfilledViaShortcut
+                    ? `Via ${slot.fulfilledViaShortcut}`
+                    : 'Ready'
                   : slot.status === 'UPGRADE_OWNED'
-                  ? 'border-amber-400/50 bg-amber-500/10'
-                  : 'border-rose-500/40 bg-rose-500/10';
+                  ? `Own ${VARIANT_STYLES[slot.matchedOwned!.variant].short}`
+                  : 'Missing';
+              const statusColor =
+                slot.status === 'MET'
+                  ? 'text-emerald-400'
+                  : slot.status === 'UPGRADE_OWNED'
+                  ? 'text-amber-300'
+                  : 'text-rose-400';
+
               return (
-                <div
-                  key={slot.droid}
-                  className={`rounded-lg border px-2 py-1.5 ${colorClass}`}
-                >
+                <div key={slot.droid} className="px-2 py-1.5 min-w-0">
                   <div className="flex items-center justify-between gap-1">
-                    <span className="truncate text-[11px] font-bold text-slate-100">
+                    <span className="truncate text-[11px] font-semibold text-slate-100">
                       {slot.droid}
                     </span>
                     {slot.status === 'MET' && (
-                      <CheckCircle2 className="h-3 w-3 shrink-0 text-emerald-400" />
+                      <Check className="h-3 w-3 shrink-0 text-emerald-400" />
                     )}
                   </div>
                   <div className="mt-1 flex items-center justify-between gap-1">
                     <VariantBadge variant={slot.requiredTier} compact />
-                    <span className="text-[9px] font-semibold text-slate-300">
-                      {slot.status === 'MET'
-                        ? slot.fulfilledViaShortcut
-                          ? `via ${slot.fulfilledViaShortcut}`
-                          : 'READY'
-                        : slot.status === 'UPGRADE_OWNED'
-                        ? `OWN ${VARIANT_STYLES[slot.matchedOwned!.variant].short}`
-                        : 'NEED'}
+                    <span className={`truncate text-[10px] font-medium ${statusColor}`}>
+                      {statusText}
                     </span>
                   </div>
                 </div>
               );
             })}
           </div>
-        </div>
-      )}
 
-      {/* Super Rebirth Goal Strip */}
-      {(superRbGoal.requiredRebirthRank > 0 || (superRbGoal.requiredVariant && superRbGoal.requiredRarity)) && (
-        <div className="flex items-center justify-between gap-2 border-b border-purple-500/20 bg-purple-950/20 px-3 py-1 text-[10px]">
-          <div className="flex items-center gap-1.5 font-bold text-purple-200 whitespace-nowrap">
-            <Sparkles className="h-3 w-3 text-purple-300 shrink-0" />
-            <span>SRB {superRbGoal.superRebirthRank + 1}</span>
-          </div>
-          <div className="flex items-center gap-1.5 min-w-0">
-            <span
-              className={`rounded border px-1.5 py-0.5 font-bold whitespace-nowrap ${
-                superRbRankMet
-                  ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
-                  : 'border-slate-700 bg-slate-900/80 text-slate-300'
-              }`}
-            >
-              RB {state.currentRebirth}/{superRbGoal.requiredRebirthRank}
-            </span>
-            {superRbGoal.requiredVariant && superRbGoal.requiredRarity && (
+          {/* Slim Super Rebirth + Sell Guard Summary Row */}
+          <div className="mt-2 flex items-center justify-between gap-2 text-[11px] text-slate-400">
+            <div className="flex items-center gap-1.5 min-w-0 truncate">
+              <span className="font-medium text-violet-300 whitespace-nowrap">
+                SRB {superRbGoal.superRebirthRank + 1}
+              </span>
+              <span aria-hidden="true">·</span>
               <span
-                className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-bold truncate ${
-                  superRbDroidMet
-                    ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
-                    : 'border-amber-400/45 bg-amber-500/10 text-amber-200'
+                className={`font-mono-tabular whitespace-nowrap ${
+                  superRbRankMet ? 'text-emerald-400' : 'text-slate-400'
                 }`}
               >
-                {superRbDroidMet && <CheckCircle2 className="h-2.5 w-2.5 shrink-0 text-emerald-300" />}
-                {VARIANT_STYLES[superRbGoal.requiredVariant].short}{' '}
-                {RARITY_STYLES[superRbGoal.requiredRarity].label}
+                RB {state.currentRebirth}/{superRbGoal.requiredRebirthRank}
               </span>
-            )}
+              {superRbGoal.requiredVariant && superRbGoal.requiredRarity && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span
+                    className={`truncate ${
+                      superRbDroidMet ? 'text-emerald-400' : 'text-amber-300'
+                    }`}
+                  >
+                    {VARIANT_STYLES[superRbGoal.requiredVariant].short}{' '}
+                    {RARITY_STYLES[superRbGoal.requiredRarity].label}
+                  </span>
+                </>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                onClick={() =>
+                  onUpdateAdvisorOptions({
+                    lookaheadScope:
+                      state.advisorOptions.lookaheadScope === 'target' ? 'all' : 'target',
+                  })
+                }
+                title="Toggle Sell Guard lookahead scope"
+                className="font-mono-tabular rounded px-1.5 py-0.5 text-[10px] font-medium text-slate-300 transition-colors hover:bg-white/[0.07] hover:text-white whitespace-nowrap"
+              >
+                {state.advisorOptions.lookaheadScope === 'target'
+                  ? `Guard ≤RB ${state.advisorOptions.targetRebirth}`
+                  : state.advisorOptions.lookaheadScope === 'next10'
+                  ? 'Guard +10'
+                  : state.advisorOptions.lookaheadScope === 'next5'
+                  ? 'Guard +5'
+                  : 'Guard All'}
+              </button>
+              {state.advisorOptions.lookaheadScope === 'target' && (
+                <div className="flex items-center rounded border border-white/[0.08] bg-[#141820]">
+                  <button
+                    onClick={() =>
+                      onUpdateAdvisorOptions({
+                        targetRebirth: Math.max(1, state.advisorOptions.targetRebirth - 1),
+                      })
+                    }
+                    className="px-1.5 py-0.5 text-[10px] text-slate-400 hover:text-white"
+                  >
+                    -
+                  </button>
+                  <button
+                    onClick={() =>
+                      onUpdateAdvisorOptions({
+                        targetRebirth: Math.min(50, state.advisorOptions.targetRebirth + 1),
+                      })
+                    }
+                    className="px-1.5 py-0.5 text-[10px] text-slate-400 hover:text-white"
+                  >
+                    +
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}
 
-      {/* Compact Sell Advisor Goal Strip */}
-      <div className="flex items-center justify-between gap-2 border-b border-slate-800/80 bg-slate-950/60 px-3 py-1 text-[10px]">
-        <span className="font-bold uppercase tracking-wider text-slate-400">Sell Guard</span>
-        <div className="flex items-center gap-1.5">
-          <button
-            onClick={() =>
-              onUpdateAdvisorOptions({
-                lookaheadScope:
-                  state.advisorOptions.lookaheadScope === 'target' ? 'all' : 'target',
-              })
-            }
-            title="Toggle protecting all rebirths (to 50) vs up to your Goal RB"
-            className={`rounded border px-1.5 py-0.5 font-bold transition ${
-              state.advisorOptions.lookaheadScope === 'target'
-                ? 'border-cyan-400/50 bg-cyan-500/20 text-cyan-200'
-                : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
-            }`}
-          >
-            {state.advisorOptions.lookaheadScope === 'target'
-              ? `Goal: RB ${state.advisorOptions.targetRebirth}`
-              : state.advisorOptions.lookaheadScope === 'next10'
-              ? 'Next 10 RBs'
-              : state.advisorOptions.lookaheadScope === 'next5'
-              ? 'Next 5 RBs'
-              : 'All (to RB 50)'}
-          </button>
-          {state.advisorOptions.lookaheadScope === 'target' && (
-            <div className="flex items-center gap-0.5">
-              <button
-                onClick={() =>
-                  onUpdateAdvisorOptions({
-                    targetRebirth: Math.max(1, state.advisorOptions.targetRebirth - 1),
-                  })
-                }
-                className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-bold text-slate-300 hover:bg-slate-800"
-              >
-                -
-              </button>
-              <button
-                onClick={() =>
-                  onUpdateAdvisorOptions({
-                    targetRebirth: Math.min(50, state.advisorOptions.targetRebirth + 1),
-                  })
-                }
-                className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-bold text-slate-300 hover:bg-slate-800"
-              >
-                +
-              </button>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Filter Tabs */}
-      <div className="flex items-center justify-between border-b border-slate-800/80 bg-slate-950/50 px-3 py-1.5">
-        <div className="flex items-center gap-1">
+      {/* Segmented Filter Bar */}
+      <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] bg-[#0B0D11]/70 px-3.5 py-2">
+        <div className="flex items-center gap-1 rounded-lg bg-[#141820] p-0.5">
           {(
             [
-              ['all', `Base (${state.inventory.length})`],
-              ['sell', `Sell (${safeToSellItems.length})`],
+              ['all', `Base ${state.inventory.length}`],
+              ['sell', `Sell ${safeToSellItems.length}`],
               ['keep', 'Keep'],
-              ['needed', `Need (${upcomingNeeds.filter((n) => n.status !== 'READY').length})`],
+              ['needed', `Need ${missingNeedCount}`],
             ] as Array<[FilterTab, string]>
           ).map(([id, label]) => (
             <button
               key={id}
               onClick={() => setTab(id)}
-              className={`rounded-md px-2 py-1 text-[11px] font-semibold transition ${
+              className={`font-mono-tabular rounded-md px-2 py-1 text-[11px] font-medium whitespace-nowrap transition-colors duration-150 ${
                 tab === id
                   ? id === 'sell'
-                    ? 'bg-emerald-500/25 text-emerald-200 border border-emerald-400/50'
-                    : 'bg-cyan-500/25 text-cyan-100 border border-cyan-400/50'
-                  : 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-200'
+                    ? 'bg-emerald-500/20 text-emerald-300'
+                    : 'bg-white/[0.10] text-white'
+                  : 'text-slate-400 hover:text-slate-200'
               }`}
             >
               {label}
@@ -475,14 +543,14 @@ export const CompactHud: React.FC<CompactHudProps> = ({
         </div>
 
         {safeToSellItems.length > 0 && (
-          <span className="text-[10px] font-bold text-emerald-300">
+          <span className="font-mono-tabular text-[11px] font-semibold text-emerald-400 whitespace-nowrap">
             +{totalSellChips} chips
           </span>
         )}
       </div>
 
-      {/* Main Scrollable List */}
-      <div className="hud-scroll flex-1 overflow-y-auto px-2.5 py-2 space-y-1.5">
+      {/* Hairline-Divided Scrollable Roster */}
+      <div className="hud-scroll flex-1 overflow-y-auto divide-y divide-white/[0.06]">
         {tab === 'needed' ? (
           upcomingNeeds
             .filter((n) => n.status !== 'READY')
@@ -492,24 +560,36 @@ export const CompactHud: React.FC<CompactHudProps> = ({
               return (
                 <div
                   key={need.droidId}
-                  className="flex items-center justify-between gap-2 rounded-lg border border-slate-800/90 bg-slate-900/75 px-2.5 py-2"
+                  className="flex items-center justify-between gap-2.5 px-3.5 py-2.5 transition-colors hover:bg-white/[0.03]"
                 >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <span className="truncate text-xs font-bold text-slate-100">{need.droidId}</span>
-                      {meta && <RarityBadge rarity={meta.rarity} compact />}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="font-display truncate text-xs font-semibold text-white">
+                        {need.droidId}
+                      </span>
+                      {meta && (
+                        <>
+                          <span className="text-slate-600" aria-hidden="true">·</span>
+                          <RarityBadge rarity={meta.rarity} />
+                        </>
+                      )}
                     </div>
-                    <div className="mt-0.5 text-[10px] text-slate-400">
-                      First RB {need.firstNeededRb}
-                      {need.forFusionOf.length > 0 ? ` \u2022 Fuse: ${need.forFusionOf.join(', ')}` : ''}
+                    <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-400">
+                      <span className="font-mono-tabular">RB {need.firstNeededRb}</span>
+                      {need.forFusionOf.length > 0 && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="truncate">Fuse for {need.forFusionOf.join(', ')}</span>
+                        </>
+                      )}
                     </div>
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <VariantBadge variant={need.maxRequiredVariant} />
+                  <div className="flex items-center gap-2 shrink-0">
+                    <VariantBadge variant={need.maxRequiredVariant} compact />
                     <button
                       onClick={() => onAddDroid(need.droidId, need.maxRequiredVariant)}
                       title="Add to base inventory"
-                      className="rounded bg-cyan-500/20 p-1 text-cyan-300 hover:bg-cyan-500/35"
+                      className="rounded-md border border-white/[0.10] bg-[#161B24] p-1 text-slate-300 transition-colors hover:border-[#F5A623]/50 hover:text-[#F6C453]"
                     >
                       <Plus className="h-3.5 w-3.5" />
                     </button>
@@ -518,9 +598,13 @@ export const CompactHud: React.FC<CompactHudProps> = ({
               );
             })
         ) : filteredInventory.length === 0 ? (
-          <div className="flex h-36 flex-col items-center justify-center text-center text-xs text-slate-400">
-            <p className="font-semibold text-slate-300">No droids in this view</p>
-            <p className="mt-1 text-[11px]">Press F9 on a Droid Card or add one below.</p>
+          <div className="flex h-44 flex-col items-center justify-center px-6 text-center">
+            <p className="font-display text-xs font-semibold text-slate-200">
+              No droids in this view
+            </p>
+            <p className="mt-1 text-[11px] text-slate-500">
+              Open a Droid Card in-game, press F9 to scan, or add a droid below.
+            </p>
           </div>
         ) : (
           filteredInventory.map((item: OwnedDroid) => {
@@ -532,23 +616,25 @@ export const CompactHud: React.FC<CompactHudProps> = ({
             return (
               <div
                 key={item.uid}
-                className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 transition ${
-                  isSell
-                    ? 'border-emerald-500/35 bg-emerald-950/20'
-                    : 'border-slate-800/90 bg-slate-900/75'
-                }`}
+                className="flex items-center justify-between gap-2.5 px-3.5 py-2.5 transition-colors hover:bg-white/[0.03]"
               >
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5">
-                    <span className="truncate text-xs font-bold text-slate-100">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="font-display truncate text-xs font-semibold text-white">
                       {item.droidId}
                     </span>
+                    <span className="text-slate-600" aria-hidden="true">·</span>
                     <VariantBadge variant={item.variant} compact />
-                    {meta && <RarityBadge rarity={meta.rarity} compact />}
+                    {meta && (
+                      <>
+                        <span className="text-slate-600" aria-hidden="true">·</span>
+                        <RarityBadge rarity={meta.rarity} compact />
+                      </>
+                    )}
                   </div>
-                  <div className="mt-1 flex items-center gap-1.5">
+                  <div className="mt-0.5 flex items-center gap-2 min-w-0">
                     {verdict && <VerdictBadge verdict={verdict} compact />}
-                    <span className="text-[9px] uppercase text-slate-500">
+                    <span className="text-[10px] capitalize text-slate-500 shrink-0">
                       {item.location}
                     </span>
                   </div>
@@ -559,18 +645,18 @@ export const CompactHud: React.FC<CompactHudProps> = ({
                     <button
                       onClick={() => onUpgradeDroid(item.uid)}
                       title={`Upgrade to ${VARIANT_STYLES[nextVar].label}`}
-                      className="rounded border border-amber-400/30 bg-amber-500/10 p-1 text-amber-300 transition hover:bg-amber-500/25"
+                      className="rounded-md p-1.5 text-slate-400 transition-colors hover:bg-[#F5A623]/15 hover:text-[#F6C453]"
                     >
-                      <ArrowUpCircle className="h-3.5 w-3.5" />
+                      <ArrowUp className="h-3.5 w-3.5" />
                     </button>
                   )}
                   <button
                     onClick={() => onRemoveDroid(item.uid)}
-                    title="Mark as sold / remove"
-                    className={`rounded border p-1 transition ${
+                    title={isSell ? 'Mark sold & remove' : 'Remove from log'}
+                    className={`rounded-md p-1.5 transition-colors ${
                       isSell
-                        ? 'border-emerald-400/45 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/35'
-                        : 'border-slate-700 bg-slate-800/70 text-slate-400 hover:bg-rose-500/20 hover:text-rose-300'
+                        ? 'bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25'
+                        : 'text-slate-500 hover:bg-rose-500/15 hover:text-rose-300'
                     }`}
                   >
                     <Trash2 className="h-3.5 w-3.5" />
@@ -582,13 +668,14 @@ export const CompactHud: React.FC<CompactHudProps> = ({
         )}
       </div>
 
-      {/* Bottom Quick-Add Bar */}
-      <div className="border-t border-cyan-500/20 bg-slate-950/85 px-2.5 py-2">
+      {/* Slim Quick-Add Footer */}
+      <div className="border-t border-white/[0.08] bg-[#0B0D11]/95 px-3.5 py-2.5">
         <div className="flex items-center gap-1.5">
           <select
             value={quickDroid}
             onChange={(e) => setQuickDroid(e.target.value)}
-            className="min-w-0 flex-1 rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-medium text-slate-100 outline-none focus:border-cyan-400"
+            aria-label="Select Droid"
+            className="min-w-0 flex-1 rounded-md border border-white/[0.10] bg-[#141820] px-2 py-1.5 text-[11px] font-medium text-slate-100 outline-none focus:border-[#F5A623]/60"
           >
             {ALL_DROID_NAMES.map((name) => (
               <option key={name} value={name}>
@@ -599,7 +686,8 @@ export const CompactHud: React.FC<CompactHudProps> = ({
           <select
             value={quickVariant}
             onChange={(e) => setQuickVariant(e.target.value as VariantId)}
-            className="rounded-md border border-slate-700 bg-slate-900 px-1.5 py-1 text-[11px] font-medium text-slate-100 outline-none focus:border-cyan-400"
+            aria-label="Select Variant"
+            className="rounded-md border border-white/[0.10] bg-[#141820] px-2 py-1.5 text-[11px] font-medium text-slate-100 outline-none focus:border-[#F5A623]/60"
           >
             {VARIANT_ORDER.map((v) => (
               <option key={v} value={v}>
@@ -609,19 +697,20 @@ export const CompactHud: React.FC<CompactHudProps> = ({
           </select>
           <button
             onClick={() => onAddDroid(quickDroid, quickVariant)}
-            className="inline-flex items-center gap-1 rounded-md bg-cyan-500/25 px-2.5 py-1 text-[11px] font-bold text-cyan-100 border border-cyan-400/50 transition hover:bg-cyan-500/40"
+            className="inline-flex items-center gap-1 rounded-md bg-[#F5A623] px-3 py-1.5 text-[11px] font-semibold text-[#0B0D11] whitespace-nowrap shrink-0 transition-colors hover:bg-[#F7B84B]"
           >
             <Plus className="h-3 w-3" />
             Add
           </button>
         </div>
-        <div className="mt-1.5 flex items-center justify-between text-[10px] text-slate-500">
-          <span>{'F8 Lock \u2022 F9 Scan \u2022 F10 Deck'}</span>
+
+        <div className="mt-2 flex items-center justify-between text-[10px] text-slate-500">
+          <span className="font-mono-tabular">F8 Lock · F9 Scan · F10 Deck</span>
           <button
             onClick={onToggleMode}
-            className="font-semibold text-cyan-400 hover:text-cyan-300"
+            className="font-medium text-slate-300 transition-colors hover:text-[#F6C453] whitespace-nowrap"
           >
-            {'Open Full Deck \u203A'}
+            Command Deck →
           </button>
         </div>
       </div>

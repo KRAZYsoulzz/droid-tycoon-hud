@@ -28,6 +28,7 @@ export interface ParsedDroidCard {
   variant: VariantId | null;
   kyberColor?: KyberColor;
   rarity: RarityId | null;
+  hasOwnerControls?: boolean;
   workUsed?: number;
   workMax?: number;
   loungeUsed?: number;
@@ -51,7 +52,7 @@ export interface ParsedHudUpdate {
 
 export interface ParsedSellModal {
   kind: 'sell_modal';
-  droidId: string;
+  droidId: string | null;
   variant: VariantId | null;
 }
 
@@ -91,20 +92,61 @@ function stripAlphaNum(s: string): string {
   return s.toUpperCase().replace(/[^A-Z0-9]/g, '');
 }
 
-const DROID_STRIPPED_MAP = new Map<string, string>();
-for (const id of ALL_DROID_IDS) {
-  DROID_STRIPPED_MAP.set(stripAlphaNum(id), id);
+function toOcrSkeleton(s: string): string {
+  return stripAlphaNum(s)
+    .replace(/0/g, 'O')
+    .replace(/[1IL]/g, 'I')
+    .replace(/5/g, 'S')
+    .replace(/8/g, 'B')
+    .replace(/2/g, 'Z');
 }
-// Common OCR aliases / shorthand
-DROID_STRIPPED_MAP.set('C3P0', 'C-3PO');
+
+const DROID_STRIPPED_MAP = new Map<string, string>();
+const DROID_SKELETON_COUNTS = new Map<string, number>();
+const DROID_SKELETON_MAP = new Map<string, string>();
+
+for (const id of ALL_DROID_IDS) {
+  const stripped = stripAlphaNum(id);
+  DROID_STRIPPED_MAP.set(stripped, id);
+  if (stripped.length >= 4) {
+    const sk = toOcrSkeleton(id);
+    DROID_SKELETON_COUNTS.set(sk, (DROID_SKELETON_COUNTS.get(sk) ?? 0) + 1);
+    DROID_SKELETON_MAP.set(sk, id);
+  }
+}
+// Remove ambiguous skeletons so we never misidentify colliding droid IDs
+for (const [sk, count] of DROID_SKELETON_COUNTS.entries()) {
+  if (count > 1) DROID_SKELETON_MAP.delete(sk);
+}
+
+// Common OCR aliases / shorthand (always mapped to canonical GAME_DATA.droids keys!)
+DROID_STRIPPED_MAP.set('C3PO', 'C-3P0');
+DROID_STRIPPED_MAP.set('C3P0', 'C-3P0');
 DROID_STRIPPED_MAP.set('R2D2', 'R2-D2');
+DROID_STRIPPED_MAP.set('RZD2', 'R2-D2');
 DROID_STRIPPED_MAP.set('BB8', 'BB-8');
+DROID_STRIPPED_MAP.set('B88', 'BB-8');
+DROID_STRIPPED_MAP.set('8B8', 'BB-8');
+DROID_STRIPPED_MAP.set('BB9E', 'BB9');
 DROID_STRIPPED_MAP.set('J094MN', 'J09-4MN');
 DROID_STRIPPED_MAP.set('JO94MN', 'J09-4MN');
 DROID_STRIPPED_MAP.set('094MN', 'J09-4MN');
 DROID_STRIPPED_MAP.set('094M', 'J09-4MN');
 DROID_STRIPPED_MAP.set('RIV3T', 'RIV-3T');
+DROID_STRIPPED_MAP.set('RIVET', 'RIV-3T');
 DROID_STRIPPED_MAP.set('SENTRI', 'SEN-TRI');
+DROID_STRIPPED_MAP.set('1G11MARSHAL', 'IG-11 MARSHAL');
+DROID_STRIPPED_MAP.set('IG11', 'IG-11 MARSHAL');
+DROID_STRIPPED_MAP.set('DJREX', 'DJ-R3X');
+DROID_STRIPPED_MAP.set('81BATTLE', 'B1 BATTLE');
+DROID_STRIPPED_MAP.set('B18ATTLE', 'B1 BATTLE');
+DROID_STRIPPED_MAP.set('82SUPER', 'B2 SUPER');
+DROID_STRIPPED_MAP.set('82HEAVY', 'B2 HEAVY');
+DROID_STRIPPED_MAP.set('81HEAVY', 'B1 HEAVY');
+DROID_STRIPPED_MAP.set('81SECURITY', 'B1 SECURITY');
+DROID_STRIPPED_MAP.set('1D10', 'ID10');
+DROID_STRIPPED_MAP.set('IDIO', 'ID10');
+DROID_STRIPPED_MAP.set('1G', 'IG');
 
 function levenshtein(a: string, b: string): number {
   const m = a.length;
@@ -127,38 +169,53 @@ const NON_DROID_TOKENS = new Set([
   'COMMON', 'RARE', 'EPIC', 'LEGENDARY', 'MYTHIC', 'ICONIC',
   'WORKER', 'ASTROMECH', 'BATTLE', 'PROTOCOL',
   'DEFAULT', 'BASE', 'GOLD', 'DIAMOND', 'RAINBOW', 'BESKAR', 'GALACTIC', 'STELLAR', 'KYBER', 'SCOURGE',
-  'DROIDPERK', 'COMPANION', 'COMPANIONTRAIT', 'VISITSCANNER', 'CUSTOMIZE', 'LOUNGE', 'FUSION', 'WORK', 'SWAP', 'SELL',
+  'DROIDPERK', 'COMPANION', 'COMPANIONTRAIT', 'COMPANIONS', 'VISITSCANNER', 'CUSTOMIZE', 'LOUNGE', 'FUSION', 'WORK', 'SWAP', 'SELL', 'CLOSE', 'RETURN',
+  'SLOT1', 'SLOT2', 'UPGRADE', 'REBIRTH', 'CRAFTING', 'DROIDCOMPLETE', 'DAILYQUESTS',
 ]);
 
 /**
- * Fuzzy-matches OCR lines or a token against the 111 known droids.
+ * Fuzzy-matches OCR lines or a token against all 111 known droids.
  */
 export function matchDroidName(input: string | string[]): string | null {
   const lines = Array.isArray(input) ? input : [input];
   const joined = lines.join(' ').trim();
   if (!joined) return null;
 
-  // 1. Direct stripped exact match on individual lines or tokens
+  // 1. Direct stripped exact match on individual lines or OCR skeleton match
   for (const line of lines) {
-    const clean = stripAlphaNum(line);
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const upperTrim = trimmed.toUpperCase();
+    // Handle explicit D-O / D-0 with dash so we never match the English word "DO"
+    if (/^D[-–—][O0]$/.test(upperTrim)) return 'D-0';
+
+    const clean = stripAlphaNum(trimmed);
     if (!clean || NON_DROID_TOKENS.has(clean)) continue;
     const exact = DROID_STRIPPED_MAP.get(clean);
     if (exact) return exact;
 
+    if (clean.length >= 4) {
+      const skMatch = DROID_SKELETON_MAP.get(toOcrSkeleton(trimmed));
+      if (skMatch) return skMatch;
+    }
+
     // Also try fixing leading quote/apostrophe turned from J (e.g. '09-4MN -> J09-4MN)
-    if (line.trim().startsWith("'")) {
-      const withJ = stripAlphaNum('J' + line.trim().slice(1));
+    if (trimmed.startsWith("'") || trimmed.startsWith('`')) {
+      const withJ = stripAlphaNum('J' + trimmed.slice(1));
       if (DROID_STRIPPED_MAP.has(withJ)) return DROID_STRIPPED_MAP.get(withJ)!;
     }
   }
 
-  // 2. Substring match for longer droid names (>= 3 chars) and standalone token match for 2-char IDs
+  // 2. Substring match for longer droid names (>= 3 chars, both exact and hyphen/space-insensitive)
+  //    and standalone token match for 2-char IDs
   const upperJoined = joined.toUpperCase();
+  const spaceNormJoined = upperJoined.replace(/[-_–—]+/g, ' ').replace(/\s+/g, ' ');
   for (const id of ALL_DROID_IDS) {
-    if (id.length >= 3 && upperJoined.includes(id)) {
-      return id;
-    }
-    if (id.length === 2 && new RegExp(`(^|[^A-Z0-9])${id}([^A-Z0-9]|$)`).test(upperJoined)) {
+    if (id.length >= 3) {
+      if (upperJoined.includes(id)) return id;
+      const spaceNormId = id.replace(/[-_]+/g, ' ');
+      if (spaceNormId !== id && spaceNormJoined.includes(spaceNormId)) return id;
+    } else if (id.length === 2 && new RegExp(`(^|[^A-Z0-9])${id}([^A-Z0-9]|$)`).test(upperJoined)) {
       return id;
     }
   }
@@ -169,8 +226,9 @@ export function matchDroidName(input: string | string[]): string | null {
 
   for (const line of lines) {
     const clean = stripAlphaNum(line);
-    if (clean.length < 2 || clean.length > 18 || NON_DROID_TOKENS.has(clean)) continue;
+    if (clean.length < 3 || clean.length > 18 || NON_DROID_TOKENS.has(clean)) continue;
     for (const [strippedKey, canonicalId] of DROID_STRIPPED_MAP.entries()) {
+      if (strippedKey.length < 3) continue;
       if (Math.abs(strippedKey.length - clean.length) > 2) continue;
       const dist = levenshtein(clean, strippedKey);
       const maxAllowed = strippedKey.length <= 3 ? 0 : strippedKey.length <= 5 ? 1 : 2;
@@ -377,32 +435,84 @@ export function extractIncomeCandidates(
   return [...candidates];
 }
 
-export function inferVariantFromSellChips(
-  droidId: string,
-  actionLines: string[]
-): VariantId | null {
-  const droid = GAME_DATA.droids[droidId];
-  if (!droid?.sellUpgradeChips) return null;
-  const joined = actionLines.join(' ').toUpperCase();
-  if (!joined.includes('SELL')) return null;
-
-  // Strip fractions like 30/33, 5/11, 1/3, 2/2 before extracting standalone chip integers
-  const withoutFractions = joined.replace(/\d+\s*[/\\]\s*\d+/g, ' ');
-  const intMatches = [...withoutFractions.matchAll(/(?<![A-Za-z0-9.])(\d{1,4})(?![A-Za-z0-9.%])/g)].map(
-    (m) => Number(m[1])
-  );
-  if (intMatches.length === 0) return null;
-
-  const chipEntries = Object.entries(droid.sellUpgradeChips).filter(
-    ([, chips]) => typeof chips === 'number' && chips > 0
-  );
-  const hits = new Set<VariantId>();
-  for (const val of intMatches) {
-    for (const [v, chips] of chipEntries) {
-      if (chips === val) hits.add(v as VariantId);
+export function extractSellCreditCandidates(actionLines: string[], sellBtnLines: string[] = []): number[] {
+  const joined = [...actionLines, ...sellBtnLines].join(' ');
+  const upper = joined.toUpperCase();
+  if (!upper.includes('SELL') && sellBtnLines.length === 0) return [];
+  const candidates = new Set<number>();
+  const re = /(?<![A-Za-z0-9.])(\d+(?:\.\d+)?)\s*(Qi|Qa|T|B|M|K)(?![A-Za-z0-9/])/gi;
+  for (const m of joined.matchAll(re)) {
+    const rawNum = Number(m[1]);
+    const suf = m[2].toUpperCase();
+    const mult = SUFFIX_MULT[suf] ?? 1;
+    if (Number.isFinite(rawNum) && rawNum > 0) {
+      candidates.add(rawNum * mult);
+      if (!m[1].includes('.') && rawNum >= 100) {
+        candidates.add((rawNum / 100) * mult);
+      }
     }
   }
-  return hits.size === 1 ? [...hits][0] : null;
+  return [...candidates];
+}
+
+export function extractSellChipCandidates(actionLines: string[], sellBtnLines: string[] = []): number[] {
+  const joined = [...actionLines, ...sellBtnLines].join(' ').toUpperCase();
+  if (!joined.includes('SELL') && sellBtnLines.length === 0) return [];
+  // Strip slot fractions like 30/33, 5/11, 1/3, 2/2 and suffixed currency numbers like 1.07B
+  const cleaned = joined
+    .replace(/\d+\s*[/\\]\s*\d+/g, ' ')
+    .replace(/\d+(?:\.\d+)?\s*(?:QI|QA|T|B|M|K)\b/gi, ' ');
+  const nums = new Set<number>();
+  for (const m of cleaned.matchAll(/(?<![A-Za-z0-9.])(\d{1,5})(?![A-Za-z0-9.%])/g)) {
+    const n = Number(m[1]);
+    if (Number.isFinite(n) && n > 0) nums.add(n);
+  }
+  return [...nums];
+}
+
+export function inferVariantFromSellChips(
+  droidId: string,
+  actionLines: string[],
+  sellBtnLines: string[] = []
+): VariantId | null {
+  const droid = GAME_DATA.droids[droidId];
+  if (!droid) return null;
+
+  const chipVals = extractSellChipCandidates(actionLines, sellBtnLines);
+  const creditVals = extractSellCreditCandidates(actionLines, sellBtnLines);
+
+  const chipHits = new Set<VariantId>();
+  if (droid.sellUpgradeChips && chipVals.length > 0) {
+    const chipEntries = Object.entries(droid.sellUpgradeChips).filter(
+      ([, chips]) => typeof chips === 'number' && chips > 0
+    );
+    for (const val of chipVals) {
+      for (const [v, chips] of chipEntries) {
+        if (chips === val) chipHits.add(v as VariantId);
+      }
+    }
+  }
+
+  const creditHits = new Set<VariantId>();
+  if (droid.sellCredits && creditVals.length > 0) {
+    const creditEntries = Object.entries(droid.sellCredits).filter(
+      ([, cr]) => typeof cr === 'number' && cr > 0
+    );
+    for (const val of creditVals) {
+      for (const [v, cr] of creditEntries) {
+        if (closeNumberMatch(val, cr, 0.025)) creditHits.add(v as VariantId);
+      }
+    }
+  }
+
+  // Intersection of both sell chips and sell credits is highest confidence
+  if (chipHits.size > 0 && creditHits.size > 0) {
+    const both = [...chipHits].filter((v) => creditHits.has(v));
+    if (both.length === 1) return both[0];
+  }
+  if (creditHits.size === 1) return [...creditHits][0];
+  if (chipHits.size === 1) return [...chipHits][0];
+  return null;
 }
 
 function normalizeIncomeVariantKey(key: string): { variant: VariantId; kyberColor?: KyberColor } | null {
@@ -415,9 +525,9 @@ function normalizeIncomeVariantKey(key: string): { variant: VariantId; kyberColo
   return null;
 }
 
-function closeNumberMatch(a: number, b: number): boolean {
+function closeNumberMatch(a: number, b: number, tolerance = 0.02): boolean {
   if (a <= 0 || b <= 0) return false;
-  return Math.abs(a - b) / Math.max(a, b) <= 0.015;
+  return Math.abs(a - b) / Math.max(a, b) <= tolerance;
 }
 
 export function inferDroidAndVariantByStats(
@@ -426,7 +536,9 @@ export function inferDroidAndVariantByStats(
   ocrRarity: RarityId | null,
   ocrType: DroidTypeId | null,
   incomeCandidates: number[],
-  metaTextUpper: string
+  metaTextUpper: string,
+  sellCreditCandidates: number[] = [],
+  sellChipCandidates: number[] = []
 ): { droidId: string; variant: VariantId | null; kyberColor?: KyberColor } | null {
   if (matchedName) {
     const droid = GAME_DATA.droids[matchedName];
@@ -444,7 +556,7 @@ export function inferDroidAndVariantByStats(
     return { droidId: matchedName, variant: ocrVariant };
   }
 
-  if (incomeCandidates.length === 0) return null;
+  if (incomeCandidates.length === 0 && sellCreditCandidates.length === 0) return null;
 
   interface ScoredCandidate {
     droidId: string;
@@ -459,12 +571,26 @@ export function inferDroidAndVariantByStats(
     if (ocrType && droid.type !== ocrType) continue;
 
     for (const [key, val] of Object.entries(droid.income)) {
-      if (typeof val !== 'number' || val <= 0) continue;
-      if (!incomeCandidates.some((c) => closeNumberMatch(c, val))) continue;
       const norm = normalizeIncomeVariantKey(key);
       if (!norm) continue;
 
-      let score = 1;
+      const incomeHit =
+        typeof val === 'number' && val > 0 && incomeCandidates.some((c) => closeNumberMatch(c, val));
+      const sellCr = droid.sellCredits?.[norm.variant];
+      const sellCrHit =
+        typeof sellCr === 'number' &&
+        sellCr > 0 &&
+        sellCreditCandidates.some((c) => closeNumberMatch(c, sellCr, 0.025));
+      const sellCh = droid.sellUpgradeChips?.[norm.variant];
+      const sellChHit =
+        typeof sellCh === 'number' && sellCh > 0 && sellChipCandidates.includes(sellCh);
+
+      if (!incomeHit && !sellCrHit) continue;
+
+      let score = 0;
+      if (incomeHit) score += 2;
+      if (sellCrHit) score += 3;
+      if (sellChHit) score += 2;
       if (ocrVariant && norm.variant === ocrVariant) score += 4;
       const perkStr = (droid.perk?.[key] ?? droid.perk?.[norm.variant] ?? '').toUpperCase();
       if (perkStr) {
@@ -508,9 +634,38 @@ function parseUpgradeHeaderHit(lines: string[]): boolean {
   const upper = lines.join(' ').toUpperCase();
   return (
     upper.includes('UPGRADE') ||
-    upper.includes('DROID?') ||
     /UP.{0,4}RAD.{0,4}DR[O0]1?D/.test(upper)
   );
+}
+
+/**
+ * Verifies the right-hand panel actually contains player-owned Droid Card controls
+ * (WORK, LOUNGE, SWAP, CUSTOMIZE, RETURN, or SELL paired with CLOSE/FUSION/slots).
+ * Rejects crafting stations, buddies' bases, holograms, and floating world text.
+ */
+function hasOwnedCardControls(actionsUpper: string, fullCardUpper: string): boolean {
+  const hasCraftingOrWorldNoise =
+    fullCardUpper.includes('CRAFTING') ||
+    fullCardUpper.includes('CRAFT DROID') ||
+    fullCardUpper.includes('DROID COMPLETE') ||
+    fullCardUpper.includes('DAILY QUESTS') ||
+    fullCardUpper.includes('NEXT BLUEPRINT');
+
+  const hasExplicitOwnerBtn =
+    /\bWORK\b/.test(actionsUpper) ||
+    /\bLOUNGE\b/.test(actionsUpper) ||
+    /\bSWAP\b/.test(actionsUpper) ||
+    /\bCUSTOMIZE\b/.test(actionsUpper) ||
+    /\bRETURN\b/.test(actionsUpper);
+
+  const hasSellWithCardContext =
+    /\bSELL\b/.test(actionsUpper) &&
+    (/\bCLOSE\b/.test(actionsUpper) ||
+      /\bFUSION\b/.test(actionsUpper) ||
+      /\d{1,2}\s*[/\\]\s*\d{1,2}/.test(actionsUpper));
+
+  if (hasCraftingOrWorldNoise && !hasExplicitOwnerBtn) return false;
+  return hasExplicitOwnerBtn || hasSellWithCardContext;
 }
 
 export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
@@ -524,13 +679,18 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
   const upgradeRightMeta = rois.upgrade_right_meta ?? [];
   const upgradeCost = [...(rois.upgrade_cost ?? []), ...(rois.upgrade_cost_raw ?? [])];
 
+  const sellHeader = rois.sell_header ?? [];
+  const sellButtons = rois.sell_buttons ?? [];
+
   const cardName = rois.droid_card_name ?? [];
   const cardNameRaw = rois.droid_card_name_raw ?? [];
+  const cardNameAdaptive = rois.droid_card_name_adaptive ?? [];
   const cardTierRaw = rois.droid_card_tier_raw ?? [];
   const cardTierAdaptive = rois.droid_card_tier_adaptive ?? [];
   const cardIncome = rois.droid_card_income ?? [];
   const cardMeta = rois.droid_card_meta ?? [];
   const cardActions = rois.droid_card_actions ?? [];
+  const cardSellBtn = rois.droid_card_sell_btn ?? [];
 
   const hudLines = [...(rois.hud_numbers ?? []), ...(rois.hud_bottom_left ?? [])];
   const hudRebirthLines = [...(rois.hud_rebirth ?? []), ...(rois.hud_rebirth_raw ?? [])];
@@ -625,7 +785,51 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
     }
   }
 
-  // 1. Check Upgrade Modal
+  // 1. Check Sell Confirmation Modal FIRST (in-game "SELL DROID?" dialog shows NO droid name text!)
+  if (!modal) {
+    const sellTextUpper = [
+      ...sellHeader,
+      ...sellButtons,
+      ...upgradeHeader,
+      ...cardActions,
+      ...upgradeCost,
+    ]
+      .join(' ')
+      .toUpperCase();
+    const sellBtnsUpper = [...sellButtons, ...cardActions].join(' ').toUpperCase();
+    const hasOwnerCardMenu =
+      /\bWORK\b/.test(cardActionsUpper) ||
+      /\bLOUNGE\b/.test(cardActionsUpper) ||
+      /\bCUSTOMIZE\b/.test(cardActionsUpper);
+
+    const isSellConfirm =
+      !hasOwnerCardMenu &&
+      (sellTextUpper.includes('SELL DROID') ||
+        sellTextUpper.includes('WANT TO SELL THIS DROID') ||
+        sellTextUpper.includes('SURE YOU WANT TO SELL') ||
+        (sellTextUpper.includes('SELL') && sellTextUpper.includes('CONFIRM')) ||
+        (scan.screenKind === 'sell_modal' &&
+          (sellBtnsUpper.includes('SELL') || sellTextUpper.includes('SELL'))));
+
+    if (isSellConfirm) {
+      const soldDroid = matchDroidName([
+        ...sellHeader,
+        ...cardName,
+        ...upgradeLeft,
+        ...upgradeRight,
+        ...cardActions,
+      ]);
+      const soldVariant = extractVariantFromLines([...sellHeader, ...cardMeta, ...upgradeLeftMeta]);
+      modal = {
+        kind: 'sell_modal',
+        droidId: soldDroid,
+        variant: soldVariant,
+      };
+      rawSummary.push(`Sell Confirmation: ${soldDroid ?? 'Active Droid'}`);
+    }
+  }
+
+  // 2. Check Upgrade Modal
   const leftDroid = matchDroidName([...upgradeLeft, ...upgradeLeftMeta]);
   const rightDroid = matchDroidName([...upgradeRight, ...upgradeRightMeta]);
   const isUpgradeHeader = parseUpgradeHeaderHit([...upgradeHeader, ...cardActions]);
@@ -658,51 +862,21 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
     );
   }
 
-  // 2. Check Sell Modal (if not Upgrade Modal)
-  if (!modal) {
-    const centerUpper = [...upgradeHeader, ...cardActions, ...upgradeCost].join(' ').toUpperCase();
-    if (centerUpper.includes('SELL DROID') || (centerUpper.includes('SELL') && centerUpper.includes('CONFIRM'))) {
-      const soldDroid = matchDroidName([...cardName, ...upgradeLeft, ...upgradeRight, ...cardActions]);
-      if (soldDroid) {
-        modal = {
-          kind: 'sell_modal',
-          droidId: soldDroid,
-          variant: extractVariantFromLines([...cardMeta, ...upgradeLeftMeta]),
-        };
-        rawSummary.push(`Sell Modal: ${soldDroid}`);
-      }
-    }
-  }
-
-  // 3. Check Droid Card Modal
+  // 3. Check Owned Droid Card Modal (strictly requires verifiable owner action controls!)
   if (!modal) {
     const cardAllMeta = [...cardTierRaw, ...cardTierAdaptive, ...cardIncome, ...cardMeta];
-    const cardTextUpper = [...cardAllMeta, ...cardActions].join(' ').toUpperCase();
-    const looksLikeCard =
-      scan.screenKind === 'droid_card' ||
-      cardTextUpper.includes('LOUNGE') ||
-      cardTextUpper.includes('WORK') ||
-      cardTextUpper.includes('SWAP') ||
-      cardTextUpper.includes('CUSTOMIZE') ||
-      cardTextUpper.includes('UPGRADE CHIPS') ||
-      cardTextUpper.includes('SELL') ||
-      cardTextUpper.includes('UPGRADE') ||
-      cardTextUpper.includes('RETURN') ||
-      cardTextUpper.includes('CLOSE') ||
-      cardTextUpper.includes('DROID PERK') ||
-      cardTextUpper.includes('CREDITS') ||
-      cardTextUpper.includes('COMPANION') ||
-      cardTextUpper.includes('PERK') ||
-      cardTextUpper.includes('ASTROMECH') ||
-      cardTextUpper.includes('WORKER') ||
-      cardTextUpper.includes('PROTOCOL') ||
-      cardTextUpper.includes('BATTLE');
+    const cardAllActions = [...cardActions, ...cardSellBtn];
+    const cardTextUpper = [...cardAllMeta, ...cardAllActions].join(' ').toUpperCase();
+    const actionsUpper = cardAllActions.join(' ').toUpperCase();
 
-    if (looksLikeCard) {
+    const ownerControlsPresent = hasOwnedCardControls(actionsUpper, cardTextUpper);
+
+    if (ownerControlsPresent) {
       const cleanMetaNameLines = cardMeta.filter((l) => !/[/%+]/.test(l));
       const matchedName =
         matchDroidName(cardName) ||
         matchDroidName(cardNameRaw) ||
+        matchDroidName(cardNameAdaptive) ||
         matchDroidName(cleanMetaNameLines);
       const ocrVariant = extractVariantFromLines(cardAllMeta);
       const ocrRarity =
@@ -712,6 +886,8 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
         extractDroidTypeFromLines(cardAllMeta) ??
         (matchedName ? GAME_DATA.droids[matchedName]?.type ?? null : null);
       const incomeCandidates = extractIncomeCandidates(cardAllMeta, cardIncome);
+      const sellCreditCandidates = extractSellCreditCandidates(cardActions, cardSellBtn);
+      const sellChipCandidates = extractSellChipCandidates(cardActions, cardSellBtn);
 
       const resolved = inferDroidAndVariantByStats(
         matchedName,
@@ -719,11 +895,13 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
         ocrRarity,
         ocrType,
         incomeCandidates,
-        cardTextUpper
+        cardTextUpper,
+        sellCreditCandidates,
+        sellChipCandidates
       );
 
       if (resolved) {
-        const sellVariant = inferVariantFromSellChips(resolved.droidId, cardActions);
+        const sellVariant = inferVariantFromSellChips(resolved.droidId, cardActions, cardSellBtn);
         const variant = resolved.variant ?? ocrVariant ?? sellVariant;
         const kyberColor =
           resolved.kyberColor ??
@@ -741,6 +919,7 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
           variant,
           ...(kyberColor ? { kyberColor } : {}),
           rarity,
+          hasOwnerControls: true,
           workUsed: workFrac?.[0],
           workMax: workFrac?.[1],
           loungeUsed: loungeFrac?.[0],

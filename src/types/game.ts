@@ -171,3 +171,15 @@ export interface DetectionEvent {
   rawLines?: string[];
   timestamp: number;
 }
+
+export interface UndoableNotice {
+  id: string;
+  kind: 'added' | 'removed' | 'upgraded';
+  message: string;
+  droidId: string;
+  variant: VariantId;
+  removedItem?: OwnedDroid;
+  prevVariant?: VariantId;
+  timestamp: number;
+}
+

@@ -1,7 +1,18 @@
 import React from 'react';
+import {
+  ArrowUpRight,
+  CheckCircle2,
+  FlaskConical,
+  Lock,
+  Shield,
+  Sparkles,
+} from 'lucide-react';
 import { RARITY_STYLES, VARIANT_STYLES } from '../data';
 import type { RarityId, SellVerdict, VariantId } from '../types/game';
 
+/**
+ * Clean unboxed variant indicator with a calibrated color swatch (zero pill clutter).
+ */
 export const VariantBadge: React.FC<{ variant: VariantId; compact?: boolean }> = ({
   variant,
   compact = false,
@@ -9,59 +20,60 @@ export const VariantBadge: React.FC<{ variant: VariantId; compact?: boolean }> =
   const st = VARIANT_STYLES[variant] ?? VARIANT_STYLES.BASE;
   return (
     <span
-      className={`inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider ${st.badgeBg} ${st.border} ${st.text}`}
+      className={`inline-flex items-center gap-1.5 whitespace-nowrap text-[11px] font-medium ${st.text}`}
     >
-      {compact ? st.short : st.label}
+      <span className={`h-1.5 w-1.5 shrink-0 rotate-45 ${st.swatch}`} aria-hidden="true" />
+      <span>{compact ? st.short : st.label}</span>
     </span>
   );
 };
 
-const RARITY_SHORT: Record<RarityId, string> = {
-  COMMON: 'COM',
-  RARE: 'RARE',
-  EPIC: 'EPIC',
-  LEGENDARY: 'LEG',
-  MYTHIC: 'MYTH',
-  ICONIC: 'ICON',
-};
-
+/**
+ * Quiet inline typographic rarity label (zero pill boxes).
+ */
 export const RarityBadge: React.FC<{ rarity: RarityId; compact?: boolean }> = ({
   rarity,
   compact = false,
 }) => {
   const st = RARITY_STYLES[rarity] ?? RARITY_STYLES.COMMON;
   return (
-    <span
-      className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${st.pill}`}
-    >
-      <span className={`h-1.5 w-1.5 rounded-full ${st.dot}`} />
-      {compact ? RARITY_SHORT[rarity] ?? st.label.slice(0, 4) : st.label}
+    <span className={`whitespace-nowrap text-[11px] font-medium ${st.text}`}>
+      {compact ? st.label.slice(0, 4) : st.label}
     </span>
   );
 };
 
+/**
+ * Semantic sell-advisor status line combining icon + clear text (never color-only, never pill-soup).
+ */
 export const VerdictBadge: React.FC<{ verdict: SellVerdict; compact?: boolean }> = ({
   verdict,
   compact = false,
 }) => {
-  const styleMap: Record<SellVerdict['kind'], string> = {
-    SAFE_TO_SELL: 'bg-emerald-500/20 border-emerald-400/60 text-emerald-300',
-    KEEP_CURRENT_RB: 'bg-cyan-500/20 border-cyan-400/60 text-cyan-200',
-    KEEP_UPGRADE: 'bg-amber-500/20 border-amber-400/65 text-amber-200',
-    KEEP_FUTURE_RB: 'bg-sky-500/15 border-sky-400/50 text-sky-200',
-    KEEP_FUSION: 'bg-fuchsia-500/20 border-fuchsia-400/60 text-fuchsia-200',
-    KEEP_SUPER_REBIRTH: 'bg-purple-500/20 border-purple-400/60 text-purple-200',
-    PROTECTED: 'bg-slate-600/30 border-slate-400/40 text-slate-300',
+  const metaMap: Record<
+    SellVerdict['kind'],
+    { text: string; Icon: React.ElementType }
+  > = {
+    SAFE_TO_SELL: { text: 'text-emerald-400', Icon: CheckCircle2 },
+    KEEP_CURRENT_RB: { text: 'text-[#F6C453]', Icon: Shield },
+    KEEP_UPGRADE: { text: 'text-amber-300', Icon: ArrowUpRight },
+    KEEP_FUTURE_RB: { text: 'text-sky-300', Icon: Shield },
+    KEEP_FUSION: { text: 'text-fuchsia-300', Icon: FlaskConical },
+    KEEP_SUPER_REBIRTH: { text: 'text-violet-300', Icon: Sparkles },
+    PROTECTED: { text: 'text-slate-400', Icon: Lock },
   };
+
+  const { text, Icon } = metaMap[verdict.kind];
 
   return (
     <span
       title={verdict.detail}
-      className={`inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] font-bold tracking-wide ${styleMap[verdict.kind]} ${
-        compact ? 'max-w-[165px] truncate' : ''
+      className={`inline-flex items-center gap-1.5 text-[11px] font-medium ${text} ${
+        compact ? 'max-w-[195px] truncate' : 'whitespace-nowrap'
       }`}
     >
-      {verdict.headline}
+      <Icon className="h-3 w-3 shrink-0" aria-hidden="true" />
+      <span className="truncate">{verdict.headline}</span>
     </span>
   );
 };

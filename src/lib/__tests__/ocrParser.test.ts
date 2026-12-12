@@ -301,4 +301,67 @@ describe('ocrParser', () => {
       expect(optiSellFallback.modal.variant).toBe('GALACTIC');
     }
   });
+
+  it('rejects buddy base crafting pods and world text that lack owner Droid Card buttons', () => {
+    const buddyCrafting = parseScannerFrame({
+      ok: true,
+      screenKind: 'droid_card',
+      rois: {
+        droid_card_name: ['OPTI-STRK'],
+        droid_card_meta: ['DROID COMPLETE!', 'GALACTIC', 'EPIC', '3.60K/s', 'Battle'],
+        droid_card_actions: [],
+      },
+    });
+    expect(buddyCrafting.modal).toBeNull();
+
+    const floatingWorldText = parseScannerFrame({
+      ok: true,
+      screenKind: 'droid_card',
+      rois: {
+        droid_card_name: ['R9'],
+        droid_card_meta: ['RARE', '1.29K/s', 'Astromech'],
+        droid_card_actions: ['INTERACT'],
+      },
+    });
+    expect(floatingWorldText.modal).toBeNull();
+  });
+
+  it('parses the nameless SELL DROID? confirmation modal and fixes C-3P0 / OCR skeleton droid matching', () => {
+    const sellConfirm = parseScannerFrame({
+      ok: true,
+      screenKind: 'sell_modal',
+      rois: {
+        sell_header: ['SELL DROID?', 'Are you sure you want to sell this Droid?'],
+        sell_buttons: ['B CLOSE', 'SELL'],
+      },
+    });
+    expect(sellConfirm.modal?.kind).toBe('sell_modal');
+    if (sellConfirm.modal?.kind === 'sell_modal') {
+      expect(sellConfirm.modal.droidId).toBeNull();
+    }
+
+    expect(matchDroidName(['C-3PO'])).toBe('C-3P0');
+    expect(matchDroidName(['C3P0'])).toBe('C-3P0');
+    expect(matchDroidName(['D-O'])).toBe('D-0');
+    expect(matchDroidName(['STRIKE ORB'])).toBe('STRIKE-ORB');
+    expect(matchDroidName(['81 BATTLE'])).toBe('B1 BATTLE');
+
+    // Solve droid + variant purely from sell_btn credits + chips + rarity/type when name & income fail OCR
+    const sellBtnSolved = parseScannerFrame({
+      ok: true,
+      screenKind: 'droid_card',
+      rois: {
+        droid_card_name: [],
+        droid_card_meta: ['MYTHIC', 'Battle'],
+        droid_card_actions: ['WORK 30/33', 'LOUNGE 5/11', 'SELL', 'CLOSE'],
+        droid_card_sell_btn: ['750.12B', '204'],
+      },
+    });
+    expect(sellBtnSolved.modal?.kind).toBe('droid_card');
+    if (sellBtnSolved.modal?.kind === 'droid_card') {
+      expect(sellBtnSolved.modal.droidId).toBe('IG');
+      expect(sellBtnSolved.modal.variant).toBe('GALACTIC');
+    }
+  });
 });
+

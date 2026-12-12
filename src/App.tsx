@@ -1,16 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CommandDeck, type DeckTab } from './components/CommandDeck';
 import { CompactHud } from './components/CompactHud';
-import { GAME_DATA, VARIANT_RANK, getNextVariant } from './data';
+import { GAME_DATA, VARIANT_RANK, VARIANT_STYLES, getNextVariant } from './data';
 import { parseScannerFrame, type OcrScanOutput } from './lib/ocrParser';
 import { evaluateInventory, getUpcomingNeeds } from './lib/sellAdvisor';
 import { useTrackerStore } from './store/useTrackerStore';
-import type { VariantId } from './types/game';
+import type { UndoableNotice, VariantId } from './types/game';
 
 function getInitialMode(): 'hud' | 'deck' {
   if (typeof window !== 'undefined') {
     const params = new URLSearchParams(window.location.search);
     if (params.get('mode') === 'deck') return 'deck';
+    // In browser preview (outside Electron), default to full Command Deck on wide viewports
+    if (!window.droidHud?.isElectron && window.innerWidth >= 900) return 'deck';
   }
   return 'hud';
 }
@@ -26,6 +28,7 @@ export function App() {
     stepUpgradeDroid,
     updateDroidLocation,
     removeDroid,
+    restoreDroid,
     promoteDroidByNameAndVariant,
     toggleDroidexVariant,
     updateAdvisorOptions,
@@ -44,8 +47,11 @@ export function App() {
   const [isClickThrough, setIsClickThrough] = useState(false);
   const [isScanning, setIsScanning] = useState(false);
   const [monitors, setMonitors] = useState<Array<{ index: number; label: string }>>([]);
+  const [undoNotice, setUndoNotice] = useState<UndoableNotice | null>(null);
 
   const lastCardKeyRef = useRef<string | null>(null);
+  const pendingCardAddRef = useRef<{ key: string; count: number } | null>(null);
+  const lastViewedCardRef = useRef<{ droidId: string; variant: VariantId; seenAt: number } | null>(null);
   const lastRebirthKeyRef = useRef<string | null>(null);
   const lastSuperKeyRef = useRef<string | null>(null);
   const pendingHudRbRef = useRef<{ value: number; count: number } | null>(null);
@@ -56,7 +62,15 @@ export function App() {
     kyber?: { value: string; count: number };
   }>({});
   const pendingUpgradeRef = useRef<{ droidId: string; fromVariant: VariantId; toVariant: VariantId } | null>(null);
+  const pendingSellRef = useRef<{ droidId: string | null; variant: VariantId | null; seenAt: number } | null>(null);
   const scanInFlightRef = useRef(false);
+
+  // Auto-dismiss undo notice after 14 seconds
+  useEffect(() => {
+    if (!undoNotice) return;
+    const timer = setTimeout(() => setUndoNotice(null), 14_000);
+    return () => clearTimeout(timer);
+  }, [undoNotice]);
 
   const verdicts = useMemo(
     () =>
@@ -103,6 +117,43 @@ export function App() {
       return next;
     });
   }, []);
+
+  const handleUndoNotice = useCallback(() => {
+    if (!undoNotice) return;
+    if (undoNotice.kind === 'removed' && undoNotice.removedItem) {
+      restoreDroid(undoNotice.removedItem);
+    } else if (undoNotice.kind === 'added') {
+      const match = state.inventory.find(
+        (i) => i.droidId === undoNotice.droidId && i.variant === undoNotice.variant
+      );
+      if (match) removeDroid(match.uid);
+    } else if (undoNotice.kind === 'upgraded' && undoNotice.prevVariant) {
+      const match = state.inventory.find(
+        (i) => i.droidId === undoNotice.droidId && i.variant === undoNotice.variant
+      );
+      if (match) updateDroidVariant(match.uid, undoNotice.prevVariant, 'manual');
+    }
+    setUndoNotice(null);
+  }, [undoNotice, restoreDroid, state.inventory, removeDroid, updateDroidVariant]);
+
+  const handleRemoveWithUndo = useCallback(
+    (uid: string) => {
+      const item = state.inventory.find((i) => i.uid === uid);
+      removeDroid(uid);
+      if (item) {
+        setUndoNotice({
+          id: `${Date.now()}`,
+          kind: 'removed',
+          message: `Removed ${item.droidId} (${VARIANT_STYLES[item.variant].label})`,
+          droidId: item.droidId,
+          variant: item.variant,
+          removedItem: item,
+          timestamp: Date.now(),
+        });
+      }
+    },
+    [state.inventory, removeDroid]
+  );
 
   const processScanResult = useCallback(
     (res: OcrScanOutput, isManual: boolean) => {
@@ -192,11 +243,81 @@ export function App() {
         });
       }
 
+      // Commit or cancel a pending Sell Confirmation when the modal closes
+      if (pendingSellRef.current && parsed.modal?.kind !== 'sell_modal') {
+        const pendingSell = pendingSellRef.current;
+        pendingSellRef.current = null;
+
+        const returnedToSameCard =
+          parsed.modal?.kind === 'droid_card' &&
+          pendingSell.droidId &&
+          parsed.modal.droidId === pendingSell.droidId &&
+          (!pendingSell.variant || !parsed.modal.variant || parsed.modal.variant === pendingSell.variant);
+
+        if (returnedToSameCard) {
+          pushDetection({
+            type: 'sell_modal',
+            summary: `Sell cancelled: kept ${pendingSell.droidId}`,
+          });
+        } else if (state.autoRemoveSold && pendingSell.droidId) {
+          const match =
+            state.inventory.find(
+              (i) => i.droidId === pendingSell.droidId && (!pendingSell.variant || i.variant === pendingSell.variant)
+            ) ?? state.inventory.find((i) => i.droidId === pendingSell.droidId);
+
+          if (match) {
+            removeDroid(match.uid);
+            lastViewedCardRef.current = null;
+            setUndoNotice({
+              id: `${Date.now()}`,
+              kind: 'removed',
+              message: `Sold & removed ${match.droidId} (${VARIANT_STYLES[match.variant].label})`,
+              droidId: match.droidId,
+              variant: match.variant,
+              removedItem: match,
+              timestamp: Date.now(),
+            });
+            pushDetection({
+              type: 'sell_modal',
+              summary: `Sold & Removed: ${match.droidId} [${match.variant}]`,
+            });
+          }
+        }
+      }
+
+      // Commit or cancel a pending Upgrade when the modal closes
+      if (pendingUpgradeRef.current && parsed.modal?.kind !== 'upgrade_modal') {
+        const pending = pendingUpgradeRef.current;
+        pendingUpgradeRef.current = null;
+
+        const returnedToUnupgradedCard =
+          parsed.modal?.kind === 'droid_card' &&
+          parsed.modal.droidId === pending.droidId &&
+          parsed.modal.variant === pending.fromVariant;
+
+        if (!returnedToUnupgradedCard && state.autoApplyUpgrades) {
+          promoteDroidByNameAndVariant(pending.droidId, pending.fromVariant, pending.toVariant);
+          setUndoNotice({
+            id: `${Date.now()}`,
+            kind: 'upgraded',
+            message: `Upgraded ${pending.droidId} to ${VARIANT_STYLES[pending.toVariant].label}`,
+            droidId: pending.droidId,
+            variant: pending.toVariant,
+            prevVariant: pending.fromVariant,
+            timestamp: Date.now(),
+          });
+          pushDetection({
+            type: 'upgrade_modal',
+            summary: `Auto-Promoted: ${pending.droidId} -> ${pending.toVariant}`,
+          });
+        }
+      }
+
       // Modal handling
       if (parsed.modal?.kind === 'super_rebirth_modal') {
         lastCardKeyRef.current = null;
+        pendingCardAddRef.current = null;
         lastRebirthKeyRef.current = null;
-        pendingUpgradeRef.current = null;
         const srb = parsed.modal;
         const superKey = `${srb.superRebirthRank ?? '?'}:${srb.requiredRebirthRank ?? '?'}:${srb.requiredVariant ?? '?'}:${srb.requiredRarity ?? '?'}`;
 
@@ -214,14 +335,14 @@ export function App() {
           lastSuperKeyRef.current = superKey;
           pushDetection({
             type: 'super_rebirth_modal',
-            summary: `Super Rebirth #${srb.superRebirthRank ?? '?'} • Req RB ${srb.requiredRebirthRank ?? '?'} & ${srb.requiredVariant ?? '?'} ${srb.requiredRarity ?? '?'}`,
+            summary: `Super Rebirth #${srb.superRebirthRank ?? '?'} · Req RB ${srb.requiredRebirthRank ?? '?'} & ${srb.requiredVariant ?? '?'} ${srb.requiredRarity ?? '?'}`,
             rawLines: parsed.rawSummary,
           });
         }
       } else if (parsed.modal?.kind === 'rebirth_modal') {
         lastCardKeyRef.current = null;
+        pendingCardAddRef.current = null;
         lastSuperKeyRef.current = null;
-        pendingUpgradeRef.current = null;
         const rb = parsed.modal;
         const resolvedCycle = rb.cycleId ?? state.cycleId;
         const resolvedTarget = rb.targetRank ?? state.currentRebirth + 1;
@@ -233,23 +354,25 @@ export function App() {
             setCurrentRebirth(rb.targetRank - 1);
           }
 
-          const cycle = GAME_DATA.cycles.find((c) => c.id === resolvedCycle);
-          const step = cycle?.steps.find((s) => s.to === resolvedTarget);
-          if (step) {
-            rb.slotStates.forEach((slotState, idx) => {
-              if (slotState !== 'met') return;
-              const req = step.reqs[idx];
-              if (!req) return;
-              const reqRank = VARIANT_RANK[req.tier] ?? 1;
-              const alreadyMet = state.inventory.some((item) => {
-                if (item.droidId === req.droid && (VARIANT_RANK[item.variant] ?? 1) >= reqRank) return true;
-                const covers = GAME_DATA.fusionShortcuts[item.droidId];
-                return Boolean(covers?.includes(req.droid) && (VARIANT_RANK[item.variant] ?? 1) >= reqRank);
+          if (!state.visitingMode) {
+            const cycle = GAME_DATA.cycles.find((c) => c.id === resolvedCycle);
+            const step = cycle?.steps.find((s) => s.to === resolvedTarget);
+            if (step) {
+              rb.slotStates.forEach((slotState, idx) => {
+                if (slotState !== 'met') return;
+                const req = step.reqs[idx];
+                if (!req) return;
+                const reqRank = VARIANT_RANK[req.tier] ?? 1;
+                const alreadyMet = state.inventory.some((item) => {
+                  if (item.droidId === req.droid && (VARIANT_RANK[item.variant] ?? 1) >= reqRank) return true;
+                  const covers = GAME_DATA.fusionShortcuts[item.droidId];
+                  return Boolean(covers?.includes(req.droid) && (VARIANT_RANK[item.variant] ?? 1) >= reqRank);
+                });
+                if (!alreadyMet) {
+                  addDroidFromScan(req.droid, req.tier, 'work', 'ocr-rebirth');
+                }
               });
-              if (!alreadyMet) {
-                addDroidFromScan(req.droid, req.tier, 'work', 'ocr-rebirth');
-              }
-            });
+            }
           }
         }
 
@@ -261,8 +384,69 @@ export function App() {
             rawLines: parsed.rawSummary,
           });
         }
+      } else if (parsed.modal?.kind === 'sell_modal') {
+        lastCardKeyRef.current = null;
+        pendingCardAddRef.current = null;
+        lastRebirthKeyRef.current = null;
+        lastSuperKeyRef.current = null;
+
+        const sold = parsed.modal;
+        const recentCard =
+          lastViewedCardRef.current && Date.now() - lastViewedCardRef.current.seenAt < 35_000
+            ? lastViewedCardRef.current
+            : null;
+        const targetDroidId = sold.droidId ?? recentCard?.droidId ?? null;
+        const targetVariant =
+          sold.variant ?? (recentCard && recentCard.droidId === targetDroidId ? recentCard.variant : null);
+
+        if (isManual && targetDroidId && state.autoRemoveSold) {
+          const match =
+            state.inventory.find(
+              (i) => i.droidId === targetDroidId && (!targetVariant || i.variant === targetVariant)
+            ) ?? state.inventory.find((i) => i.droidId === targetDroidId);
+          if (match) {
+            removeDroid(match.uid);
+            lastViewedCardRef.current = null;
+            setUndoNotice({
+              id: `${Date.now()}`,
+              kind: 'removed',
+              message: `Sold & removed ${match.droidId} (${VARIANT_STYLES[match.variant].label})`,
+              droidId: match.droidId,
+              variant: match.variant,
+              removedItem: match,
+              timestamp: Date.now(),
+            });
+            pushDetection({
+              type: 'sell_modal',
+              summary: `Sold & Removed: ${match.droidId} [${match.variant}]`,
+              rawLines: parsed.rawSummary,
+            });
+          } else {
+            pushDetection({
+              type: 'sell_modal',
+              summary: `Sell Screen detected (${targetDroidId} not in base log)`,
+              rawLines: parsed.rawSummary,
+            });
+          }
+        } else {
+          if (!pendingSellRef.current) {
+            pushDetection({
+              type: 'sell_modal',
+              summary: targetDroidId
+                ? `Sell Confirmation armed: ${targetDroidId}${targetVariant ? ` [${targetVariant}]` : ''}`
+                : 'Sell Confirmation detected — awaiting confirmation',
+              rawLines: parsed.rawSummary,
+            });
+          }
+          pendingSellRef.current = {
+            droidId: targetDroidId,
+            variant: targetVariant,
+            seenAt: Date.now(),
+          };
+        }
       } else if (parsed.modal?.kind === 'upgrade_modal') {
         lastCardKeyRef.current = null;
+        pendingCardAddRef.current = null;
         lastRebirthKeyRef.current = null;
         lastSuperKeyRef.current = null;
         const { droidId, fromVariant, toVariant, chipCost } = parsed.modal;
@@ -281,45 +465,70 @@ export function App() {
           summary: `Upgrade Screen: ${droidId} (${resolvedFrom} -> ${resolvedTo}${chipCost ? `, ${chipCost} chips` : ''})`,
           rawLines: parsed.rawSummary,
         });
-      } else {
-        // If upgrade modal just closed, promote droid if autoApplyUpgrades is enabled
-        if (pendingUpgradeRef.current && state.autoApplyUpgrades) {
-          const pending = pendingUpgradeRef.current;
-          promoteDroidByNameAndVariant(pending.droidId, pending.fromVariant, pending.toVariant);
-          pushDetection({
-            type: 'upgrade_modal',
-            summary: `Auto-Promoted: ${pending.droidId} -> ${pending.toVariant}`,
-          });
+      } else if (parsed.modal?.kind === 'droid_card') {
+        const card = parsed.modal;
+        const cardKey = `${card.droidId}:${card.variant ?? 'UNCLEAR'}`;
+
+        if (typeof card.workUsed === 'number' && typeof card.workMax === 'number') {
+          updateTelemetry({ workSlotsUsed: card.workUsed, workSlotsMax: card.workMax });
         }
-        pendingUpgradeRef.current = null;
+        if (typeof card.loungeUsed === 'number' && typeof card.loungeMax === 'number') {
+          updateTelemetry({ loungeSlotsUsed: card.loungeUsed, loungeSlotsMax: card.loungeMax });
+        }
 
-        if (parsed.modal?.kind === 'droid_card') {
-          const card = parsed.modal;
-          const cardKey = `${card.droidId}:${card.variant ?? 'UNCLEAR'}`;
+        if (card.variant !== null) {
+          lastViewedCardRef.current = {
+            droidId: card.droidId,
+            variant: card.variant,
+            seenAt: Date.now(),
+          };
+        }
 
-          if (typeof card.workUsed === 'number' && typeof card.workMax === 'number') {
-            updateTelemetry({ workSlotsUsed: card.workUsed, workSlotsMax: card.workMax });
+        if (card.variant === null) {
+          pendingCardAddRef.current = null;
+          if (isManual) {
+            pushDetection({
+              type: 'droid_card',
+              summary: `Detected ${card.droidId} — tier unclear, hold card briefly`,
+              rawLines: parsed.rawSummary,
+            });
           }
-          if (typeof card.loungeUsed === 'number' && typeof card.loungeMax === 'number') {
-            updateTelemetry({ loungeSlotsUsed: card.loungeUsed, loungeSlotsMax: card.loungeMax });
-          }
-
-          if (card.variant === null) {
-            if (isManual) {
-              pushDetection({
-                type: 'droid_card',
-                summary: `Detected ${card.droidId} — tier unclear, hold card briefly`,
-                rawLines: parsed.rawSummary,
-              });
+        } else if (cardKey !== lastCardKeyRef.current || isManual) {
+          // Require 2 consecutive matching frames on live auto-scans to eliminate transient/buddy-base misreads
+          let confirmedToAdd = isManual;
+          if (!isManual) {
+            if (pendingCardAddRef.current?.key === cardKey) {
+              pendingCardAddRef.current.count += 1;
+              if (pendingCardAddRef.current.count >= 2) confirmedToAdd = true;
+            } else {
+              pendingCardAddRef.current = { key: cardKey, count: 1 };
             }
-          } else if (cardKey !== lastCardKeyRef.current || isManual) {
+          }
+
+          if (confirmedToAdd) {
             lastCardKeyRef.current = cardKey;
             const alreadyInBase = state.inventory.some(
               (i) => i.droidId === card.droidId && i.variant === card.variant
             );
-            if (state.autoApplyCardAdds && !alreadyInBase) {
+            if (state.visitingMode) {
+              if (isManual) {
+                pushDetection({
+                  type: 'droid_card',
+                  summary: `Visiting Mode active — skipped logging ${card.droidId} [${card.variant}]`,
+                  rawLines: parsed.rawSummary,
+                });
+              }
+            } else if (state.autoApplyCardAdds && card.hasOwnerControls && !alreadyInBase) {
               const wasAdded = addDroidFromScan(card.droidId, card.variant, 'work', 'ocr-card', card.kyberColor);
               if (wasAdded) {
+                setUndoNotice({
+                  id: `${Date.now()}`,
+                  kind: 'added',
+                  message: `Logged ${card.droidId} (${VARIANT_STYLES[card.variant].label})`,
+                  droidId: card.droidId,
+                  variant: card.variant,
+                  timestamp: Date.now(),
+                });
                 pushDetection({
                   type: 'droid_card',
                   summary: `Added from Card: ${card.droidId} [${card.variant}]`,
@@ -334,37 +543,25 @@ export function App() {
               });
             }
           }
-        } else {
-          lastCardKeyRef.current = null;
-          if (parsed.modal?.kind === 'sell_modal') {
-            const sold = parsed.modal;
-            const match = state.inventory.find(
-              (i) => i.droidId === sold.droidId && (!sold.variant || i.variant === sold.variant)
-            );
-            if (match) {
-              removeDroid(match.uid);
-              pushDetection({
-                type: 'sell_modal',
-                summary: `Removed Sold Droid: ${sold.droidId}`,
-                rawLines: parsed.rawSummary,
-              });
-            }
-          } else if (isManual && parsed.rawSummary.length === 0) {
-            const nonEmptyRois = Object.entries(res.rois ?? {})
-              .filter(([, lines]) => Array.isArray(lines) && lines.length > 0)
-              .slice(0, 4)
-              .map(([k, lines]) => `${k}: ${lines.join(' ')}`);
-            pushDetection({
-              type: 'hud',
-              summary: `Scanned (${res.elapsedMs ?? 0}ms, ${res.screenKind ?? 'hud'}) \u2022 No active Droid Card or Modal found`,
-              ...(nonEmptyRois.length > 0 ? { rawLines: nonEmptyRois } : {}),
-            });
-          } else if (isManual && parsed.rawSummary.length > 0) {
-            pushDetection({
-              type: 'hud',
-              summary: parsed.rawSummary.join(' \u2022 '),
-            });
-          }
+        }
+      } else {
+        lastCardKeyRef.current = null;
+        pendingCardAddRef.current = null;
+        if (isManual && parsed.rawSummary.length === 0) {
+          const nonEmptyRois = Object.entries(res.rois ?? {})
+            .filter(([, lines]) => Array.isArray(lines) && lines.length > 0)
+            .slice(0, 4)
+            .map(([k, lines]) => `${k}: ${lines.join(' ')}`);
+          pushDetection({
+            type: 'hud',
+            summary: `Scanned (${res.elapsedMs ?? 0}ms, ${res.screenKind ?? 'hud'}) · No active Droid Card or Modal found`,
+            ...(nonEmptyRois.length > 0 ? { rawLines: nonEmptyRois } : {}),
+          });
+        } else if (isManual && parsed.rawSummary.length > 0) {
+          pushDetection({
+            type: 'hud',
+            summary: parsed.rawSummary.join(' · '),
+          });
         }
       }
     },
@@ -378,10 +575,12 @@ export function App() {
       setCycleId,
       state.autoApplyCardAdds,
       state.autoApplyUpgrades,
+      state.autoRemoveSold,
       state.autoSyncRebirthScreen,
       state.currentRebirth,
       state.cycleId,
       state.inventory,
+      state.visitingMode,
       upcomingNeeds,
       updateSuperRebirth,
       updateTelemetry,
@@ -469,13 +668,16 @@ export function App() {
 
   if (mode === 'deck') {
     return (
-      <div className="h-screen w-screen p-2">
+      <div className="h-screen w-screen p-1.5">
         <CommandDeck
           state={state}
           verdicts={verdicts}
           activeTab={deckTab}
           isScanning={isScanning}
           monitors={monitors}
+          undoNotice={undoNotice}
+          onUndoNotice={handleUndoNotice}
+          onDismissUndo={() => setUndoNotice(null)}
           onTabChange={setDeckTab}
           onToggleMode={handleToggleMode}
           onMinimize={() => window.droidHud?.minimize()}
@@ -488,7 +690,7 @@ export function App() {
           onUpdateVariant={(uid, v) => updateDroidVariant(uid, v, 'manual')}
           onUpdateLocation={updateDroidLocation}
           onUpgradeDroid={stepUpgradeDroid}
-          onRemoveDroid={removeDroid}
+          onRemoveDroid={handleRemoveWithUndo}
           onSellAllSafe={handleSellAllSafe}
           onToggleDroidex={toggleDroidexVariant}
           onUpdateAdvisorOptions={updateAdvisorOptions}
@@ -496,6 +698,9 @@ export function App() {
           onTestScreenshot={handleTestScreenshot}
           onToggleAutoScan={() =>
             setScannerConfig({ autoScanEnabled: !state.autoScanEnabled })
+          }
+          onToggleVisitingMode={() =>
+            setScannerConfig({ visitingMode: !state.visitingMode })
           }
           onSetScannerConfig={setScannerConfig}
           onLoadDemo={loadDemoBase}
@@ -506,24 +711,30 @@ export function App() {
   }
 
   return (
-    <div className="h-screen w-screen p-1.5">
+    <div className="h-screen w-screen p-1">
       <CompactHud
         state={state}
         verdicts={verdicts}
         isClickThrough={isClickThrough}
         isScanning={isScanning}
+        undoNotice={undoNotice}
+        onUndoNotice={handleUndoNotice}
+        onDismissUndo={() => setUndoNotice(null)}
         onToggleMode={handleToggleMode}
         onToggleClickThrough={handleToggleClickThrough}
         onScanNow={() => runLiveScan(true)}
         onToggleAutoScan={() =>
           setScannerConfig({ autoScanEnabled: !state.autoScanEnabled })
         }
+        onToggleVisitingMode={() =>
+          setScannerConfig({ visitingMode: !state.visitingMode })
+        }
         onChangeCycle={setCycleId}
         onChangeRebirth={setCurrentRebirth}
         onUpdateAdvisorOptions={updateAdvisorOptions}
         onAddDroid={(d, v) => addDroid(d, v, 'work', 'manual')}
         onUpgradeDroid={stepUpgradeDroid}
-        onRemoveDroid={removeDroid}
+        onRemoveDroid={handleRemoveWithUndo}
         onMinimize={() => window.droidHud?.minimize()}
         onClose={() => window.droidHud?.close()}
       />

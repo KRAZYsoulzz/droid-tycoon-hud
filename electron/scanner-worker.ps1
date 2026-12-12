@@ -41,33 +41,44 @@ public static class FastOcrHelper {
                 return hits;
             };
 
-            int upgYellow  = countBox(0.37, 0.75, 0.58, 0.82, (r, g, b) => r > 215 && g > 195 && b < 40);
-            if (upgYellow >= 150) return "upgrade_modal";
+            // 1. Sell Confirmation Modal ("SELL DROID?" orange title + side-by-side gray CLOSE on left & yellow SELL on right)
+            int sellOrange = countBox(0.17, 0.43, 0.72, 0.59, (r, g, b) => r > 210 && g > 125 && g < 215 && b < 55);
+            int sellBtnYellow = countBox(0.43, 0.68, 0.72, 0.80, (r, g, b) => r > 215 && g > 195 && b < 45);
+            int sellBtnGrayLeft = countBox(0.17, 0.68, 0.42, 0.80, (r, g, b) =>
+                Math.Abs(r - g) < 18 && Math.Abs(g - b) < 18 && r > 100 && r < 210
+            );
+            if (sellBtnYellow >= 55 && sellBtnGrayLeft >= 55 && sellOrange >= 18) {
+                return "sell_modal";
+            }
 
-            int rbGreen    = countBox(0.05, 0.26, 0.95, 0.51, (r, g, b) => g > 190 && r < 60 && b < 110);
+            // 2. Upgrade Modal (centered yellow UPGRADE button stacked above gray CLOSE button)
+            int upgYellow = countBox(0.37, 0.74, 0.60, 0.83, (r, g, b) => r > 215 && g > 195 && b < 40);
+            if (upgYellow >= 140 && sellBtnGrayLeft < 40) return "upgrade_modal";
+
+            // 3. Rebirth Modal (bright green GAIN/cards banner)
+            int rbGreen = countBox(0.05, 0.26, 0.95, 0.51, (r, g, b) => g > 190 && r < 60 && b < 110);
             if (rbGreen >= 45) return "rebirth_modal";
 
-            int cardDark   = countBox(0.14, 0.16, 0.80, 0.82, (r, g, b) => r < 28 && g < 28 && b < 28);
-            int cardYellow = countBox(0.45, 0.18, 0.80, 0.78, (r, g, b) => r > 195 && g > 145 && b < 55);
-            int cardActionBtns = countBox(0.45, 0.18, 0.80, 0.78, (r, g, b) =>
-                (r > 195 && g < 80 && b < 80) || (g > 175 && b > 165 && r < 95) || (g > 175 && r < 85 && b < 110)
+            // 4. Droid Card vs Super Rebirth Modal
+            int cardDark = countBox(0.10, 0.14, 0.84, 0.84, (r, g, b) => r < 28 && g < 28 && b < 28);
+            int cardYellow = countBox(0.46, 0.16, 0.88, 0.80, (r, g, b) => r > 195 && g > 145 && b < 55);
+            int cardCloseGray = countBox(0.50, 0.74, 0.86, 0.90, (r, g, b) =>
+                Math.Abs(r - g) < 16 && Math.Abs(g - b) < 16 && r > 115 && r < 215
             );
-            int cardCyan   = countBox(0.10, 0.06, 0.84, 0.92, (r, g, b) => b > 170 && g > 170 && r < 95);
-            int cardCloseGray = countBox(0.54, 0.74, 0.78, 0.86, (r, g, b) =>
-                Math.Abs(r - g) < 14 && Math.Abs(g - b) < 14 && r > 120 && r < 215
-            );
-            int srbDark    = countBox(0.05, 0.10, 0.95, 0.90, (r, g, b) => r < 30 && g < 20 && b < 45);
-            int srbPurple  = countBox(0.02, 0.02, 0.98, 0.12, (r, g, b) => r > 60 && b > 120 && g < 70);
+            int srbDark = countBox(0.05, 0.10, 0.95, 0.90, (r, g, b) => r < 30 && g < 20 && b < 45);
+            int srbPurple = countBox(0.02, 0.02, 0.98, 0.12, (r, g, b) => r > 60 && b > 120 && g < 70);
 
-            if (srbDark >= 240 && srbPurple >= 3 && cardYellow < 18 && cardActionBtns < 20 && cardCloseGray < 25) {
+            if (srbDark >= 240 && srbPurple >= 3 && cardYellow < 22 && cardCloseGray < 25) {
                 return "super_rebirth_modal";
             }
 
-            if (cardDark >= 45 && (cardYellow >= 18 || cardActionBtns >= 20 || cardCyan >= 5 || cardCloseGray >= 25)) {
+            // Require solid black modal body PLUS right-side yellow action buttons (or gray CLOSE + yellow buttons)
+            // Prevents triggering droid_card while walking around a buddy's base or crafting hologram
+            if (cardDark >= 60 && (cardYellow >= 28 || (cardCloseGray >= 25 && cardYellow >= 12))) {
                 return "droid_card";
             }
 
-            if (srbDark >= 240) return "super_rebirth_modal";
+            if (srbDark >= 240 && srbPurple >= 2) return "super_rebirth_modal";
 
             return "hud";
         } finally {
@@ -513,16 +524,26 @@ function Analyze-Bitmap {
     $badges = @{}
 
     $cardRois = @{
-        droid_card_name          = @{ rx = 0.06; ry = 0.22; rw = 0.39; rh = 0.18; scale = 2.2; filter = 'white_on_black_inv' }
-        droid_card_name_raw      = @{ rx = 0.06; ry = 0.22; rw = 0.39; rh = 0.18; scale = 2.0; filter = 'none' }
-        droid_card_tier_raw      = @{ rx = 0.10; ry = 0.31; rw = 0.35; rh = 0.14; scale = 2.4; filter = 'none' }
-        droid_card_tier_adaptive = @{ rx = 0.10; ry = 0.31; rw = 0.35; rh = 0.14; scale = 2.5; filter = 'adaptive_bright_inv' }
-        droid_card_income        = @{ rx = 0.10; ry = 0.50; rw = 0.26; rh = 0.16; scale = 2.6; filter = 'white_on_black_inv' }
-        droid_card_meta          = @{ rx = 0.10; ry = 0.32; rw = 0.35; rh = 0.36; scale = 2.0; filter = 'none' }
-        droid_card_actions       = @{ rx = 0.43; ry = 0.18; rw = 0.39; rh = 0.62; scale = 1.8; filter = 'none' }
+        droid_card_name          = @{ rx = 0.05; ry = 0.20; rw = 0.40; rh = 0.18; scale = 2.2; filter = 'white_on_black_inv' }
+        droid_card_name_raw      = @{ rx = 0.05; ry = 0.20; rw = 0.40; rh = 0.18; scale = 2.0; filter = 'none' }
+        droid_card_name_adaptive = @{ rx = 0.05; ry = 0.20; rw = 0.40; rh = 0.18; scale = 2.2; filter = 'adaptive_bright_inv' }
+        droid_card_tier_raw      = @{ rx = 0.06; ry = 0.30; rw = 0.38; rh = 0.14; scale = 2.4; filter = 'none' }
+        droid_card_tier_adaptive = @{ rx = 0.06; ry = 0.30; rw = 0.38; rh = 0.14; scale = 2.5; filter = 'adaptive_bright_inv' }
+        droid_card_income        = @{ rx = 0.06; ry = 0.48; rw = 0.34; rh = 0.20; scale = 2.6; filter = 'white_on_black_inv' }
+        droid_card_meta          = @{ rx = 0.06; ry = 0.30; rw = 0.38; rh = 0.40; scale = 2.0; filter = 'none' }
+        droid_card_actions       = @{ rx = 0.41; ry = 0.14; rw = 0.50; rh = 0.78; scale = 1.8; filter = 'none' }
+        droid_card_sell_btn      = @{ rx = 0.64; ry = 0.64; rw = 0.27; rh = 0.18; scale = 2.4; filter = 'white_soft_inv' }
+    }
+
+    $sellRois = @{
+        sell_header  = @{ rx = 0.14; ry = 0.40; rw = 0.72; rh = 0.28; scale = 2.0; filter = 'none' }
+        sell_buttons = @{ rx = 0.14; ry = 0.66; rw = 0.72; rh = 0.16; scale = 2.0; filter = 'none' }
     }
 
     switch ($screenKind) {
+        'sell_modal' {
+            Invoke-RoiMap -Bitmap $Bitmap -Rois $sellRois -Results $results
+        }
         'droid_card' {
             Invoke-RoiMap -Bitmap $Bitmap -Rois $cardRois -Results $results
         }
@@ -594,6 +615,7 @@ function Analyze-Bitmap {
             }
             if ($ForceCardCheck) {
                 Invoke-RoiMap -Bitmap $Bitmap -Rois $cardRois -Results $results
+                Invoke-RoiMap -Bitmap $Bitmap -Rois $sellRois -Results $results
             }
         }
     }

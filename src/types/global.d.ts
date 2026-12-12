@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 import type { OcrScanOutput } from '../lib/ocrParser';
 
 export interface DroidHudBridge {

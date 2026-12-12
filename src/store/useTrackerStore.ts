@@ -30,7 +30,9 @@ export interface TrackerState {
   scanIntervalMs: number;
   autoApplyCardAdds: boolean;
   autoApplyUpgrades: boolean;
+  autoRemoveSold: boolean;
   autoSyncRebirthScreen: boolean;
+  visitingMode: boolean;
   selectedMonitor: number;
   scannerPresetVersion?: number;
 }
@@ -101,7 +103,9 @@ export function createInitialState(): TrackerState {
     scanIntervalMs: 300,
     autoApplyCardAdds: true,
     autoApplyUpgrades: true,
+    autoRemoveSold: true,
     autoSyncRebirthScreen: true,
+    visitingMode: false,
     selectedMonitor: -1,
     scannerPresetVersion: 2,
   };
@@ -346,6 +350,16 @@ export function useTrackerStore() {
     }));
   }, []);
 
+  const restoreDroid = useCallback((item: OwnedDroid) => {
+    setState((s) => {
+      if (s.inventory.some((i) => i.uid === item.uid)) return s;
+      return {
+        ...s,
+        inventory: [item, ...s.inventory],
+      };
+    });
+  }, []);
+
   const promoteDroidByNameAndVariant = useCallback(
     (droidId: string, fromVariant: VariantId, toVariant: VariantId) => {
       const now = Date.now();
@@ -456,7 +470,9 @@ export function useTrackerStore() {
           | 'scanIntervalMs'
           | 'autoApplyCardAdds'
           | 'autoApplyUpgrades'
+          | 'autoRemoveSold'
           | 'autoSyncRebirthScreen'
+          | 'visitingMode'
           | 'selectedMonitor'
         >
       >
@@ -519,6 +535,7 @@ export function useTrackerStore() {
     stepUpgradeDroid,
     updateDroidLocation,
     removeDroid,
+    restoreDroid,
     promoteDroidByNameAndVariant,
     toggleDroidexVariant,
     updateAdvisorOptions,
