@@ -494,16 +494,7 @@ export function App() {
             });
           }
         } else if (cardKey !== lastCardKeyRef.current || isManual) {
-          // Require 2 consecutive matching frames on live auto-scans to eliminate transient/buddy-base misreads
-          let confirmedToAdd = isManual;
-          if (!isManual) {
-            if (pendingCardAddRef.current?.key === cardKey) {
-              pendingCardAddRef.current.count += 1;
-              if (pendingCardAddRef.current.count >= 2) confirmedToAdd = true;
-            } else {
-              pendingCardAddRef.current = { key: cardKey, count: 1 };
-            }
-          }
+          const confirmedToAdd = true;
 
           if (confirmedToAdd) {
             lastCardKeyRef.current = cardKey;
