@@ -644,12 +644,13 @@ function parseUpgradeHeaderHit(lines: string[]): boolean {
  * Rejects crafting stations, buddies' bases, holograms, and floating world text.
  */
 function hasOwnedCardControls(actionsUpper: string, fullCardUpper: string): boolean {
+  const withoutPerkCrafting = fullCardUpper.replace(/\/SEC\s+DROID\s+CRAFTING/g, '');
   const hasCraftingOrWorldNoise =
-    fullCardUpper.includes('CRAFTING') ||
-    fullCardUpper.includes('CRAFT DROID') ||
-    fullCardUpper.includes('DROID COMPLETE') ||
-    fullCardUpper.includes('DAILY QUESTS') ||
-    fullCardUpper.includes('NEXT BLUEPRINT');
+    withoutPerkCrafting.includes('CRAFTING') ||
+    withoutPerkCrafting.includes('CRAFT DROID') ||
+    withoutPerkCrafting.includes('DROID COMPLETE') ||
+    withoutPerkCrafting.includes('DAILY QUESTS') ||
+    withoutPerkCrafting.includes('NEXT BLUEPRINT');
 
   const hasExplicitOwnerBtn =
     /\bWORK\b/.test(actionsUpper) ||
