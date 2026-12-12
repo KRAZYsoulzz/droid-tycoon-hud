@@ -16,8 +16,22 @@ using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 
 public static class FastOcrHelper {
-    public static string DetectScreenKind(Bitmap bmp) {
+    // Returns [uiX0, uiY0, uiW, uiH] representing the 16:9 centered modal safe-area on ultrawide displays
+    public static int[] GetModalSafeRect(int w, int h) {
+        double aspect = (double)w / Math.Max(1, h);
+        if (aspect > 1.85) {
+            int safeW = (int)Math.Round(h * (16.0 / 9.0));
+            int x0 = Math.Max(0, (w - safeW) / 2);
+            return new int[] { x0, 0, Math.Min(w, safeW), h };
+        }
+        return new int[] { 0, 0, w, h };
+    }
+
+    public static string[] DetectScreenAndHash(Bitmap bmp) {
         int w = bmp.Width, h = bmp.Height;
+        int[] safe = GetModalSafeRect(w, h);
+        int ux = safe[0], uy = safe[1], uw = safe[2], uh = safe[3];
+
         var rect = new Rectangle(0, 0, w, h);
         var bd = bmp.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
         try {
@@ -26,8 +40,8 @@ public static class FastOcrHelper {
             Marshal.Copy(bd.Scan0, buf, 0, buf.Length);
 
             Func<double, double, double, double, Func<int, int, int, bool>, int> countBox = (rx0, ry0, rx1, ry1, pred) => {
-                int x0 = Math.Max(0, (int)(w * rx0)), x1 = Math.Min(w, (int)(w * rx1));
-                int y0 = Math.Max(0, (int)(h * ry0)), y1 = Math.Min(h, (int)(h * ry1));
+                int x0 = Math.Max(0, ux + (int)(uw * rx0)), x1 = Math.Min(w, ux + (int)(uw * rx1));
+                int y0 = Math.Max(0, uy + (int)(uh * ry0)), y1 = Math.Min(h, uy + (int)(uh * ry1));
                 int stepX = Math.Max(1, (x1 - x0) / 24);
                 int stepY = Math.Max(1, (y1 - y0) / 16);
                 int hits = 0;
@@ -41,46 +55,84 @@ public static class FastOcrHelper {
                 return hits;
             };
 
+            string kind = "hud";
+
             // 1. Sell Confirmation Modal ("SELL DROID?" orange title + side-by-side gray CLOSE on left & yellow SELL on right)
-            int sellOrange = countBox(0.17, 0.43, 0.72, 0.59, (r, g, b) => r > 210 && g > 125 && g < 215 && b < 55);
-            int sellBtnYellow = countBox(0.43, 0.68, 0.72, 0.80, (r, g, b) => r > 215 && g > 195 && b < 45);
-            int sellBtnGrayLeft = countBox(0.17, 0.68, 0.42, 0.80, (r, g, b) =>
-                Math.Abs(r - g) < 18 && Math.Abs(g - b) < 18 && r > 100 && r < 210
+            int sellOrange = countBox(0.16, 0.42, 0.76, 0.60, (r, g, b) => r > 195 && g > 110 && g < 220 && b < 75);
+            int sellBtnYellow = countBox(0.42, 0.67, 0.74, 0.81, (r, g, b) => r > 195 && g > 175 && b < 70);
+            int sellBtnGrayLeft = countBox(0.16, 0.67, 0.43, 0.81, (r, g, b) =>
+                Math.Abs(r - g) < 24 && Math.Abs(g - b) < 24 && r > 90 && r < 235
             );
-            if (sellBtnYellow >= 55 && sellBtnGrayLeft >= 55 && sellOrange >= 18) {
-                return "sell_modal";
+            int sellTealPanel = countBox(0.10, 0.34, 0.78, 0.84, (r, g, b) => b > r + 12 && b > 40 && r < 65 && g < 110);
+
+            if ((sellBtnYellow >= 42 && sellBtnGrayLeft >= 42 && sellOrange >= 14) ||
+                (sellOrange >= 24 && sellTealPanel >= 85 && (sellBtnYellow >= 32 || sellBtnGrayLeft >= 32))) {
+                kind = "sell_modal";
             }
 
             // 2. Upgrade Modal (centered yellow UPGRADE button stacked above gray CLOSE button)
-            int upgYellow = countBox(0.37, 0.74, 0.60, 0.83, (r, g, b) => r > 215 && g > 195 && b < 40);
-            if (upgYellow >= 140 && sellBtnGrayLeft < 40) return "upgrade_modal";
+            if (kind == "hud") {
+                int upgYellow = countBox(0.36, 0.73, 0.61, 0.84, (r, g, b) => r > 205 && g > 185 && b < 55);
+                if (upgYellow >= 120 && sellBtnGrayLeft < 40) kind = "upgrade_modal";
+            }
 
             // 3. Rebirth Modal (bright green GAIN/cards banner)
-            int rbGreen = countBox(0.05, 0.26, 0.95, 0.51, (r, g, b) => g > 190 && r < 60 && b < 110);
-            if (rbGreen >= 45) return "rebirth_modal";
+            if (kind == "hud") {
+                int rbGreen = countBox(0.05, 0.25, 0.95, 0.52, (r, g, b) => g > 185 && r < 65 && b < 115);
+                if (rbGreen >= 45) kind = "rebirth_modal";
+            }
 
             // 4. Droid Card vs Super Rebirth Modal
-            int cardDark = countBox(0.10, 0.14, 0.84, 0.84, (r, g, b) => r < 28 && g < 28 && b < 28);
-            int cardYellow = countBox(0.46, 0.16, 0.88, 0.80, (r, g, b) => r > 195 && g > 145 && b < 55);
-            int cardCloseGray = countBox(0.50, 0.74, 0.86, 0.90, (r, g, b) =>
-                Math.Abs(r - g) < 16 && Math.Abs(g - b) < 16 && r > 115 && r < 215
-            );
-            int srbDark = countBox(0.05, 0.10, 0.95, 0.90, (r, g, b) => r < 30 && g < 20 && b < 45);
-            int srbPurple = countBox(0.02, 0.02, 0.98, 0.12, (r, g, b) => r > 60 && b > 120 && g < 70);
+            if (kind == "hud") {
+                int cardDark = countBox(0.09, 0.14, 0.85, 0.85, (r, g, b) => r < 30 && g < 30 && b < 30);
+                int cardYellow = countBox(0.45, 0.16, 0.89, 0.81, (r, g, b) => r > 190 && g > 140 && b < 65);
+                int cardCloseGray = countBox(0.49, 0.73, 0.87, 0.90, (r, g, b) =>
+                    Math.Abs(r - g) < 20 && Math.Abs(g - b) < 20 && r > 110 && r < 225
+                );
+                int srbDark = countBox(0.05, 0.10, 0.95, 0.90, (r, g, b) => r < 30 && g < 20 && b < 45);
+                int srbPurple = countBox(0.02, 0.02, 0.98, 0.12, (r, g, b) => r > 60 && b > 120 && g < 70);
 
-            if (srbDark >= 240 && srbPurple >= 3 && cardYellow < 22 && cardCloseGray < 25) {
-                return "super_rebirth_modal";
+                if (srbDark >= 240 && srbPurple >= 3 && cardYellow < 22 && cardCloseGray < 25) {
+                    kind = "super_rebirth_modal";
+                } else if (cardDark >= 55 && (cardYellow >= 24 || (cardCloseGray >= 22 && cardYellow >= 10))) {
+                    kind = "droid_card";
+                } else if (srbDark >= 240 && srbPurple >= 2) {
+                    kind = "super_rebirth_modal";
+                }
             }
 
-            // Require solid black modal body PLUS right-side yellow action buttons (or gray CLOSE + yellow buttons)
-            // Prevents triggering droid_card while walking around a buddy's base or crafting hologram
-            if (cardDark >= 60 && (cardYellow >= 28 || (cardCloseGray >= 25 && cardYellow >= 12))) {
-                return "droid_card";
+            // Compute fast perceptual hash over STATIC text/UI regions (excludes rotating 3D droid model & hover shimmer)
+            ulong hash = 14695981039346656037UL;
+            Action<double, double, double, double, int, int> hashBox = (hx0, hy0, hx1, hy1, nx, ny) => {
+                int sx0 = Math.Max(0, ux + (int)(uw * hx0)), sx1 = Math.Min(w - 1, ux + (int)(uw * hx1));
+                int sy0 = Math.Max(0, uy + (int)(uh * hy0)), sy1 = Math.Min(h - 1, uy + (int)(uh * hy1));
+                int dx = Math.Max(1, (sx1 - sx0) / Math.Max(1, nx));
+                int dy = Math.Max(1, (sy1 - sy0) / Math.Max(1, ny));
+                for (int y = sy0; y < sy1; y += dy) {
+                    int ro = y * stride;
+                    for (int x = sx0; x < sx1; x += dx) {
+                        int i = ro + x * 3;
+                        // Quantize to 3 bits per channel to tolerate subtle glow/sparkle while catching any text/tier change
+                        uint q = (uint)(((buf[i + 2] >> 5) << 6) | ((buf[i + 1] >> 5) << 3) | (buf[i] >> 5));
+                        hash ^= q;
+                        hash *= 1099511628211UL;
+                    }
+                }
+            };
+
+            if (kind == "droid_card") {
+                // Static left title/tier/stats text + right Sell value strip (avoids animated 3D droid preview)
+                hashBox(0.06, 0.21, 0.42, 0.44, 12, 8);
+                hashBox(0.64, 0.65, 0.88, 0.78, 8, 4);
+            } else if (kind == "rebirth_modal") {
+                // Top-left RB Rank header + NEED badges strip
+                hashBox(0.02, 0.01, 0.30, 0.09, 10, 4);
+                hashBox(0.35, 0.59, 0.65, 0.74, 12, 5);
+            } else {
+                hashBox(0.14, 0.20, 0.84, 0.80, 10, 8);
             }
 
-            if (srbDark >= 240 && srbPurple >= 2) return "super_rebirth_modal";
-
-            return "hud";
+            return new string[] { kind, hash.ToString("X16") };
         } finally {
             bmp.UnlockBits(bd);
         }
@@ -97,7 +149,7 @@ public static class FastOcrHelper {
             Marshal.Copy(bd.Scan0, buf, 0, buf.Length);
 
             if (mode == "adaptive_bright_inv") {
-                int radius = 18, delta = 26, minFloor = 105;
+                int radius = 14, delta = 24, minFloor = 100;
                 int[] val = new int[w * h];
                 long[] integ = new long[(w + 1) * (h + 1)];
                 for (int y = 0; y < h; y++) {
@@ -131,8 +183,8 @@ public static class FastOcrHelper {
                     }
                 }
             } else {
-                int threshold = mode == "white_on_black_inv" ? 210 : (mode == "white_soft_inv" ? 180 : 170);
-                int maxDiff = mode == "white_on_black_inv" ? 45 : (mode == "white_soft_inv" ? 60 : 120);
+                int threshold = mode == "white_on_black_inv" ? 205 : (mode == "white_soft_inv" ? 175 : 165);
+                int maxDiff = mode == "white_on_black_inv" ? 48 : (mode == "white_soft_inv" ? 64 : 120);
                 for (int y = 0; y < h; y++) {
                     int ro = y * stride;
                     for (int x = 0; x < w; x++) {
@@ -153,6 +205,8 @@ public static class FastOcrHelper {
     }
 
     public static string[] GetRebirthNeedBadges(Bitmap bmp) {
+        int[] safe = GetModalSafeRect(bmp.Width, bmp.Height);
+        int ux = safe[0], uy = safe[1], uw = safe[2], uh = safe[3];
         double[,] boxes = new double[,] {
             { 0.365, 0.390, 0.605, 0.640 },
             { 0.432, 0.456, 0.605, 0.640 },
@@ -167,10 +221,10 @@ public static class FastOcrHelper {
             byte[] buf = new byte[stride * bmp.Height];
             Marshal.Copy(bd.Scan0, buf, 0, buf.Length);
             for (int k = 0; k < 4; k++) {
-                int xStart = Math.Max(0, (int)(bmp.Width * boxes[k, 0]));
-                int xEnd = Math.Min(bmp.Width - 1, (int)(bmp.Width * boxes[k, 1]));
-                int yStart = Math.Max(0, (int)(bmp.Height * boxes[k, 2]));
-                int yEnd = Math.Min(bmp.Height - 1, (int)(bmp.Height * boxes[k, 3]));
+                int xStart = Math.Max(0, ux + (int)(uw * boxes[k, 0]));
+                int xEnd = Math.Min(bmp.Width - 1, ux + (int)(uw * boxes[k, 1]));
+                int yStart = Math.Max(0, uy + (int)(uh * boxes[k, 2]));
+                int yEnd = Math.Min(bmp.Height - 1, uy + (int)(uh * boxes[k, 3]));
                 int gCnt = 0, rCnt = 0;
                 for (int y = yStart; y <= yEnd; y++) {
                     int ro = y * stride;
@@ -192,8 +246,8 @@ public static class FastOcrHelper {
     }
 
     public static int[] FindRebirthAnchor(Bitmap src) {
-        int x0 = (int)(src.Width * 0.12), x1 = (int)(src.Width * 0.24);
-        int y0 = (int)(src.Height * 0.78), y1 = (int)(src.Height * 0.90);
+        int x0 = (int)(src.Width * 0.08), x1 = (int)(src.Width * 0.28);
+        int y0 = (int)(src.Height * 0.78), y1 = (int)(src.Height * 0.91);
         int w = Math.Max(1, x1 - x0), h = Math.Max(1, y1 - y0);
         int[] colCounts = new int[w];
         int[] rowCounts = new int[h];
@@ -247,11 +301,12 @@ public static class FastOcrHelper {
         sy = Math.Max(0, Math.Min(src.Height - 2, sy));
         sw = Math.Max(6, Math.Min(src.Width - sx, sw));
         sh = Math.Max(6, Math.Min(src.Height - sy, sh));
-        int dw = Math.Max(8, (int)Math.Round(sw * scale));
-        int dh = Math.Max(8, (int)Math.Round(sh * scale));
+        double cappedScale = Math.Min(scale, 3.0);
+        int dw = Math.Max(8, (int)Math.Round(sw * cappedScale));
+        int dh = Math.Max(8, (int)Math.Round(sh * cappedScale));
         var crop = new Bitmap(dw, dh, PixelFormat.Format24bppRgb);
         using (var g = Graphics.FromImage(crop)) {
-            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.InterpolationMode = InterpolationMode.Bilinear;
             g.DrawImage(src, new Rectangle(0, 0, dw, dh), new Rectangle(sx, sy, sw, sh), GraphicsUnit.Pixel);
         }
         if (!string.IsNullOrEmpty(mode) && mode != "none") {
@@ -267,9 +322,9 @@ public static class FastOcrHelper {
                         byte b = buf[i], g = buf[i + 1], r = buf[i + 2];
                         int maxC = Math.Max(r, Math.Max(g, b)), minC = Math.Min(r, Math.Min(g, b));
                         bool isText = false;
-                        if (mode == "white") isText = (minC >= 195 && (maxC - minC) <= 55);
-                        else if (mode == "white_soft") isText = (minC >= 170 && (maxC - minC) <= 75);
-                        else if (mode == "green") isText = (g >= 175 && (g - r) >= 60 && (g - b) >= 40);
+                        if (mode == "white") isText = (minC >= 190 && (maxC - minC) <= 60);
+                        else if (mode == "white_soft") isText = (minC >= 165 && (maxC - minC) <= 80);
+                        else if (mode == "green") isText = (g >= 170 && (g - r) >= 55 && (g - b) >= 40);
                         byte v = isText ? (byte)0 : (byte)255;
                         buf[i] = v; buf[i + 1] = v; buf[i + 2] = v;
                     }
@@ -280,13 +335,13 @@ public static class FastOcrHelper {
             }
         }
         if (!string.IsNullOrEmpty(prefix)) {
-            int pad = 18;
-            int prefW = (int)(dh * 2.5);
+            int pad = 14;
+            int prefW = (int)(dh * 2.4);
             var canvas = new Bitmap(prefW + dw + pad, dh + pad * 2, PixelFormat.Format24bppRgb);
             using (var g = Graphics.FromImage(canvas)) {
                 g.Clear(Color.White);
                 using (var font = new Font("Segoe UI", (float)(dh * 0.65), FontStyle.Bold, GraphicsUnit.Pixel)) {
-                    g.DrawString(prefix, font, Brushes.Black, 10, pad);
+                    g.DrawString(prefix, font, Brushes.Black, 8, pad);
                 }
                 g.DrawImage(crop, prefW - 10, pad);
             }
@@ -294,110 +349,6 @@ public static class FastOcrHelper {
             return canvas;
         }
         return crop;
-    }
-
-    public static Bitmap BuildHudRebirthCrop(Bitmap src) {
-        return BuildHudRebirthCrop(src, false);
-    }
-
-    public static Bitmap BuildHudRebirthCrop(Bitmap src, bool rawMode) {
-        int x0 = (int)(src.Width * 0.10), x1 = (int)(src.Width * 0.24);
-        int y0 = (int)(src.Height * 0.82), y1 = (int)(src.Height * 0.92);
-        int w = Math.Max(1, x1 - x0), h = Math.Max(1, y1 - y0);
-        int[] colCounts = new int[w];
-        int minY = h, maxY = 0;
-        var rect = new Rectangle(x0, y0, w, h);
-        var bd = src.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
-        try {
-            int stride = bd.Stride;
-            byte[] buf = new byte[stride * h];
-            Marshal.Copy(bd.Scan0, buf, 0, buf.Length);
-            for (int y = 0; y < h; y++) {
-                int ro = y * stride;
-                for (int x = 0; x < w; x++) {
-                    int i = ro + x * 3;
-                    byte b = buf[i], g = buf[i + 1], r = buf[i + 2];
-                    if (g > 160 && (g - r) > 60 && (g - b) > 40) {
-                        colCounts[x]++;
-                        if (y < minY) minY = y;
-                        if (y > maxY) maxY = y;
-                    }
-                }
-            }
-        } finally {
-            src.UnlockBits(bd);
-        }
-
-        if (maxY <= minY) return null;
-        int iconStart = -1, iconEnd = -1;
-        for (int x = 0; x < w; x++) {
-            if (colCounts[x] >= 2) {
-                if (iconStart == -1) iconStart = x;
-                iconEnd = x;
-            } else if (iconStart != -1 && (x - iconStart) >= (maxY - minY) * 0.6) {
-                break;
-            }
-        }
-        if (iconStart == -1) return null;
-
-        int dStart = -1, dEnd = -1;
-        for (int x = iconEnd + 1; x < w; x++) {
-            if (colCounts[x] >= 2) {
-                if (dStart == -1) dStart = x;
-                dEnd = x;
-            } else if (dStart != -1 && (x - dEnd) >= Math.Max(4, (maxY - minY) / 2)) {
-                break;
-            }
-        }
-        if (dStart == -1) return null;
-
-        int sx = Math.Max(0, x0 + Math.Max(iconEnd + 1, dStart - 2));
-        int sy = Math.Max(0, y0 + minY - 2);
-        int sw = Math.Min(src.Width - sx, Math.Max(8, (dEnd - dStart) + 5));
-        int sh = Math.Min(src.Height - sy, Math.Max(10, (maxY - minY) + 4));
-        double scale = Math.Max(2.0, 56.0 / sh);
-        int dw = (int)Math.Round(sw * scale), dh = (int)Math.Round(sh * scale);
-
-        var crop = new Bitmap(dw, dh, PixelFormat.Format24bppRgb);
-        using (var g = Graphics.FromImage(crop)) {
-            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-            g.DrawImage(src, new Rectangle(0, 0, dw, dh), new Rectangle(sx, sy, sw, sh), GraphicsUnit.Pixel);
-        }
-        if (!rawMode) {
-            var cRect = new Rectangle(0, 0, dw, dh);
-            var cbd = crop.LockBits(cRect, ImageLockMode.ReadWrite, PixelFormat.Format24bppRgb);
-            try {
-                int st = cbd.Stride;
-                byte[] buf = new byte[st * dh];
-                Marshal.Copy(cbd.Scan0, buf, 0, buf.Length);
-                for (int y = 0; y < dh; y++) {
-                    int ro = y * st;
-                    for (int x = 0; x < dw; x++) {
-                        int i = ro + x * 3;
-                        int b = buf[i], gv = buf[i + 1], r = buf[i + 2];
-                        int v = (gv >= 170 && gv > r + 25) ? Math.Max(0, 255 - (gv - 120) * 2) : 255;
-                        byte bv = (byte)Math.Max(0, Math.Min(255, v));
-                        buf[i] = bv; buf[i + 1] = bv; buf[i + 2] = bv;
-                    }
-                }
-                Marshal.Copy(buf, 0, cbd.Scan0, buf.Length);
-            } finally {
-                crop.UnlockBits(cbd);
-            }
-        }
-
-        int pad = 20;
-        int prefixW = 165;
-        var canvas = new Bitmap(prefixW + dw + pad, dh + pad * 2, PixelFormat.Format24bppRgb);
-        using (var g = Graphics.FromImage(canvas)) {
-            g.Clear(Color.White);
-            using (var font = new Font("Segoe UI", (float)(dh * 0.72), FontStyle.Bold, GraphicsUnit.Pixel)) {
-                g.DrawString("RANK", font, Brushes.Black, 12, pad - (float)(dh * 0.08));
-            }
-            g.DrawImage(crop, prefixW - 14, pad);
-        }
-        crop.Dispose();
-        return canvas;
     }
 }
 "@
@@ -418,29 +369,40 @@ if (-not $ocrEngine) {
     $ocrEngine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage([Windows.Globalization.Language]::new('en-US'))
 }
 
+$script:lastModalKind = ''
+$script:lastModalHash = ''
+
 function New-RoiBitmap {
     param(
         [System.Drawing.Bitmap]$Source,
+        [int[]]$SafeRect,
         [double]$Rx,
         [double]$Ry,
         [double]$Rw,
         [double]$Rh,
-        [double]$Scale = 2.0,
+        [double]$Scale = 1.6,
         [string]$Filter = 'none'
     )
-    $sx = [Math]::Max(0, [int][Math]::Floor($Source.Width * $Rx))
-    $sy = [Math]::Max(0, [int][Math]::Floor($Source.Height * $Ry))
-    $sw = [Math]::Max(8, [int][Math]::Min($Source.Width - $sx, [Math]::Ceiling($Source.Width * $Rw)))
-    $sh = [Math]::Max(8, [int][Math]::Min($Source.Height - $sy, [Math]::Ceiling($Source.Height * $Rh)))
+    $ux = $SafeRect[0]; $uy = $SafeRect[1]; $uw = $SafeRect[2]; $uh = $SafeRect[3]
+    $sx = [Math]::Max(0, $ux + [int][Math]::Floor($uw * $Rx))
+    $sy = [Math]::Max(0, $uy + [int][Math]::Floor($uh * $Ry))
+    $sw = [Math]::Max(8, [int][Math]::Min($Source.Width - $sx, [Math]::Ceiling($uw * $Rw)))
+    $sh = [Math]::Max(8, [int][Math]::Min($Source.Height - $sy, [Math]::Ceiling($uh * $Rh)))
 
-    $dw = [int][Math]::Round($sw * $Scale)
-    $dh = [int][Math]::Round($sh * $Scale)
+    # Normalize upscale so 4K monitors don't blow up WinRT OCR latency
+    $resNorm = 1080.0 / [Math]::Max(720.0, [double]$uh)
+    $effScale = [Math]::Max(0.85, [Math]::Min(2.4, $Scale * $resNorm))
+    $dw = [Math]::Max(16, [int][Math]::Round($sw * $effScale))
+    $dh = [Math]::Max(16, [int][Math]::Round($sh * $effScale))
 
     $crop = New-Object System.Drawing.Bitmap($dw, $dh, [System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
     $g = [System.Drawing.Graphics]::FromImage($crop)
-    $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
-    $g.DrawImage($Source, (New-Object System.Drawing.Rectangle(0, 0, $dw, $dh)), (New-Object System.Drawing.Rectangle($sx, $sy, $sw, $sh)), [System.Drawing.GraphicsUnit]::Pixel)
-    $g.Dispose()
+    try {
+        $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::Bilinear
+        $g.DrawImage($Source, (New-Object System.Drawing.Rectangle(0, 0, $dw, $dh)), (New-Object System.Drawing.Rectangle($sx, $sy, $sw, $sh)), [System.Drawing.GraphicsUnit]::Pixel)
+    } finally {
+        $g.Dispose()
+    }
 
     if ($Filter -ne 'none') {
         [FastOcrHelper]::FilterBitmap($crop, $Filter)
@@ -481,8 +443,11 @@ function Capture-ScreenBitmap {
         $bh = [int]$Bounds.height
         $bmp = New-Object System.Drawing.Bitmap($bw, $bh, [System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
         $g = [System.Drawing.Graphics]::FromImage($bmp)
-        $g.CopyFromScreen((New-Object System.Drawing.Point($bx, $by)), [System.Drawing.Point]::Empty, (New-Object System.Drawing.Size($bw, $bh)))
-        $g.Dispose()
+        try {
+            $g.CopyFromScreen((New-Object System.Drawing.Point($bx, $by)), [System.Drawing.Point]::Empty, (New-Object System.Drawing.Size($bw, $bh)))
+        } finally {
+            $g.Dispose()
+        }
         return $bmp
     }
     $screens = [System.Windows.Forms.Screen]::AllScreens
@@ -490,25 +455,60 @@ function Capture-ScreenBitmap {
     $boundsRect = $target.Bounds
     $bmp = New-Object System.Drawing.Bitmap($boundsRect.Width, $boundsRect.Height, [System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
     $g = [System.Drawing.Graphics]::FromImage($bmp)
-    $g.CopyFromScreen($boundsRect.Location, [System.Drawing.Point]::Empty, $boundsRect.Size)
-    $g.Dispose()
+    try {
+        $g.CopyFromScreen($boundsRect.Location, [System.Drawing.Point]::Empty, $boundsRect.Size)
+    } finally {
+        $g.Dispose()
+    }
     return $bmp
 }
 
 function Invoke-RoiMap {
     param(
         [System.Drawing.Bitmap]$Bitmap,
+        [int[]]$SafeRect,
         [hashtable]$Rois,
         [hashtable]$Results
     )
     foreach ($key in $Rois.Keys) {
         $cfg = $Rois[$key]
-        $roiBmp = New-RoiBitmap -Source $Bitmap -Rx $cfg.rx -Ry $cfg.ry -Rw $cfg.rw -Rh $cfg.rh -Scale $cfg.scale -Filter $cfg.filter
+        $roiBmp = New-RoiBitmap -Source $Bitmap -SafeRect $SafeRect -Rx $cfg.rx -Ry $cfg.ry -Rw $cfg.rw -Rh $cfg.rh -Scale $cfg.scale -Filter $cfg.filter
         try {
             $Results[$key] = Invoke-OcrBitmap -Bitmap $roiBmp
         } finally {
             $roiBmp.Dispose()
         }
+    }
+}
+
+function Capture-CardJpegBase64 {
+    param(
+        [System.Drawing.Bitmap]$Bitmap,
+        [int[]]$SafeRect
+    )
+    $ux = $SafeRect[0]; $uy = $SafeRect[1]; $uw = $SafeRect[2]; $uh = $SafeRect[3]
+    $cx = [Math]::Max(0, $ux + [int]($uw * 0.06))
+    $cy = [Math]::Max(0, $uy + [int]($uh * 0.14))
+    $cw = [Math]::Min($Bitmap.Width - $cx, [int]($uw * 0.84))
+    $ch = [Math]::Min($Bitmap.Height - $cy, [int]($uh * 0.72))
+    # Downscale to compact 640px-wide JPEG (~25KB) for fast upload if Gemini Decision 1 is needed
+    $dw = [Math]::Min(640, $cw)
+    $dh = [Math]::Max(64, [int][Math]::Round($ch * ($dw / [Math]::Max(1.0, [double]$cw))))
+    $cardBmp = New-Object System.Drawing.Bitmap($dw, $dh, [System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
+    $cms = New-Object System.IO.MemoryStream
+    try {
+        $cg = [System.Drawing.Graphics]::FromImage($cardBmp)
+        try {
+            $cg.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::Bilinear
+            $cg.DrawImage($Bitmap, (New-Object System.Drawing.Rectangle(0, 0, $dw, $dh)), (New-Object System.Drawing.Rectangle($cx, $cy, $cw, $ch)), [System.Drawing.GraphicsUnit]::Pixel)
+        } finally {
+            $cg.Dispose()
+        }
+        $cardBmp.Save($cms, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+        return [Convert]::ToBase64String($cms.ToArray())
+    } finally {
+        $cms.Dispose()
+        $cardBmp.Dispose()
     }
 }
 
@@ -521,126 +521,149 @@ function Analyze-Bitmap {
     )
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
 
-    $screenKind = [FastOcrHelper]::DetectScreenKind($Bitmap)
+    $safeRect = [FastOcrHelper]::GetModalSafeRect($Bitmap.Width, $Bitmap.Height)
+    $fullRect = [int[]]@(0, 0, $Bitmap.Width, $Bitmap.Height)
+    $det = [FastOcrHelper]::DetectScreenAndHash($Bitmap)
+    $screenKind = $det[0]
+    $frameHash = $det[1]
     $results = @{}
     $badges = @{}
+    $cardImageBase64 = $null
 
-    $cardRois = @{
-        droid_card_name          = @{ rx = 0.05; ry = 0.20; rw = 0.40; rh = 0.18; scale = 2.2; filter = 'white_on_black_inv' }
-        droid_card_name_raw      = @{ rx = 0.05; ry = 0.20; rw = 0.40; rh = 0.18; scale = 2.0; filter = 'none' }
-        droid_card_name_adaptive = @{ rx = 0.05; ry = 0.20; rw = 0.40; rh = 0.18; scale = 2.2; filter = 'adaptive_bright_inv' }
-        droid_card_tier_raw      = @{ rx = 0.06; ry = 0.30; rw = 0.38; rh = 0.14; scale = 2.4; filter = 'none' }
-        droid_card_tier_adaptive = @{ rx = 0.06; ry = 0.30; rw = 0.38; rh = 0.14; scale = 2.5; filter = 'adaptive_bright_inv' }
-        droid_card_income        = @{ rx = 0.06; ry = 0.48; rw = 0.34; rh = 0.20; scale = 2.6; filter = 'white_on_black_inv' }
-        droid_card_meta          = @{ rx = 0.06; ry = 0.30; rw = 0.38; rh = 0.40; scale = 2.0; filter = 'none' }
-        droid_card_actions       = @{ rx = 0.41; ry = 0.14; rw = 0.50; rh = 0.78; scale = 1.8; filter = 'none' }
-        droid_card_sell_btn      = @{ rx = 0.64; ry = 0.64; rw = 0.27; rh = 0.18; scale = 2.4; filter = 'white_soft_inv' }
+    # Fast-path static modal skip: if user is still viewing the exact same modal frame, return in ~18ms without burning OCR
+    if (-not $ForceCardCheck -and $screenKind -ne 'hud' -and $screenKind -eq $script:lastModalKind -and $frameHash -eq $script:lastModalHash) {
+        $sw.Stop()
+        return @{
+            ok = $true
+            screenKind = $screenKind
+            unchanged = $true
+            frameHash = $frameHash
+            width = $Bitmap.Width
+            height = $Bitmap.Height
+            elapsedMs = $sw.ElapsedMilliseconds
+            rois = $results
+            badges = $badges
+        }
+    }
+
+    if ($screenKind -eq 'hud') {
+        $script:lastModalKind = ''
+        $script:lastModalHash = ''
+    } else {
+        $script:lastModalKind = $screenKind
+        $script:lastModalHash = $frameHash
+    }
+
+    # Ultra-fast Pass 1 ROIs for Droid Card (3 compact crops -> ~130-190ms total!)
+    $cardFastRois = @{
+        droid_card_name_raw = @{ rx = 0.05; ry = 0.20; rw = 0.40; rh = 0.25; scale = 1.6; filter = 'none' }
+        droid_card_actions  = @{ rx = 0.43; ry = 0.15; rw = 0.47; rh = 0.75; scale = 1.25; filter = 'none' }
+        droid_card_sell_btn = @{ rx = 0.63; ry = 0.63; rw = 0.28; rh = 0.19; scale = 1.9; filter = 'white_soft_inv' }
+    }
+
+    # Pass 2 Fallback ROIs (triggered if Pass 1 header dropped the italic droid name or glowing variant text)
+    $cardFallbackRois = @{
+        droid_card_name          = @{ rx = 0.05; ry = 0.20; rw = 0.40; rh = 0.18; scale = 1.8; filter = 'white_on_black_inv' }
+        droid_card_tier_adaptive = @{ rx = 0.06; ry = 0.30; rw = 0.38; rh = 0.15; scale = 1.9; filter = 'adaptive_bright_inv' }
+        droid_card_income        = @{ rx = 0.06; ry = 0.48; rw = 0.34; rh = 0.20; scale = 2.0; filter = 'white_on_black_inv' }
+        droid_card_meta          = @{ rx = 0.05; ry = 0.34; rw = 0.38; rh = 0.35; scale = 1.5; filter = 'none' }
     }
 
     $sellRois = @{
-        sell_header  = @{ rx = 0.14; ry = 0.40; rw = 0.72; rh = 0.28; scale = 2.0; filter = 'none' }
-        sell_buttons = @{ rx = 0.14; ry = 0.66; rw = 0.72; rh = 0.16; scale = 2.0; filter = 'none' }
+        sell_header = @{ rx = 0.15; ry = 0.41; rw = 0.70; rh = 0.27; scale = 1.35; filter = 'none' }
     }
 
     switch ($screenKind) {
         'sell_modal' {
-            Invoke-RoiMap -Bitmap $Bitmap -Rois $sellRois -Results $results
+            Invoke-RoiMap -Bitmap $Bitmap -SafeRect $safeRect -Rois $sellRois -Results $results
         }
         'droid_card' {
+            # ALWAYS run Fast Pass OCR first (~150ms), even when Gemini Decision 1 is enabled
+            Invoke-RoiMap -Bitmap $Bitmap -SafeRect $safeRect -Rois $cardFastRois -Results $results
+
+            $headerLines = $results['droid_card_name_raw']
+            $headerJoined = if ($headerLines) { ($headerLines -join ' ').ToUpper() } else { '' }
+            $tierPattern = '(DEFAULT|GOLD|DIAMOND|RAINBOW|BESKAR|GALACTIC|STELLAR|KYBER|SCOURGE)'
+            $hasTierWord = $headerJoined -match $tierPattern
+            $firstLine = if ($headerLines -and $headerLines.Count -gt 0) { $headerLines[0].Trim().ToUpper() } else { '' }
+            $firstLineIsTierOnly = $firstLine -match "^$tierPattern$"
+            if ($ForceCardCheck -or -not $headerLines -or $headerLines.Count -lt 2 -or -not $hasTierWord -or $firstLineIsTierOnly) {
+                Invoke-RoiMap -Bitmap $Bitmap -SafeRect $safeRect -Rois $cardFallbackRois -Results $results
+            }
             if ($IncludeCardImage) {
-                $cx = [int]($Bitmap.Width * 0.08); $cy = [int]($Bitmap.Height * 0.10)
-                $cw = [int]($Bitmap.Width * 0.42); $ch = [int]($Bitmap.Height * 0.65)
-                $cardBmp = New-Object System.Drawing.Bitmap($cw, $ch, [System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
-                $cg = [System.Drawing.Graphics]::FromImage($cardBmp)
-                $cg.DrawImage($Bitmap, (New-Object System.Drawing.Rectangle(0, 0, $cw, $ch)), (New-Object System.Drawing.Rectangle($cx, $cy, $cw, $ch)), [System.Drawing.GraphicsUnit]::Pixel)
-                $cg.Dispose()
-                $cms = New-Object System.IO.MemoryStream
-                $cardBmp.Save($cms, [System.Drawing.Imaging.ImageFormat]::Jpeg)
-                $cardImageBase64 = [Convert]::ToBase64String($cms.ToArray())
-                $cms.Dispose(); $cardBmp.Dispose()
-            } else {
-                Invoke-RoiMap -Bitmap $Bitmap -Rois $cardRois -Results $results
-                $prefNameBmp = [FastOcrHelper]::CropAnchoredHudBox($Bitmap, [int]($Bitmap.Width * 0.21), [int]($Bitmap.Height * 0.25), [int]($Bitmap.Width * 0.20), [int]($Bitmap.Height * 0.11), 2.4, 'white', 'DROID')
-                if ($null -ne $prefNameBmp) {
-                    try {
-                        $results['droid_card_name_prefixed'] = Invoke-OcrBitmap -Bitmap $prefNameBmp
-                    } finally {
-                        $prefNameBmp.Dispose()
-                    }
-                }
+                $cardImageBase64 = Capture-CardJpegBase64 -Bitmap $Bitmap -SafeRect $safeRect
             }
         }
         'upgrade_modal' {
             $rois = @{
-                upgrade_header     = @{ rx = 0.16; ry = 0.12; rw = 0.68; rh = 0.18; scale = 1.8; filter = 'none' }
-                upgrade_left       = @{ rx = 0.24; ry = 0.52; rw = 0.24; rh = 0.16; scale = 2.6; filter = 'white_on_black_inv' }
-                upgrade_right      = @{ rx = 0.49; ry = 0.52; rw = 0.24; rh = 0.16; scale = 2.6; filter = 'white_on_black_inv' }
-                upgrade_left_meta  = @{ rx = 0.25; ry = 0.56; rw = 0.22; rh = 0.11; scale = 2.6; filter = 'adaptive_bright_inv' }
-                upgrade_right_meta = @{ rx = 0.50; ry = 0.56; rw = 0.22; rh = 0.11; scale = 2.6; filter = 'adaptive_bright_inv' }
-                upgrade_cost       = @{ rx = 0.36; ry = 0.65; rw = 0.26; rh = 0.18; scale = 2.2; filter = 'white_on_black_inv' }
-                upgrade_cost_raw   = @{ rx = 0.36; ry = 0.65; rw = 0.26; rh = 0.18; scale = 2.0; filter = 'none' }
+                upgrade_header     = @{ rx = 0.16; ry = 0.12; rw = 0.68; rh = 0.18; scale = 1.4; filter = 'none' }
+                upgrade_left       = @{ rx = 0.24; ry = 0.52; rw = 0.24; rh = 0.16; scale = 2.0; filter = 'white_on_black_inv' }
+                upgrade_right      = @{ rx = 0.49; ry = 0.52; rw = 0.24; rh = 0.16; scale = 2.0; filter = 'white_on_black_inv' }
+                upgrade_left_meta  = @{ rx = 0.25; ry = 0.56; rw = 0.22; rh = 0.11; scale = 2.0; filter = 'adaptive_bright_inv' }
+                upgrade_right_meta = @{ rx = 0.50; ry = 0.56; rw = 0.22; rh = 0.11; scale = 2.0; filter = 'adaptive_bright_inv' }
+                upgrade_cost_raw   = @{ rx = 0.36; ry = 0.65; rw = 0.26; rh = 0.18; scale = 1.6; filter = 'none' }
             }
-            Invoke-RoiMap -Bitmap $Bitmap -Rois $rois -Results $results
+            Invoke-RoiMap -Bitmap $Bitmap -SafeRect $safeRect -Rois $rois -Results $results
         }
         'rebirth_modal' {
             $rois = @{
-                rebirth_header = @{ rx = 0.00; ry = 0.00; rw = 0.28; rh = 0.09; scale = 2.6; filter = 'none' }
-                rebirth_rank   = @{ rx = 0.14; ry = 0.00; rw = 0.16; rh = 0.08; scale = 3.2; filter = 'white_soft_inv' }
-                rebirth_path   = @{ rx = 0.82; ry = 0.00; rw = 0.15; rh = 0.08; scale = 2.8; filter = 'white_soft_inv' }
+                rebirth_header = @{ rx = 0.00; ry = 0.00; rw = 0.28; rh = 0.09; scale = 2.0; filter = 'none' }
+                rebirth_rank   = @{ rx = 0.14; ry = 0.00; rw = 0.16; rh = 0.08; scale = 2.4; filter = 'white_soft_inv' }
+                rebirth_path   = @{ rx = 0.82; ry = 0.00; rw = 0.15; rh = 0.08; scale = 2.2; filter = 'white_soft_inv' }
             }
-            Invoke-RoiMap -Bitmap $Bitmap -Rois $rois -Results $results
+            Invoke-RoiMap -Bitmap $Bitmap -SafeRect $safeRect -Rois $rois -Results $results
             $badges['rebirthNeed'] = [FastOcrHelper]::GetRebirthNeedBadges($Bitmap)
         }
         'super_rebirth_modal' {
             $rois = @{
-                upgrade_header  = @{ rx = 0.16; ry = 0.12; rw = 0.68; rh = 0.18; scale = 1.8; filter = 'none' }
-                droid_card_meta = @{ rx = 0.11; ry = 0.34; rw = 0.30; rh = 0.34; scale = 2.4; filter = 'none' }
-                super_workshop  = @{ rx = 0.80; ry = 0.18; rw = 0.16; rh = 0.08; scale = 2.5; filter = 'none' }
-                super_reqs_inv  = @{ rx = 0.10; ry = 0.41; rw = 0.22; rh = 0.33; scale = 2.4; filter = 'white_soft_inv' }
-                super_gain      = @{ rx = 0.37; ry = 0.20; rw = 0.26; rh = 0.56; scale = 2.2; filter = 'none' }
+                upgrade_header = @{ rx = 0.16; ry = 0.12; rw = 0.68; rh = 0.18; scale = 1.5; filter = 'none' }
+                super_workshop = @{ rx = 0.80; ry = 0.18; rw = 0.16; rh = 0.08; scale = 2.0; filter = 'none' }
+                super_reqs_inv = @{ rx = 0.10; ry = 0.41; rw = 0.22; rh = 0.33; scale = 1.9; filter = 'white_soft_inv' }
+                super_gain     = @{ rx = 0.37; ry = 0.20; rw = 0.26; rh = 0.56; scale = 1.6; filter = 'none' }
             }
-            Invoke-RoiMap -Bitmap $Bitmap -Rois $rois -Results $results
+            Invoke-RoiMap -Bitmap $Bitmap -SafeRect $safeRect -Rois $rois -Results $results
         }
         default {
             if (-not $SkipHudOcr -or $ForceCardCheck) {
                 $rois = @{
-                    hud_bottom_left  = @{ rx = 0.00; ry = 0.90; rw = 0.38; rh = 0.10; scale = 1.8; filter = 'none' }
-                    sandcrawler_feed = @{ rx = 0.00; ry = 0.31; rw = 0.36; rh = 0.19; scale = 2.0; filter = 'none' }
+                    hud_bottom_left  = @{ rx = 0.00; ry = 0.90; rw = 0.38; rh = 0.10; scale = 1.5; filter = 'none' }
+                    sandcrawler_feed = @{ rx = 0.00; ry = 0.31; rw = 0.36; rh = 0.19; scale = 1.6; filter = 'none' }
                 }
-                Invoke-RoiMap -Bitmap $Bitmap -Rois $rois -Results $results
+                Invoke-RoiMap -Bitmap $Bitmap -SafeRect $fullRect -Rois $rois -Results $results
 
-            $anchor = [FastOcrHelper]::FindRebirthAnchor($Bitmap)
-            if ($null -ne $anchor) {
-                $ax = $anchor[0]
-                $ay = $anchor[1]
-                $h = $anchor[2]
-                $endX = $anchor[3]
-                $sc = [Math]::Max(2.2, 54.0 / $h)
+                $anchor = [FastOcrHelper]::FindRebirthAnchor($Bitmap)
+                if ($null -ne $anchor) {
+                    $ax = $anchor[0]
+                    $ay = $anchor[1]
+                    $h = $anchor[2]
+                    $endX = $anchor[3]
+                    $sc = [Math]::Max(1.8, 48.0 / $h)
 
-                $anchoredSpecs = @{
-                    hud_credits = @{ sx = [int]($ax - $h * 7.6); sy = [int]($ay - $h * 1.9); sw = [int]($h * 7.2); sh = [int]($h * 2.2); scale = [Math]::Max(2.0, 48.0 / $h); mode = 'white'; prefix = '' }
-                    hud_chips   = @{ sx = [int]($endX + 1); sy = [int]($ay - $h * 1.8); sw = [int]($h * 4.4); sh = [int]($h * 1.6); scale = $sc; mode = 'white_soft'; prefix = '' }
-                    hud_nova    = @{ sx = [int]($ax + $h * 6.0); sy = [int]($ay - $h * 1.8); sw = [int]($h * 4.5); sh = [int]($h * 1.6); scale = $sc; mode = 'white_soft'; prefix = 'VAL' }
-                    hud_rebirth = @{ sx = [int]($endX + 1); sy = [int]($ay - 3); sw = [int]($h * 2.0); sh = [int]($h + 6); scale = $sc; mode = 'green'; prefix = 'RANK' }
-                    hud_kyber   = @{ sx = [int]($ax + $h * 3.8); sy = [int]($ay - 3); sw = [int]($h * 3.0); sh = [int]($h + 6); scale = $sc; mode = 'white_soft'; prefix = 'VAL' }
-                }
+                    $anchoredSpecs = @{
+                        hud_credits = @{ sx = [int]($ax - $h * 7.6); sy = [int]($ay - $h * 1.9); sw = [int]($h * 7.2); sh = [int]($h * 2.2); scale = [Math]::Max(1.8, 44.0 / $h); mode = 'white'; prefix = '' }
+                        hud_chips   = @{ sx = [int]($endX + 1); sy = [int]($ay - $h * 1.8); sw = [int]($h * 4.4); sh = [int]($h * 1.6); scale = $sc; mode = 'white_soft'; prefix = '' }
+                        hud_nova    = @{ sx = [int]($ax + $h * 6.0); sy = [int]($ay - $h * 1.8); sw = [int]($h * 4.5); sh = [int]($h * 1.6); scale = $sc; mode = 'white_soft'; prefix = 'VAL' }
+                        hud_rebirth = @{ sx = [int]($endX + 1); sy = [int]($ay - 3); sw = [int]($h * 2.0); sh = [int]($h + 6); scale = $sc; mode = 'green'; prefix = 'RANK' }
+                        hud_kyber   = @{ sx = [int]($ax + $h * 3.8); sy = [int]($ay - 3); sw = [int]($h * 3.0); sh = [int]($h + 6); scale = $sc; mode = 'white_soft'; prefix = 'VAL' }
+                    }
 
-                foreach ($key in $anchoredSpecs.Keys) {
-                    $sp = $anchoredSpecs[$key]
-                    $bmpCrop = [FastOcrHelper]::CropAnchoredHudBox($Bitmap, $sp.sx, $sp.sy, $sp.sw, $sp.sh, $sp.scale, $sp.mode, $sp.prefix)
-                    if ($null -ne $bmpCrop) {
-                        try {
-                            $results[$key] = Invoke-OcrBitmap -Bitmap $bmpCrop
-                        } finally {
-                            $bmpCrop.Dispose()
+                    foreach ($key in $anchoredSpecs.Keys) {
+                        $sp = $anchoredSpecs[$key]
+                        $bmpCrop = [FastOcrHelper]::CropAnchoredHudBox($Bitmap, $sp.sx, $sp.sy, $sp.sw, $sp.sh, $sp.scale, $sp.mode, $sp.prefix)
+                        if ($null -ne $bmpCrop) {
+                            try {
+                                $results[$key] = Invoke-OcrBitmap -Bitmap $bmpCrop
+                            } finally {
+                                $bmpCrop.Dispose()
+                            }
                         }
                     }
                 }
             }
-            }
             if ($ForceCardCheck) {
-                Invoke-RoiMap -Bitmap $Bitmap -Rois $cardRois -Results $results
-                Invoke-RoiMap -Bitmap $Bitmap -Rois $sellRois -Results $results
+                Invoke-RoiMap -Bitmap $Bitmap -SafeRect $safeRect -Rois $cardFastRois -Results $results
+                Invoke-RoiMap -Bitmap $Bitmap -SafeRect $safeRect -Rois $cardFallbackRois -Results $results
+                Invoke-RoiMap -Bitmap $Bitmap -SafeRect $safeRect -Rois $sellRois -Results $results
             }
         }
     }
@@ -649,6 +672,8 @@ function Analyze-Bitmap {
     $out = @{
         ok = $true
         screenKind = $screenKind
+        unchanged = $false
+        frameHash = $frameHash
         width = $Bitmap.Width
         height = $Bitmap.Height
         elapsedMs = $sw.ElapsedMilliseconds
@@ -678,6 +703,8 @@ while ($true) {
             $bmp = [System.Drawing.Bitmap]::FromFile($req.path)
             try {
                 $forceCard = [bool]($req.forceCardCheck)
+                $script:lastModalKind = ''
+                $script:lastModalHash = ''
                 $out = Analyze-Bitmap -Bitmap $bmp -ForceCardCheck $forceCard
                 ($out | ConvertTo-Json -Compress -Depth 6)
             } finally {

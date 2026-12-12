@@ -1,9 +1,12 @@
 import { GAME_DATA, getNextVariant, normalizeVariantToken } from '../data';
-import type { CycleId, DroidTypeId, KyberColor, RarityId, VariantId } from '../types/game';
+import type { CycleId, DroidLocation, DroidTypeId, KyberColor, RarityId, VariantId } from '../types/game';
 
 export interface OcrScanOutput {
   ok: boolean;
   screenKind?: string;
+  unchanged?: boolean;
+  frameHash?: string;
+  monitorLabel?: string;
   cardImageBase64?: string;
   width?: number;
   height?: number;
@@ -30,6 +33,7 @@ export interface ParsedDroidCard {
   kyberColor?: KyberColor;
   rarity: RarityId | null;
   hasOwnerControls?: boolean;
+  detectedLocation?: DroidLocation;
   workUsed?: number;
   workMax?: number;
   loungeUsed?: number;
@@ -299,7 +303,7 @@ export function extractKyberColorFromLines(lines: string[]): KyberColor | undefi
   return undefined;
 }
 
-export function extractVariantFromLines(lines: string[]): VariantId | null {
+export function extractVariantFromLines(lines: string[], allowBareBase = true): VariantId | null {
   const upper = lines.join(' ').toUpperCase();
   const checks: Array<[RegExp, VariantId]> = [
     [/\bSCOURGE\b/, 'SCOURGE'],
@@ -310,7 +314,7 @@ export function extractVariantFromLines(lines: string[]): VariantId | null {
     [/\bRAINBOW\b/, 'RAINBOW'],
     [/\bDIAMOND\b/, 'DIAMOND'],
     [/\bGOLD\b/, 'GOLD'],
-    [/\b(DEFAULT|BASE)\b/, 'BASE'],
+    [allowBareBase ? /\b(DEFAULT|BASE)\b/ : /\bDEFAULT\b/, 'BASE'],
   ];
   for (const [re, variant] of checks) {
     if (re.test(upper)) return variant;
@@ -320,17 +324,19 @@ export function extractVariantFromLines(lines: string[]): VariantId | null {
   const rawTokens = upper.split(/[\s|/\\,.;:]+/).filter(Boolean);
   for (const raw of rawTokens) {
     const cleanRaw = raw.replace(/[^A-Z0-9]/g, '');
+    if (!allowBareBase && cleanRaw === 'BASE') continue;
     if (VARIANT_OCR_ALIASES[cleanRaw]) return VARIANT_OCR_ALIASES[cleanRaw];
 
     const norm = normalizeVariantToken(cleanRaw);
-    if (norm) return norm;
+    if (norm && (allowBareBase || cleanRaw !== 'BASE')) return norm;
 
     const ocrNorm = normalizeVariantOcrToken(raw);
     if (!ocrNorm || ocrNorm.length < 4) continue;
+    if (!allowBareBase && ocrNorm === 'BASE') continue;
     if (VARIANT_OCR_ALIASES[ocrNorm]) return VARIANT_OCR_ALIASES[ocrNorm];
 
     const normFromOcr = normalizeVariantToken(ocrNorm);
-    if (normFromOcr) return normFromOcr;
+    if (normFromOcr && (allowBareBase || ocrNorm !== 'BASE')) return normFromOcr;
 
     for (const [kw, variant] of VARIANT_KEYWORDS) {
       if (kw.length < 5) continue;
@@ -437,7 +443,7 @@ export function extractIncomeCandidates(
 }
 
 export function extractSellCreditCandidates(actionLines: string[], sellBtnLines: string[] = []): number[] {
-  const joined = [...actionLines, ...sellBtnLines].join(' ');
+  const joined = [...actionLines, ...sellBtnLines].join(' ').replace(/,/g, '');
   const upper = joined.toUpperCase();
   if (!upper.includes('SELL') && sellBtnLines.length === 0) return [];
   const candidates = new Set<number>();
@@ -457,7 +463,7 @@ export function extractSellCreditCandidates(actionLines: string[], sellBtnLines:
 }
 
 export function extractSellChipCandidates(actionLines: string[], sellBtnLines: string[] = []): number[] {
-  const joined = [...actionLines, ...sellBtnLines].join(' ').toUpperCase();
+  const joined = [...actionLines, ...sellBtnLines].join(' ').replace(/,/g, '').toUpperCase();
   if (!joined.includes('SELL') && sellBtnLines.length === 0) return [];
   // Strip slot fractions like 30/33, 5/11, 1/3, 2/2 and suffixed currency numbers like 1.07B
   const cleaned = joined
@@ -801,7 +807,6 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
     ]
       .join(' ')
       .toUpperCase();
-    const sellBtnsUpper = [...sellButtons, ...cardActions].join(' ').toUpperCase();
     const hasOwnerCardMenu =
       /\bWORK\b/.test(cardActionsUpper) ||
       /\bLOUNGE\b/.test(cardActionsUpper) ||
@@ -813,8 +818,7 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
         sellTextUpper.includes('WANT TO SELL THIS DROID') ||
         sellTextUpper.includes('SURE YOU WANT TO SELL') ||
         (sellTextUpper.includes('SELL') && sellTextUpper.includes('CONFIRM')) ||
-        (scan.screenKind === 'sell_modal' &&
-          (sellBtnsUpper.includes('SELL') || sellTextUpper.includes('SELL'))));
+        scan.screenKind === 'sell_modal');
 
     if (isSellConfirm) {
       const soldDroid = matchDroidName([
@@ -869,7 +873,13 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
 
   // 3. Check Owned Droid Card Modal (strictly requires verifiable owner action controls!)
   if (!modal) {
-    const cardAllMeta = [...cardTierRaw, ...cardTierAdaptive, ...cardIncome, ...cardMeta];
+    const cardAllMeta = [
+      ...cardNameRaw,
+      ...cardTierRaw,
+      ...cardTierAdaptive,
+      ...cardIncome,
+      ...cardMeta,
+    ];
     const cardAllActions = [...cardActions, ...cardSellBtn];
     const cardTextUpper = [...cardAllMeta, ...cardAllActions].join(' ').toUpperCase();
     const actionsUpper = cardAllActions.join(' ').toUpperCase();
@@ -884,7 +894,10 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
         matchDroidName(cardNameRaw) ||
         matchDroidName(cardNameAdaptive) ||
         matchDroidName(cleanMetaNameLines);
-      const ocrVariant = extractVariantFromLines(cardAllMeta);
+      const cardHeaderLines = [...cardNameRaw, ...cardTierRaw, ...cardTierAdaptive];
+      const ocrHeaderVariant = extractVariantFromLines(cardHeaderLines, false);
+      const ocrMetaVariant = extractVariantFromLines([...cardIncome, ...cardMeta], false);
+      const ocrVariant = ocrHeaderVariant ?? ocrMetaVariant;
       const ocrRarity =
         extractRarityFromLines(cardAllMeta) ??
         (matchedName ? GAME_DATA.droids[matchedName]?.rarity ?? null : null);
@@ -908,7 +921,13 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
 
       if (resolved) {
         const sellVariant = inferVariantFromSellChips(resolved.droidId, cardActions, cardSellBtn);
-        const variant = resolved.variant ?? ocrVariant ?? sellVariant;
+        // Priority: stat-verified income match -> explicit header tier -> exact sell-button value -> meta fallback
+        const variant =
+          (resolved.variant && resolved.variant !== ocrVariant ? resolved.variant : null) ??
+          ocrHeaderVariant ??
+          sellVariant ??
+          resolved.variant ??
+          ocrMetaVariant;
         const kyberColor =
           resolved.kyberColor ??
           (variant === 'KYBER' ? extractKyberColorFromLines(cardAllMeta) : undefined);
@@ -918,6 +937,8 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
           parseSlotFraction(cardActions, 'WORK') ||
           parseSlotFraction([...cardActions, ...upgradeHeader], '');
         const loungeFrac = parseSlotFraction(cardActions, 'LOUNGE');
+        const detectedLocation: DroidLocation =
+          /\bSWAP\b/.test(actionsUpper) && !/\bWORK\b/.test(actionsUpper) ? 'companion' : 'work';
 
         modal = {
           kind: 'droid_card',
@@ -926,6 +947,7 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
           ...(kyberColor ? { kyberColor } : {}),
           rarity,
           hasOwnerControls: true,
+          detectedLocation,
           workUsed: workFrac?.[0],
           workMax: workFrac?.[1],
           loungeUsed: loungeFrac?.[0],

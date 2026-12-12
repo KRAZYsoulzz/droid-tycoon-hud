@@ -557,13 +557,10 @@ export function getUpcomingNeeds(
 
   const out: UpcomingNeed[] = [];
   for (const [droidId, info] of map.entries()) {
-    const bestOwned = inventory
-      .filter((i) => i.droidId === droidId)
-      .sort((a, b) => variantRank(b.variant) - variantRank(a.variant))[0];
-
+    const match = findBestMatchForReq(inventory, droidId, info.maxVariant);
+    const bestOwned = match.metBy ?? match.upgradeCandidate;
     const bestVar = bestOwned?.variant ?? null;
-    const bestRank = bestVar ? variantRank(bestVar) : 0;
-    const status = bestRank >= info.maxRank ? 'READY' : bestVar ? 'NEEDS_UPGRADE' : 'MISSING';
+    const status = match.metBy ? 'READY' : bestVar ? 'NEEDS_UPGRADE' : 'MISSING';
 
     out.push({
       droidId,

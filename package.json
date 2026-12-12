@@ -5,7 +5,7 @@
   "description": "Sleek transparent tactical HUD overlay and live screen-watching companion for Star Wars: Droid Tycoon",
   "main": "electron/main.cjs",
   "scripts": {
-    "dev": "vite",
+    "dev": "vite --port=3000 --host=0.0.0.0",
     "build": "vite build",
     "preview": "vite preview",
     "electron": "electron .",

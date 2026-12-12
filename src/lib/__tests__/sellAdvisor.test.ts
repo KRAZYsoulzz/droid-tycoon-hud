@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { GAME_DATA } from '../../data';
-import { DEFAULT_ADVISOR_OPTIONS, evaluateInventory, getNextRebirthProgress } from '../sellAdvisor';
+import { DEFAULT_ADVISOR_OPTIONS, evaluateInventory, getNextRebirthProgress, getUpcomingNeeds } from '../sellAdvisor';
 import type { OwnedDroid } from '../../types/game';
 
 function mkDroid(uid: string, droidId: string, variant: OwnedDroid['variant'], location: OwnedDroid['location'] = 'work'): OwnedDroid {
@@ -137,5 +137,26 @@ describe('sellAdvisor', () => {
     });
     expect(verdicts['early'].kind).not.toBe('SAFE_TO_SELL');
     expect(verdicts['late'].kind).toBe('SAFE_TO_SELL');
+  });
+
+  it('marks RIC, IG, and KX as READY in getUpcomingNeeds when RIV-3T covers their required tier', () => {
+    let foundCycle = GAME_DATA.cycles[0];
+    let foundStep = foundCycle.steps[0];
+    outer: for (const c of GAME_DATA.cycles) {
+      for (const s of c.steps) {
+        const req = s.reqs.find((r) => ['RIC', 'IG', 'KX'].includes(r.droid));
+        if (req) {
+          foundCycle = c;
+          foundStep = s;
+          break outer;
+        }
+      }
+    }
+    const targetReq = foundStep.reqs.find((r) => ['RIC', 'IG', 'KX'].includes(r.droid))!;
+    const inv = [mkDroid('riv', 'RIV-3T', 'KYBER')];
+    const needs = getUpcomingNeeds(inv, foundCycle.id, foundStep.from, 'next5');
+    const need = needs.find((n) => n.droidId === targetReq.droid)!;
+    expect(need).toBeDefined();
+    expect(need.status).toBe('READY');
   });
 });

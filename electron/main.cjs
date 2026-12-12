@@ -239,10 +239,13 @@ ipcMain.handle('window:close', () => app.quit());
 ipcMain.handle('scanner:scan-screen', async (_, monitorIndex = -1, forceCardCheck = false, includeCardImage = false, skipHudOcr = false) => {
   const displays = screen.getAllDisplays();
   let targetDisplay = screen.getPrimaryDisplay();
-  if (monitorIndex === -1 && mainWindow && !mainWindow.isDestroyed()) {
+  if (monitorIndex === -2 && mainWindow && !mainWindow.isDestroyed()) {
     targetDisplay = screen.getDisplayMatching(mainWindow.getBounds());
   } else if (monitorIndex >= 0 && monitorIndex < displays.length) {
     targetDisplay = displays[monitorIndex];
+  } else {
+    // Default (-1): Primary Display (where Fortnite typically runs even if HUD is dragged to Monitor 2)
+    targetDisplay = screen.getPrimaryDisplay();
   }
 
   let bounds = targetDisplay.bounds;
@@ -255,7 +258,7 @@ ipcMain.handle('scanner:scan-screen', async (_, monitorIndex = -1, forceCardChec
   }
 
   const resolvedIdx = Math.max(0, displays.findIndex((d) => d.id === targetDisplay.id));
-  return sendScannerCommand({
+  const res = await sendScannerCommand({
     cmd: 'scan_screen',
     monitorIndex: resolvedIdx,
     bounds,
@@ -263,52 +266,71 @@ ipcMain.handle('scanner:scan-screen', async (_, monitorIndex = -1, forceCardChec
     includeCardImage: Boolean(includeCardImage),
     skipHudOcr: Boolean(skipHudOcr),
   });
+  if (res && typeof res === 'object') {
+    res.monitorLabel = `Display ${resolvedIdx + 1} (${targetDisplay.size.width}x${targetDisplay.size.height})`;
+  }
+  return res;
 });
 
-ipcMain.handle('scanner:decide-card', async (_, { imageBase64, apiKey, droidIds }) => {
-  if (!apiKey || !imageBase64) return { ok: false, error: 'Missing API key or image' };
+ipcMain.handle('scanner:has-gemini-key', () => Boolean(process.env.GEMINI_API_KEY));
+
+ipcMain.handle('scanner:decide-card', async (_, { imageBase64, droidIds }) => {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) return { ok: false, error: 'GEMINI_API_KEY is not configured in the environment.' };
+  if (!imageBase64) return { ok: false, error: 'Missing card image.' };
   try {
     const droidCriteria = {};
-    for (const id of droidIds || []) {
-      droidCriteria[id] = `The droid name shown on the card is ${id}.`;
+    for (const id of (droidIds || []).slice(0, 255)) {
+      droidCriteria[id] = '';
     }
     const body = {
       model: 'gemini-decision-1',
       input: [
         {
-          role: 'user',
-          parts: [
-            { inlineData: { mimeType: 'image/jpeg', data: imageBase64 } },
-            { text: 'Identify the Star Wars: Droid Tycoon droid name, tier/variant, and Kyber color (if Kyber) from this Droid Card.' },
-          ],
+          type: 'image',
+          data: imageBase64,
+          mime_type: 'image/jpeg',
+          resolution: 'low',
+        },
+        {
+          type: 'text',
+          text: 'Identify whether this Star Wars: Droid Tycoon card is owned by the player (showing right-side action buttons like WORK, LOUNGE, SWAP, CUSTOMIZE, or SELL) and identify the exact droid name, variant tier, and Kyber glow color.',
         },
       ],
       questions: {
+        is_owned_card: {
+          type: 'noul',
+          instructions: 'Does this image show a player-owned Droid Card with yellow right-side action buttons (WORK, LOUNGE, SWAP, CUSTOMIZE, or SELL) rather than a crafting pod or buddy base?',
+          criteria: {
+            true_description: 'A dark Droid Card modal with owner action buttons on the right.',
+            false_description: 'World view, crafting hologram, or another player base.',
+          },
+        },
         droid_id: {
           type: 'choice',
-          instructions: 'Select the exact droid name shown in large white text on the card.',
+          instructions: 'Select the exact droid name shown in large white text on the Droid Card.',
           criteria: droidCriteria,
         },
         variant: {
           type: 'choice',
-          instructions: 'Select the exact tier/variant shown below the droid name.',
+          instructions: 'Select the exact variant/tier shown below the droid name.',
           criteria: {
-            BASE: 'DEFAULT (gray/white)',
+            BASE: 'DEFAULT (white/gray)',
             GOLD: 'GOLD (yellow/gold)',
             DIAMOND: 'DIAMOND (cyan/light blue)',
             RAINBOW: 'RAINBOW (multi-color)',
             BESKAR: 'BESKAR (silver/metallic)',
-            GALACTIC: 'GALACTIC (purple/space)',
+            GALACTIC: 'GALACTIC (deep purple/cosmic)',
             STELLAR: 'STELLAR (bright blue/starry)',
-            KYBER: 'KYBER (glowing green, blue, purple, or yellow crystal)',
-            SCOURGE: 'SCOURGE (red/crimson)',
+            KYBER: 'KYBER (glowing crystal)',
+            SCOURGE: 'SCOURGE (crimson/red)',
           },
         },
         kyber_color: {
           type: 'choice',
-          instructions: 'If the tier is KYBER, select its glow color; otherwise select NONE.',
+          instructions: 'If the variant is KYBER, select the crystal glow color; otherwise select NONE.',
           criteria: {
-            NONE: 'Not a Kyber tier droid',
+            NONE: 'Not a Kyber variant',
             GREEN: 'Green Kyber',
             BLUE: 'Blue Kyber',
             PURPLE: 'Purple Kyber',
@@ -317,24 +339,28 @@ ipcMain.handle('scanner:decide-card', async (_, { imageBase64, apiKey, droidIds 
         },
       },
     };
-    const resp = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/decisions?key=${encodeURIComponent(apiKey)}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      }
-    );
+    const resp = await fetch('https://generativelanguage.googleapis.com/v1beta/decisions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey,
+        'User-Agent': 'aistudio-build',
+      },
+      body: JSON.stringify(body),
+    });
     if (!resp.ok) {
       const errText = await resp.text();
-      return { ok: false, error: `HTTP ${resp.status}: ${errText.slice(0, 160)}` };
+      return { ok: false, error: `Decisions API HTTP ${resp.status}: ${errText.slice(0, 180)}` };
     }
     const data = await resp.json();
+    const ownedAns = data?.answers?.is_owned_card;
     const dAns = data?.answers?.droid_id;
     const vAns = data?.answers?.variant;
     const kAns = data?.answers?.kyber_color;
     return {
       ok: true,
+      isOwnedCard: typeof ownedAns?.noul === 'number' ? ownedAns.noul >= 0.65 : true,
+      ownedProbability: ownedAns?.noul ?? 1,
       droidId: dAns?.choice ?? null,
       droidConfidence: dAns?.confidence ?? 0,
       variant: vAns?.choice ?? null,
@@ -372,7 +398,14 @@ ipcMain.handle('scanner:monitors', () => {
     {
       index: -1,
       id: -1,
-      label: 'Auto (Follow HUD Window)',
+      label: 'Primary Display (Recommended)',
+      bounds: null,
+      primary: true,
+    },
+    {
+      index: -2,
+      id: -2,
+      label: 'Follow HUD Window',
       bounds: null,
       primary: false,
     },

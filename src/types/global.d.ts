@@ -11,12 +11,14 @@ export interface DroidHudBridge {
   minimize: () => Promise<void>;
   close: () => Promise<void>;
   scanScreen: (monitorIndex?: number, forceCardCheck?: boolean, includeCardImage?: boolean, skipHudOcr?: boolean) => Promise<OcrScanOutput>;
+  hasGeminiKey?: () => Promise<boolean>;
   decideCard: (payload: {
     imageBase64: string;
-    apiKey: string;
     droidIds: string[];
   }) => Promise<{
     ok: boolean;
+    isOwnedCard?: boolean;
+    ownedProbability?: number;
     droidId?: string | null;
     droidConfidence?: number;
     variant?: string | null;

@@ -1,10 +1,15 @@
 import React, { useMemo, useState } from 'react';
 import {
+  ArrowRight,
   ArrowUp,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Eye,
   EyeOff,
   FileImage,
+  LayoutGrid,
+  List,
   Minimize2,
   Minus,
   Plus,
@@ -17,6 +22,7 @@ import {
   Undo2,
   X,
 } from 'lucide-react';
+import type { LastScanInfo } from '../App';
 import droidEmblemUrl from '../assets/images/droid_emblem_mark_1797062006742.jpg';
 import {
   GAME_DATA,
@@ -51,6 +57,8 @@ interface CommandDeckProps {
   activeTab: DeckTab;
   isScanning: boolean;
   monitors: Array<{ index: number; label: string }>;
+  hasGeminiKey: boolean;
+  lastScanInfo: LastScanInfo | null;
   undoNotice: UndoableNotice | null;
   onUndoNotice: () => void;
   onDismissUndo: () => void;
@@ -60,9 +68,11 @@ interface CommandDeckProps {
   onClose: () => void;
   onChangeCycle: (cycleId: CycleId) => void;
   onChangeRebirth: (rb: number) => void;
+  onCompleteRebirth: (nextRb: number) => void;
   onUpdateSuperRebirth: (patch: Partial<SuperRebirthGoal>) => void;
   onPerformSuperRebirth: (nextCycleId?: CycleId) => void;
   onAddDroid: (droidId: string, variant: VariantId, location: DroidLocation) => void;
+  onFulfillRebirthReq: (droidId: string, requiredTier: VariantId) => void;
   onUpdateVariant: (uid: string, variant: VariantId) => void;
   onUpdateLocation: (uid: string, location: DroidLocation) => void;
   onUpgradeDroid: (uid: string) => void;
@@ -87,7 +97,6 @@ interface CommandDeckProps {
         | 'visitingMode'
         | 'selectedMonitor'
         | 'geminiDecisionEnabled'
-        | 'geminiApiKey'
       >
     >
   ) => void;
@@ -97,12 +106,20 @@ interface CommandDeckProps {
 
 const ALL_DROIDS = Object.values(GAME_DATA.droids).sort((a, b) => a.name.localeCompare(b.name));
 
+function getPrevVariant(v: VariantId): VariantId | null {
+  const idx = VARIANT_ORDER.indexOf(v);
+  if (idx <= 0) return null;
+  return VARIANT_ORDER[idx - 1];
+}
+
 export const CommandDeck: React.FC<CommandDeckProps> = ({
   state,
   verdicts,
   activeTab,
   isScanning,
   monitors,
+  hasGeminiKey,
+  lastScanInfo,
   undoNotice,
   onUndoNotice,
   onDismissUndo,
@@ -112,9 +129,11 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
   onClose,
   onChangeCycle,
   onChangeRebirth,
+  onCompleteRebirth,
   onUpdateSuperRebirth,
   onPerformSuperRebirth,
   onAddDroid,
+  onFulfillRebirthReq,
   onUpdateVariant,
   onUpdateLocation,
   onUpgradeDroid,
@@ -132,17 +151,20 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
 }) => {
   const [emblemError, setEmblemError] = useState(false);
 
-  // Inventory Add form & search
-  const [addSearch, setAddSearch] = useState('');
+  // Gonk-style Quick Add & Base Tracker state
+  const [quickQuery, setQuickQuery] = useState('');
   const [selectedDroidId, setSelectedDroidId] = useState('J09-4MN');
   const [selectedVariant, setSelectedVariant] = useState<VariantId>('BASE');
   const [selectedLocation, setSelectedLocation] = useState<DroidLocation>('work');
   const [invFilter, setInvFilter] = useState<'all' | 'sell' | 'upgrade' | 'keep'>('all');
+  const [invSort, setInvSort] = useState<'recent' | 'sell_first' | 'tier_desc' | 'income_desc' | 'name_asc'>('recent');
+  const [invView, setInvView] = useState<'table' | 'grid'>('table');
   const [invQuery, setInvQuery] = useState('');
 
   // Rebirths tab state
   const [rbSearch, setRbSearch] = useState('');
   const [onlyRemainingRb, setOnlyRemainingRb] = useState(true);
+  const [onlyMissingRb, setOnlyMissingRb] = useState(false);
 
   // Droidex tab state
   const [dexSearch, setDexSearch] = useState('');
@@ -156,6 +178,7 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
 
   // Super Rebirth reset confirmation
   const [confirmSuperReset, setConfirmSuperReset] = useState(false);
+  const [nextSuperCycle, setNextSuperCycle] = useState<CycleId>('RBC1');
 
   const superRbRankMet = state.currentRebirth >= state.superRebirth.requiredRebirthRank;
   const superRbDroidMet = useMemo(() => {
@@ -172,6 +195,16 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
   const safeToSell = useMemo(
     () => state.inventory.filter((i) => verdicts[i.uid]?.kind === 'SAFE_TO_SELL'),
     [state.inventory, verdicts]
+  );
+
+  const upgradeNeededCount = useMemo(
+    () => state.inventory.filter((i) => verdicts[i.uid]?.kind === 'KEEP_UPGRADE').length,
+    [state.inventory, verdicts]
+  );
+
+  const protectedCount = useMemo(
+    () => state.inventory.length - safeToSell.length,
+    [state.inventory.length, safeToSell.length]
   );
 
   const safeSellChips = useMemo(
@@ -202,27 +235,56 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
     ]
   );
 
+  const remainingNeeds = useMemo(
+    () => upcomingNeeds.filter((n) => n.status !== 'READY'),
+    [upcomingNeeds]
+  );
+
   const currentCycle = useMemo(
     () => GAME_DATA.cycles.find((c) => c.id === state.cycleId) ?? GAME_DATA.cycles[0],
     [state.cycleId]
   );
 
-  const filteredDropdownDroids = useMemo(() => {
-    const q = addSearch.trim().toUpperCase();
+  const quickMatchDroids = useMemo(() => {
+    const q = quickQuery.trim().toUpperCase();
     if (!q) return ALL_DROIDS;
     return ALL_DROIDS.filter((d) => d.name.includes(q));
-  }, [addSearch]);
+  }, [quickQuery]);
 
   const filteredInventory = useMemo(() => {
     const q = invQuery.trim().toUpperCase();
-    return state.inventory.filter((item) => {
+    const filtered = state.inventory.filter((item) => {
       if (invFilter === 'sell' && verdicts[item.uid]?.kind !== 'SAFE_TO_SELL') return false;
       if (invFilter === 'upgrade' && verdicts[item.uid]?.kind !== 'KEEP_UPGRADE') return false;
       if (invFilter === 'keep' && verdicts[item.uid]?.kind === 'SAFE_TO_SELL') return false;
       if (q && !item.droidId.toUpperCase().includes(q) && !item.variant.includes(q)) return false;
       return true;
     });
-  }, [invFilter, invQuery, state.inventory, verdicts]);
+    if (invSort === 'recent') return filtered;
+
+    const getNumericIncome = (droidId: string, variant: VariantId): number => {
+      const val = GAME_DATA.droids[droidId]?.income?.[variant];
+      return typeof val === 'number' ? val : 0;
+    };
+
+    return [...filtered].sort((a, b) => {
+      if (invSort === 'sell_first') {
+        const aSell = verdicts[a.uid]?.kind === 'SAFE_TO_SELL' ? 0 : verdicts[a.uid]?.kind === 'KEEP_UPGRADE' ? 1 : 2;
+        const bSell = verdicts[b.uid]?.kind === 'SAFE_TO_SELL' ? 0 : verdicts[b.uid]?.kind === 'KEEP_UPGRADE' ? 1 : 2;
+        if (aSell !== bSell) return aSell - bSell;
+        return (verdicts[b.uid]?.estimatedChips ?? 0) - (verdicts[a.uid]?.estimatedChips ?? 0);
+      }
+      if (invSort === 'tier_desc') {
+        const diff = (VARIANT_RANK[b.variant] ?? 1) - (VARIANT_RANK[a.variant] ?? 1);
+        if (diff !== 0) return diff;
+        return a.droidId.localeCompare(b.droidId);
+      }
+      if (invSort === 'income_desc') {
+        return getNumericIncome(b.droidId, b.variant) - getNumericIncome(a.droidId, a.variant);
+      }
+      return a.droidId.localeCompare(b.droidId);
+    });
+  }, [invFilter, invQuery, invSort, state.inventory, verdicts]);
 
   const droidexStats = useMemo(() => {
     const totalSlots = ALL_DROIDS.length * UPGRADEABLE_VARIANTS.length;
@@ -260,12 +322,26 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
   }, [dexSearch, dexRarity, dexTypeFilter, dexMode, dexVariantFilter, state.droidex, state.scourgedex]);
 
   const navItems: Array<[DeckTab, string]> = [
-    ['inventory', 'Inventory'],
+    ['inventory', 'Tracker'],
     ['rebirths', 'Rebirths'],
     ['droidex', 'Droidex'],
     ['fusion', 'Fusion'],
     ['scanner', 'Scanner'],
   ];
+
+  const quickTargetId =
+    quickQuery.trim() && quickMatchDroids.length > 0 ? quickMatchDroids[0].id : selectedDroidId;
+
+  const handleQuickAddSubmit = (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (!quickTargetId) return;
+    onAddDroid(quickTargetId, selectedVariant, selectedLocation);
+    setQuickQuery('');
+  };
+
+  const goalCap =
+    state.advisorOptions.lookaheadScope === 'target' ? state.advisorOptions.targetRebirth : 50;
+  const rbProgressPct = Math.min(100, Math.round((state.currentRebirth / Math.max(1, goalCap)) * 100));
 
   return (
     <div className="beskar-shell flex h-full w-full flex-col overflow-hidden rounded-xl border border-white/[0.11] text-[#ECEEF2]">
@@ -342,22 +418,28 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
         </div>
       </header>
 
-      {/* Workspace Command Strip (Path, RB, Live Scanner Controls, Currencies) */}
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/[0.08] bg-[#10131A]/90 px-6 py-2.5">
+      {/* Gonk-Style Path, Rebirth & Live Watcher Command Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] bg-[#10131A]/95 px-6 py-2.5">
         <div className="flex flex-wrap items-center gap-2.5">
-          <select
-            value={state.cycleId}
-            onChange={(e) => onChangeCycle(e.target.value as CycleId)}
-            aria-label="Rebirth Path"
-            className="rounded-md border border-white/[0.10] bg-[#161B24] px-2.5 py-1.5 text-xs font-medium text-slate-100 outline-none focus:border-[#F5A623]/60"
-          >
+          {/* Direct 1-click Path 1-6 Switcher */}
+          <div className="flex items-center gap-0.5 rounded-lg bg-[#0B0D11] p-0.5 border border-white/[0.07]">
             {GAME_DATA.cycles.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.label}
-              </option>
+              <button
+                key={c.id}
+                onClick={() => onChangeCycle(c.id)}
+                title={c.subtitle}
+                className={`font-mono-tabular rounded-md px-2 py-1 text-[11px] font-medium whitespace-nowrap transition-colors ${
+                  state.cycleId === c.id
+                    ? 'bg-[#F5A623] text-[#0B0D11] font-semibold'
+                    : 'text-slate-400 hover:text-slate-100'
+                }`}
+              >
+                P{c.number}
+              </button>
             ))}
-          </select>
+          </div>
 
+          {/* Rebirth Stepper */}
           <div className="flex items-center rounded-md border border-white/[0.10] bg-[#161B24]">
             <button
               onClick={() => onChangeRebirth(state.currentRebirth - 1)}
@@ -380,6 +462,7 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
 
           <span className="h-4 w-px bg-white/[0.08]" aria-hidden="true" />
 
+          {/* Watcher Toggle + Visiting Mode + Scan Now */}
           <button
             onClick={onToggleAutoScan}
             className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors duration-150 ${
@@ -402,7 +485,7 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
             }`}
           >
             <ShieldAlert className="h-3.5 w-3.5" />
-            {state.visitingMode ? 'Visiting Mode On' : 'Visiting Mode'}
+            {state.visitingMode ? 'Visiting On' : 'Visiting Mode'}
           </button>
 
           <button
@@ -469,498 +552,736 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
       {/* Main Scrollable Viewport */}
       <main className="hud-scroll flex-1 overflow-y-auto px-6 py-5">
         {activeTab === 'inventory' && (
-          <div className="grid grid-cols-12 gap-6 items-start">
-            {/* Left 8 Columns: Quick Add + High-Density Inventory Table */}
-            <div className="col-span-12 lg:col-span-8 space-y-5">
-              {/* Quick Add Section */}
-              <section className="rounded-lg border border-white/[0.08] bg-[#141820]/90 p-4">
-                <div className="mb-3 flex items-center justify-between gap-3">
-                  <h2 className="font-display text-sm font-semibold text-white">
-                    Log Droid to Base
-                  </h2>
-                  <div className="flex items-center gap-3 text-xs">
-                    <button
-                      onClick={onLoadDemo}
-                      className="inline-flex items-center gap-1 text-slate-400 transition-colors hover:text-slate-100 whitespace-nowrap"
-                    >
-                      <RotateCcw className="h-3 w-3" />
-                      Load Sample Base
-                    </button>
-                    <span className="text-slate-700" aria-hidden="true">·</span>
-                    <button
-                      onClick={onClearInventory}
-                      className="text-rose-400/90 transition-colors hover:text-rose-300 whitespace-nowrap"
-                    >
-                      Clear All
-                    </button>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-12 gap-2.5">
-                  <input
-                    type="text"
-                    value={addSearch}
-                    onChange={(e) => {
-                      setAddSearch(e.target.value);
-                      const first = ALL_DROIDS.find((d) =>
-                        d.name.includes(e.target.value.trim().toUpperCase())
-                      );
-                      if (first) setSelectedDroidId(first.id);
-                    }}
-                    placeholder="Filter droid..."
-                    className="col-span-3 rounded-md border border-white/[0.10] bg-[#0D1016] px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 outline-none focus:border-[#F5A623]/60"
-                  />
-                  <select
-                    value={selectedDroidId}
-                    onChange={(e) => setSelectedDroidId(e.target.value)}
-                    className="col-span-3 rounded-md border border-white/[0.10] bg-[#0D1016] px-2.5 py-2 text-xs font-medium text-slate-100 outline-none focus:border-[#F5A623]/60"
-                  >
-                    {filteredDropdownDroids.map((d) => (
-                      <option key={d.id} value={d.id}>
-                        {d.name} · {RARITY_STYLES[d.rarity].label}
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    value={selectedVariant}
-                    onChange={(e) => setSelectedVariant(e.target.value as VariantId)}
-                    className="col-span-2 rounded-md border border-white/[0.10] bg-[#0D1016] px-2.5 py-2 text-xs font-medium text-slate-100 outline-none focus:border-[#F5A623]/60"
-                  >
-                    {VARIANT_ORDER.map((v) => (
-                      <option key={v} value={v}>
-                        {VARIANT_STYLES[v].label}
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    value={selectedLocation}
-                    onChange={(e) => setSelectedLocation(e.target.value as DroidLocation)}
-                    className="col-span-2 rounded-md border border-white/[0.10] bg-[#0D1016] px-2.5 py-2 text-xs text-slate-200 outline-none focus:border-[#F5A623]/60"
-                  >
-                    <option value="work">Work Slot</option>
-                    <option value="lounge">Lounge</option>
-                    <option value="companion">Companion</option>
-                    <option value="storage">Storage</option>
-                  </select>
-                  <button
-                    onClick={() => onAddDroid(selectedDroidId, selectedVariant, selectedLocation)}
-                    className="col-span-2 inline-flex items-center justify-center gap-1.5 rounded-md bg-[#F5A623] px-3 py-2 text-xs font-semibold text-[#0B0D11] whitespace-nowrap transition-colors hover:bg-[#F7B84B]"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    Add
-                  </button>
-                </div>
-              </section>
-
-              {/* Filter Toolbar & High-Density Inventory Data Table */}
-              <section className="overflow-hidden rounded-lg border border-white/[0.08] bg-[#141820]/90">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] px-4 py-3">
-                  <div className="flex items-center gap-1 rounded-lg bg-[#0D1016] p-1">
-                    {(
-                      [
-                        ['all', `All (${state.inventory.length})`],
-                        ['sell', `Safe to Sell (${safeToSell.length})`],
-                        ['upgrade', 'Upgrade'],
-                        ['keep', 'Protected'],
-                      ] as const
-                    ).map(([id, label]) => (
-                      <button
-                        key={id}
-                        onClick={() => setInvFilter(id)}
-                        className={`font-mono-tabular rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
-                          invFilter === id
-                            ? id === 'sell'
-                              ? 'bg-emerald-500/20 text-emerald-300'
-                              : 'bg-white/[0.10] text-white'
-                            : 'text-slate-400 hover:text-slate-200'
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-
-                  <div className="flex items-center gap-2.5">
-                    <div className="relative">
-                      <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
-                      <input
-                        type="text"
-                        value={invQuery}
-                        onChange={(e) => setInvQuery(e.target.value)}
-                        placeholder="Search base..."
-                        className="w-40 rounded-md border border-white/[0.08] bg-[#0D1016] py-1.5 pl-8 pr-2.5 text-xs text-slate-100 placeholder:text-slate-500 outline-none focus:border-[#F5A623]/60"
-                      />
-                    </div>
-
-                    {safeToSell.length > 0 && (
-                      <button
-                        onClick={() => onSellAllSafe(safeToSell.map((i) => i.uid))}
-                        className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/35 bg-emerald-500/15 px-3 py-1.5 text-xs font-medium text-emerald-300 whitespace-nowrap transition-colors hover:bg-emerald-500/25"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                        Clear Safe ({safeToSell.length}) · +{safeSellChips} chips
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {filteredInventory.length === 0 ? (
-                  <div className="flex flex-col items-center justify-center px-6 py-14 text-center">
-                    <p className="font-display text-sm font-semibold text-slate-200">
-                      No matching droids in your base catalog
-                    </p>
-                    <p className="mt-1 text-xs text-slate-500">
-                      Open a Droid Card in-game with Watcher Active, or log a droid above.
-                    </p>
-                  </div>
-                ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full border-collapse text-left text-xs">
-                      <thead>
-                        <tr className="border-b border-white/[0.08] bg-[#0E1117]/70 text-[11px] font-medium text-slate-400">
-                          <th className="px-4 py-2.5">Droid</th>
-                          <th className="px-3 py-2.5">Variant</th>
-                          <th className="px-3 py-2.5">Slot</th>
-                          <th className="px-3 py-2.5 text-right">Income</th>
-                          <th className="px-3 py-2.5">Advisor Verdict</th>
-                          <th className="px-4 py-2.5 text-right">Actions</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-white/[0.06]">
-                        {filteredInventory.map((item) => {
-                          const meta = GAME_DATA.droids[item.droidId];
-                          const verdict = verdicts[item.uid];
-                          const nextVar = getNextVariant(item.variant);
-                          const incomeVal = meta?.income?.[item.variant];
-                          const incomeLabel =
-                            typeof incomeVal === 'number'
-                              ? `${formatCompactNumber(incomeVal)}/s`
-                              : incomeVal && typeof incomeVal === 'object' && 'pct' in incomeVal
-                              ? `+${incomeVal.pct}%`
-                              : '—';
-
-                          return (
-                            <tr
-                              key={item.uid}
-                              className="transition-colors hover:bg-white/[0.03]"
-                            >
-                              <td className="px-4 py-2.5">
-                                <div className="font-display font-semibold text-white whitespace-nowrap">
-                                  {item.droidId}
-                                </div>
-                                {meta && (
-                                  <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-500">
-                                    <RarityBadge rarity={meta.rarity} />
-                                    <span aria-hidden="true">·</span>
-                                    <span className="capitalize">{meta.type.toLowerCase()}</span>
-                                  </div>
-                                )}
-                              </td>
-
-                              <td className="px-3 py-2.5">
-                                <select
-                                  value={item.variant}
-                                  onChange={(e) =>
-                                    onUpdateVariant(item.uid, e.target.value as VariantId)
-                                  }
-                                  className="rounded border border-white/[0.08] bg-[#0D1016] px-2 py-1 text-[11px] font-medium text-slate-200 outline-none focus:border-[#F5A623]/60"
-                                >
-                                  {VARIANT_ORDER.map((v) => (
-                                    <option key={v} value={v}>
-                                      {VARIANT_STYLES[v].label}
-                                    </option>
-                                  ))}
-                                </select>
-                              </td>
-
-                              <td className="px-3 py-2.5">
-                                <select
-                                  value={item.location}
-                                  onChange={(e) =>
-                                    onUpdateLocation(item.uid, e.target.value as DroidLocation)
-                                  }
-                                  className="rounded border border-white/[0.08] bg-[#0D1016] px-2 py-1 text-[11px] text-slate-300 outline-none focus:border-[#F5A623]/60"
-                                >
-                                  <option value="work">Work</option>
-                                  <option value="lounge">Lounge</option>
-                                  <option value="companion">Companion</option>
-                                  <option value="storage">Storage</option>
-                                </select>
-                              </td>
-
-                              <td className="font-mono-tabular px-3 py-2.5 text-right text-slate-300 whitespace-nowrap">
-                                {incomeLabel}
-                              </td>
-
-                              <td className="px-3 py-2.5 max-w-[260px]">
-                                {verdict && (
-                                  <div>
-                                    <VerdictBadge verdict={verdict} />
-                                    <div className="mt-0.5 truncate text-[11px] text-slate-500">
-                                      {verdict.detail}
-                                    </div>
-                                  </div>
-                                )}
-                              </td>
-
-                              <td className="px-4 py-2.5 text-right whitespace-nowrap">
-                                <div className="inline-flex items-center gap-1">
-                                  {nextVar && (
-                                    <button
-                                      onClick={() => onUpgradeDroid(item.uid)}
-                                      title={`Upgrade to ${VARIANT_STYLES[nextVar].label}`}
-                                      className="inline-flex items-center gap-1 rounded-md border border-white/[0.08] bg-[#0D1016] px-2 py-1 text-[11px] font-medium text-slate-300 transition-colors hover:border-[#F5A623]/50 hover:text-[#F6C453]"
-                                    >
-                                      <ArrowUp className="h-3 w-3" />
-                                      {VARIANT_STYLES[nextVar].short}
-                                    </button>
-                                  )}
-                                  <button
-                                    onClick={() => onRemoveDroid(item.uid)}
-                                    title="Sold / Remove"
-                                    className="rounded-md p-1.5 text-slate-500 transition-colors hover:bg-rose-500/15 hover:text-rose-300"
-                                  >
-                                    <Trash2 className="h-3.5 w-3.5" />
-                                  </button>
-                                </div>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </section>
-            </div>
-
-            {/* Right 4 Columns: Next Rebirth Target, Sell Rules, Upcoming Path Needs */}
-            <aside className="col-span-12 lg:col-span-4 space-y-5">
-              {nextRb.step && (
-                <section className="rounded-lg border border-white/[0.08] bg-[#141820]/90 p-4">
-                  <div className="mb-3 flex items-baseline justify-between">
+          <div className="space-y-5">
+            {/* Gonk-Style Hero Next Rebirth Strip + 1-Click Requirement Cards */}
+            {nextRb.step && (
+              <section className="rounded-lg border border-white/[0.09] bg-[#141820]/95 p-4">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-3">
                     <h2 className="font-display text-sm font-semibold text-white">
-                      Next Target · RB {nextRb.step.to}
+                      Next Rebirth · RB {nextRb.step.to}
                     </h2>
+                    <span className="font-mono-tabular text-xs text-slate-400">
+                      {nextRb.metCount}/3 droids ready
+                    </span>
+                    <span className="text-slate-700" aria-hidden="true">·</span>
                     <span className="font-mono-tabular text-xs font-semibold text-[#F6C453]">
                       {nextRb.step.credits} cr
                     </span>
+                    {nextRb.step.unlocks && (
+                      <>
+                        <span className="text-slate-700" aria-hidden="true">·</span>
+                        <span className="text-xs text-slate-300">Unlocks {nextRb.step.unlocks}</span>
+                      </>
+                    )}
                   </div>
-                  <div className="divide-y divide-white/[0.06] border-t border-white/[0.06]">
-                    {nextRb.slots.map((slot) => (
-                      <div
+
+                  <div className="flex items-center gap-3">
+                    <div className="hidden sm:flex items-center gap-2 text-[11px] text-slate-400">
+                      <span className="font-mono-tabular">
+                        {state.cycleId} · {state.currentRebirth}/{goalCap}
+                      </span>
+                      <div className="h-1.5 w-24 overflow-hidden rounded-full bg-white/[0.08]">
+                        <div
+                          className="h-full bg-[#F5A623] transition-all duration-200"
+                          style={{ width: `${rbProgressPct}%` }}
+                        />
+                      </div>
+                    </div>
+
+                    <button
+                      onClick={() => onCompleteRebirth(nextRb.step!.to)}
+                      className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors ${
+                        nextRb.slots.length > 0 && nextRb.metCount === nextRb.slots.length
+                          ? 'bg-emerald-500 text-[#0B0D11] hover:bg-emerald-400'
+                          : 'border border-white/[0.12] bg-[#0D1016] text-slate-200 hover:border-[#F5A623]/50 hover:text-[#F6C453]'
+                      }`}
+                    >
+                      Complete RB {nextRb.step.to}
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* 3 Clickable Gonk Requirement Cards (Click to Add or Upgrade directly!) */}
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  {nextRb.slots.map((slot) => {
+                    const meta = GAME_DATA.droids[slot.droid];
+                    const isMet = slot.status === 'MET';
+                    const isUpgrade = slot.status === 'UPGRADE_OWNED';
+                    return (
+                      <button
                         key={slot.droid}
-                        className="flex items-center justify-between gap-2 py-2.5"
+                        type="button"
+                        onClick={() => {
+                          if (!isMet) onFulfillRebirthReq(slot.droid, slot.requiredTier);
+                        }}
+                        disabled={isMet}
+                        className={`group flex items-center justify-between gap-3 rounded-lg border px-3.5 py-2.5 text-left transition-colors ${
+                          isMet
+                            ? 'border-emerald-500/30 bg-emerald-500/[0.07] cursor-default'
+                            : isUpgrade
+                            ? 'border-amber-400/35 bg-amber-500/[0.06] hover:border-amber-400/60 hover:bg-amber-500/[0.11]'
+                            : 'border-white/[0.08] bg-[#0D1016]/90 hover:border-[#F5A623]/50 hover:bg-[#171C26]'
+                        }`}
                       >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span className="font-display truncate text-xs font-semibold text-slate-100">
-                            {slot.droid}
-                          </span>
-                          <span className="text-slate-600" aria-hidden="true">·</span>
-                          <VariantBadge variant={slot.requiredTier} compact />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="font-display truncate text-xs font-semibold text-white">
+                              {slot.droid}
+                            </span>
+                            {meta && <RarityBadge rarity={meta.rarity} compact />}
+                          </div>
+                          <div className="mt-1 flex items-center gap-1.5 text-[11px]">
+                            <VariantBadge variant={slot.requiredTier} compact />
+                            <span className="text-slate-600" aria-hidden="true">·</span>
+                            <span
+                              className={
+                                isMet
+                                  ? 'font-medium text-emerald-400'
+                                  : isUpgrade
+                                  ? 'font-medium text-amber-300'
+                                  : 'text-slate-400 group-hover:text-slate-200'
+                              }
+                            >
+                              {isMet
+                                ? slot.fulfilledViaShortcut
+                                  ? `Covered by ${slot.fulfilledViaShortcut}`
+                                  : 'Ready in base'
+                                : isUpgrade
+                                ? `Own ${VARIANT_STYLES[slot.matchedOwned!.variant].short} · Click to upgrade`
+                                : 'Missing · Click to add'}
+                            </span>
+                          </div>
                         </div>
-                        <span
-                          className={`text-[11px] font-medium whitespace-nowrap ${
-                            slot.status === 'MET'
-                              ? 'text-emerald-400'
-                              : slot.status === 'UPGRADE_OWNED'
-                              ? 'text-amber-300'
-                              : 'text-rose-400'
+
+                        <div
+                          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md border ${
+                            isMet
+                              ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                              : isUpgrade
+                              ? 'border-amber-400/40 bg-amber-500/15 text-amber-300'
+                              : 'border-white/[0.10] bg-[#141820] text-slate-400 group-hover:border-[#F5A623]/50 group-hover:text-[#F6C453]'
                           }`}
                         >
-                          {slot.status === 'MET'
-                            ? 'Ready'
-                            : slot.status === 'UPGRADE_OWNED'
-                            ? `Own ${VARIANT_STYLES[slot.matchedOwned!.variant].short}`
-                            : 'Missing'}
-                        </span>
+                          {isMet ? (
+                            <Check className="h-3.5 w-3.5" />
+                          ) : isUpgrade ? (
+                            <ArrowUp className="h-3.5 w-3.5" />
+                          ) : (
+                            <Plus className="h-3.5 w-3.5" />
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
+            <div className="grid grid-cols-12 gap-6 items-start">
+              {/* Left 8 Columns: Fast Gonk Quick-Add + Inventory Advisor */}
+              <div className="col-span-12 lg:col-span-8 space-y-5">
+                {/* Gonk-Style Instant Search + 1-Click Variant Quick-Add */}
+                <section className="rounded-lg border border-white/[0.08] bg-[#141820]/90 p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="font-display text-sm font-semibold text-white">
+                      Quick Add Droid
+                    </h2>
+                    <div className="flex items-center gap-3 text-xs">
+                      <button
+                        onClick={onLoadDemo}
+                        className="inline-flex items-center gap-1 text-slate-400 transition-colors hover:text-slate-100 whitespace-nowrap"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        Sample Base
+                      </button>
+                      <span className="text-slate-700" aria-hidden="true">·</span>
+                      <button
+                        onClick={onClearInventory}
+                        className="text-rose-400/90 transition-colors hover:text-rose-300 whitespace-nowrap"
+                      >
+                        Clear All
+                      </button>
+                    </div>
+                  </div>
+
+                  <form onSubmit={handleQuickAddSubmit} className="grid grid-cols-12 gap-2">
+                    <div className="relative col-span-5">
+                      <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+                      <input
+                        type="text"
+                        value={quickQuery}
+                        onChange={(e) => {
+                          setQuickQuery(e.target.value);
+                          const first = ALL_DROIDS.find((d) =>
+                            d.name.includes(e.target.value.trim().toUpperCase())
+                          );
+                          if (first) setSelectedDroidId(first.id);
+                        }}
+                        placeholder="Type droid name & press Enter..."
+                        className="w-full rounded-md border border-white/[0.10] bg-[#0D1016] py-2 pl-8 pr-3 text-xs text-slate-100 placeholder:text-slate-500 outline-none focus:border-[#F5A623]/60"
+                      />
+                    </div>
+                    <select
+                      value={selectedDroidId}
+                      onChange={(e) => setSelectedDroidId(e.target.value)}
+                      className="col-span-3 rounded-md border border-white/[0.10] bg-[#0D1016] px-2.5 py-2 text-xs font-medium text-slate-100 outline-none focus:border-[#F5A623]/60"
+                    >
+                      {quickMatchDroids.map((d) => (
+                        <option key={d.id} value={d.id}>
+                          {d.name} · {RARITY_STYLES[d.rarity].label}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={selectedLocation}
+                      onChange={(e) => setSelectedLocation(e.target.value as DroidLocation)}
+                      className="col-span-2 rounded-md border border-white/[0.10] bg-[#0D1016] px-2.5 py-2 text-xs text-slate-200 outline-none focus:border-[#F5A623]/60"
+                    >
+                      <option value="work">Work</option>
+                      <option value="lounge">Lounge</option>
+                      <option value="companion">Companion</option>
+                      <option value="storage">Storage</option>
+                    </select>
+                    <button
+                      type="submit"
+                      title={`Add ${quickTargetId} (${VARIANT_STYLES[selectedVariant].label})`}
+                      className="col-span-2 inline-flex items-center justify-center gap-1.5 rounded-md bg-[#F5A623] px-3 py-2 text-xs font-semibold text-[#0B0D11] whitespace-nowrap transition-colors hover:bg-[#F7B84B] overflow-hidden"
+                    >
+                      <Plus className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">
+                        {quickQuery.trim() ? quickTargetId : 'Add'}
+                      </span>
+                    </button>
+                  </form>
+
+                  {/* 1-Click Variant Selector Strip */}
+                  <div className="flex flex-wrap items-center gap-1">
+                    {VARIANT_ORDER.map((v) => {
+                      const active = selectedVariant === v;
+                      const st = VARIANT_STYLES[v];
+                      return (
+                        <button
+                          key={v}
+                          type="button"
+                          onClick={() => setSelectedVariant(v)}
+                          className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] font-medium whitespace-nowrap transition-colors ${
+                            active
+                              ? 'border-[#F5A623]/60 bg-[#F5A623]/15 text-white'
+                              : 'border-white/[0.07] bg-[#0D1016] text-slate-400 hover:border-white/20 hover:text-slate-200'
+                          }`}
+                        >
+                          <span
+                            className={`h-2 w-2 rounded-[2px] shrink-0 ${st.swatch}`}
+                            aria-hidden="true"
+                          />
+                          {st.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+
+                {/* Inventory Roster: Table / Gonk Card Grid with Keep/Sell Verdicts */}
+                <section className="overflow-hidden rounded-lg border border-white/[0.08] bg-[#141820]/90">
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] px-4 py-3">
+                    <div className="flex items-center gap-1 rounded-lg bg-[#0D1016] p-1">
+                      {(
+                        [
+                          ['all', `All (${state.inventory.length})`],
+                          ['sell', `Sell (${safeToSell.length})`],
+                          ['upgrade', `Upgrade (${upgradeNeededCount})`],
+                          ['keep', `Keep (${protectedCount})`],
+                        ] as const
+                      ).map(([id, label]) => (
+                        <button
+                          key={id}
+                          onClick={() => setInvFilter(id)}
+                          className={`font-mono-tabular rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
+                            invFilter === id
+                              ? id === 'sell'
+                                ? 'bg-emerald-500/20 text-emerald-300'
+                                : id === 'upgrade'
+                                ? 'bg-amber-500/20 text-amber-200'
+                                : 'bg-white/[0.10] text-white'
+                              : 'text-slate-400 hover:text-slate-200'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <div className="relative">
+                        <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+                        <input
+                          type="text"
+                          value={invQuery}
+                          onChange={(e) => setInvQuery(e.target.value)}
+                          placeholder="Filter base..."
+                          className="w-36 rounded-md border border-white/[0.08] bg-[#0D1016] py-1.5 pl-8 pr-2.5 text-xs text-slate-100 placeholder:text-slate-500 outline-none focus:border-[#F5A623]/60"
+                        />
                       </div>
+
+                      <select
+                        value={invSort}
+                        onChange={(e) => setInvSort(e.target.value as typeof invSort)}
+                        aria-label="Sort Base Roster"
+                        className="rounded-md border border-white/[0.08] bg-[#0D1016] px-2 py-1.5 text-xs text-slate-200 outline-none focus:border-[#F5A623]/60"
+                      >
+                        <option value="recent">Recent</option>
+                        <option value="sell_first">Sell First</option>
+                        <option value="tier_desc">Tier High→Low</option>
+                        <option value="income_desc">Income High→Low</option>
+                        <option value="name_asc">Name A→Z</option>
+                      </select>
+
+                      <div className="flex items-center rounded-md border border-white/[0.08] bg-[#0D1016] p-0.5">
+                        <button
+                          onClick={() => setInvView('table')}
+                          title="Compact table view"
+                          className={`rounded p-1 transition-colors ${
+                            invView === 'table' ? 'bg-white/[0.10] text-white' : 'text-slate-500 hover:text-slate-200'
+                          }`}
+                        >
+                          <List className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          onClick={() => setInvView('grid')}
+                          title="Card grid view"
+                          className={`rounded p-1 transition-colors ${
+                            invView === 'grid' ? 'bg-white/[0.10] text-white' : 'text-slate-500 hover:text-slate-200'
+                          }`}
+                        >
+                          <LayoutGrid className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+
+                      {safeToSell.length > 0 && (
+                        <button
+                          onClick={() => onSellAllSafe(safeToSell.map((i) => i.uid))}
+                          className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/35 bg-emerald-500/15 px-3 py-1.5 text-xs font-medium text-emerald-300 whitespace-nowrap transition-colors hover:bg-emerald-500/25"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          Sell Safe ({safeToSell.length}) · +{safeSellChips} chips
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {filteredInventory.length === 0 ? (
+                    <div className="flex flex-col items-center justify-center px-6 py-14 text-center">
+                      <p className="font-display text-sm font-semibold text-slate-200">
+                        No matching droids in your base catalog
+                      </p>
+                      <p className="mt-1 text-xs text-slate-500">
+                        Open a Droid Card in-game with Watcher Active, click a requirement tile above, or quick-add a droid.
+                      </p>
+                    </div>
+                  ) : invView === 'grid' ? (
+                    <div className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2">
+                      {filteredInventory.map((item) => {
+                        const meta = GAME_DATA.droids[item.droidId];
+                        const verdict = verdicts[item.uid];
+                        const prevVar = getPrevVariant(item.variant);
+                        const nextVar = getNextVariant(item.variant);
+                        const isSell = verdict?.kind === 'SAFE_TO_SELL';
+
+                        return (
+                          <div
+                            key={item.uid}
+                            className={`rounded-lg border p-3 transition-colors ${
+                              isSell
+                                ? 'border-emerald-500/25 bg-emerald-500/[0.04]'
+                                : 'border-white/[0.08] bg-[#0D1016]/85'
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="font-display truncate text-xs font-semibold text-white">
+                                  {item.droidId}
+                                </div>
+                                <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-500">
+                                  {meta && <RarityBadge rarity={meta.rarity} />}
+                                  <span aria-hidden="true">·</span>
+                                  <span className="capitalize">{item.location}</span>
+                                </div>
+                              </div>
+
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  onClick={() => prevVar && onUpdateVariant(item.uid, prevVar)}
+                                  disabled={!prevVar}
+                                  title="Downgrade variant"
+                                  className="rounded p-1 text-slate-500 hover:bg-white/[0.06] hover:text-slate-200 disabled:opacity-25"
+                                >
+                                  <ChevronLeft className="h-3.5 w-3.5" />
+                                </button>
+                                <VariantBadge variant={item.variant} compact />
+                                <button
+                                  onClick={() => nextVar && onUpgradeDroid(item.uid)}
+                                  disabled={!nextVar}
+                                  title="Upgrade variant"
+                                  className="rounded p-1 text-slate-400 hover:bg-[#F5A623]/15 hover:text-[#F6C453] disabled:opacity-25"
+                                >
+                                  <ChevronRight className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  onClick={() => onRemoveDroid(item.uid)}
+                                  title="Sold / Remove"
+                                  className="ml-1 rounded p-1 text-slate-500 hover:bg-rose-500/15 hover:text-rose-300"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            </div>
+
+                            {verdict && (
+                              <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-white/[0.06] pt-2">
+                                <VerdictBadge verdict={verdict} compact />
+                                <span className="truncate text-[11px] text-slate-500">
+                                  {verdict.detail}
+                                </span>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full border-collapse text-left text-xs">
+                        <thead>
+                          <tr className="border-b border-white/[0.08] bg-[#0E1117]/70 text-[11px] font-medium text-slate-400">
+                            <th className="px-4 py-2.5">Droid</th>
+                            <th className="px-3 py-2.5">Variant</th>
+                            <th className="px-3 py-2.5">Slot</th>
+                            <th className="px-3 py-2.5 text-right">Income</th>
+                            <th className="px-3 py-2.5">Keep / Sell Advisor</th>
+                            <th className="px-4 py-2.5 text-right">Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-white/[0.06]">
+                          {filteredInventory.map((item) => {
+                            const meta = GAME_DATA.droids[item.droidId];
+                            const verdict = verdicts[item.uid];
+                            const prevVar = getPrevVariant(item.variant);
+                            const nextVar = getNextVariant(item.variant);
+                            const incomeVal = meta?.income?.[item.variant];
+                            const incomeLabel =
+                              typeof incomeVal === 'number'
+                                ? `${formatCompactNumber(incomeVal)}/s`
+                                : incomeVal && typeof incomeVal === 'object' && 'pct' in incomeVal
+                                ? `+${incomeVal.pct}%`
+                                : '—';
+
+                            return (
+                              <tr
+                                key={item.uid}
+                                className="transition-colors hover:bg-white/[0.03]"
+                              >
+                                <td className="px-4 py-2.5">
+                                  <div className="font-display font-semibold text-white whitespace-nowrap">
+                                    {item.droidId}
+                                  </div>
+                                  {meta && (
+                                    <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-500">
+                                      <RarityBadge rarity={meta.rarity} />
+                                      <span aria-hidden="true">·</span>
+                                      <span className="capitalize">{meta.type.toLowerCase()}</span>
+                                    </div>
+                                  )}
+                                </td>
+
+                                <td className="px-3 py-2.5">
+                                  <div className="inline-flex items-center gap-1">
+                                    <button
+                                      onClick={() => prevVar && onUpdateVariant(item.uid, prevVar)}
+                                      disabled={!prevVar}
+                                      title="Previous tier"
+                                      className="rounded p-0.5 text-slate-500 hover:bg-white/[0.06] hover:text-slate-200 disabled:opacity-20"
+                                    >
+                                      <ChevronLeft className="h-3 w-3" />
+                                    </button>
+                                    <select
+                                      value={item.variant}
+                                      onChange={(e) =>
+                                        onUpdateVariant(item.uid, e.target.value as VariantId)
+                                      }
+                                      className="rounded border border-white/[0.08] bg-[#0D1016] px-2 py-1 text-[11px] font-medium text-slate-200 outline-none focus:border-[#F5A623]/60"
+                                    >
+                                      {VARIANT_ORDER.map((v) => (
+                                        <option key={v} value={v}>
+                                          {VARIANT_STYLES[v].label}
+                                        </option>
+                                      ))}
+                                    </select>
+                                    <button
+                                      onClick={() => nextVar && onUpgradeDroid(item.uid)}
+                                      disabled={!nextVar}
+                                      title="Next tier"
+                                      className="rounded p-0.5 text-slate-400 hover:bg-[#F5A623]/15 hover:text-[#F6C453] disabled:opacity-20"
+                                    >
+                                      <ChevronRight className="h-3 w-3" />
+                                    </button>
+                                  </div>
+                                </td>
+
+                                <td className="px-3 py-2.5">
+                                  <select
+                                    value={item.location}
+                                    onChange={(e) =>
+                                      onUpdateLocation(item.uid, e.target.value as DroidLocation)
+                                    }
+                                    className="rounded border border-white/[0.08] bg-[#0D1016] px-2 py-1 text-[11px] text-slate-300 outline-none focus:border-[#F5A623]/60"
+                                  >
+                                    <option value="work">Work</option>
+                                    <option value="lounge">Lounge</option>
+                                    <option value="companion">Companion</option>
+                                    <option value="storage">Storage</option>
+                                  </select>
+                                </td>
+
+                                <td className="font-mono-tabular px-3 py-2.5 text-right text-slate-300 whitespace-nowrap">
+                                  {incomeLabel}
+                                </td>
+
+                                <td className="px-3 py-2.5 max-w-[260px]">
+                                  {verdict && (
+                                    <div>
+                                      <VerdictBadge verdict={verdict} />
+                                      <div className="mt-0.5 truncate text-[11px] text-slate-500">
+                                        {verdict.detail}
+                                      </div>
+                                    </div>
+                                  )}
+                                </td>
+
+                                <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                                  <div className="inline-flex items-center gap-1">
+                                    {nextVar && (
+                                      <button
+                                        onClick={() => onUpgradeDroid(item.uid)}
+                                        title={`Upgrade to ${VARIANT_STYLES[nextVar].label}`}
+                                        className="inline-flex items-center gap-1 rounded-md border border-white/[0.08] bg-[#0D1016] px-2 py-1 text-[11px] font-medium text-slate-300 transition-colors hover:border-[#F5A623]/50 hover:text-[#F6C453]"
+                                      >
+                                        <ArrowUp className="h-3 w-3" />
+                                        {VARIANT_STYLES[nextVar].short}
+                                      </button>
+                                    )}
+                                    <button
+                                      onClick={() => onRemoveDroid(item.uid)}
+                                      title="Sold / Remove"
+                                      className="rounded-md p-1.5 text-slate-500 transition-colors hover:bg-rose-500/15 hover:text-rose-300"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </section>
+              </div>
+
+              {/* Right 4 Columns: Gonk Needed-For-Path Checklist + Sell Guard */}
+              <aside className="col-span-12 lg:col-span-4 space-y-5">
+                {/* Upcoming Path Needs Checklist (1-Click Check-off!) */}
+                <section className="rounded-lg border border-white/[0.08] bg-[#141820]/90 p-4">
+                  <div className="mb-3 flex items-baseline justify-between gap-2">
+                    <div>
+                      <h2 className="font-display text-sm font-semibold text-white">
+                        Needed for {state.cycleId}
+                      </h2>
+                      <p className="mt-0.5 text-[11px] text-slate-500">
+                        Click a droid to mark owned or upgrade to required tier
+                      </p>
+                    </div>
+                    <span className="font-mono-tabular text-xs font-medium text-[#F6C453] shrink-0">
+                      {remainingNeeds.length} left
+                    </span>
+                  </div>
+
+                  {remainingNeeds.length === 0 ? (
+                    <div className="rounded-md border border-emerald-500/25 bg-emerald-500/[0.06] px-3 py-4 text-center text-xs text-emerald-300">
+                      All droids in your lookahead scope are ready!
+                    </div>
+                  ) : (
+                    <div className="hud-scroll max-h-80 divide-y divide-white/[0.06] overflow-y-auto pr-1">
+                      {remainingNeeds.slice(0, 35).map((need) => {
+                        const isUpgrade = need.status === 'NEEDS_UPGRADE';
+                        return (
+                          <div
+                            key={need.droidId}
+                            className="flex items-center justify-between gap-2 py-2 text-xs"
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-display truncate font-semibold text-slate-100">
+                                  {need.droidId}
+                                </span>
+                                {isUpgrade && need.bestOwnedVariant && (
+                                  <span className="text-[10px] text-amber-300 whitespace-nowrap">
+                                    (own {VARIANT_STYLES[need.bestOwnedVariant].short})
+                                  </span>
+                                )}
+                              </div>
+                              <div className="font-mono-tabular text-[11px] text-slate-500">
+                                RB {need.firstNeededRb}
+                                {need.rebirthsNeededIn.length > 1
+                                  ? ` (+${need.rebirthsNeededIn.length - 1} more)`
+                                  : ''}
+                                {need.forFusionOf.length > 0
+                                  ? ` · Fuse ${need.forFusionOf[0]}`
+                                  : ''}
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <VariantBadge variant={need.maxRequiredVariant} compact />
+                              <button
+                                onClick={() =>
+                                  onFulfillRebirthReq(need.droidId, need.maxRequiredVariant)
+                                }
+                                title={
+                                  isUpgrade
+                                    ? `Upgrade owned to ${VARIANT_STYLES[need.maxRequiredVariant].label}`
+                                    : `Mark owned at ${VARIANT_STYLES[need.maxRequiredVariant].label}`
+                                }
+                                className={`rounded-md border p-1 transition-colors ${
+                                  isUpgrade
+                                    ? 'border-amber-400/40 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25'
+                                    : 'border-white/[0.10] bg-[#0D1016] text-slate-300 hover:border-emerald-400/50 hover:text-emerald-300'
+                                }`}
+                              >
+                                {isUpgrade ? (
+                                  <ArrowUp className="h-3.5 w-3.5" />
+                                ) : (
+                                  <Check className="h-3.5 w-3.5" />
+                                )}
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+
+                {/* Sell Advisor Protection Rules */}
+                <section className="rounded-lg border border-white/[0.08] bg-[#141820]/90 p-4 space-y-3.5">
+                  <div>
+                    <h2 className="font-display text-sm font-semibold text-white">
+                      Sell Advisor Protection
+                    </h2>
+                    <p className="mt-1 text-xs leading-relaxed text-slate-400">
+                      Protects droids needed on {state.cycleId}, fusion ingredients, and Super Rebirth targets.
+                    </p>
+                  </div>
+
+                  <div className="space-y-2.5">
+                    <div>
+                      <label className="mb-1 block text-[11px] font-medium text-slate-400">
+                        Rebirth Lookahead Scope
+                      </label>
+                      <select
+                        value={state.advisorOptions.lookaheadScope}
+                        onChange={(e) =>
+                          onUpdateAdvisorOptions({
+                            lookaheadScope: e.target.value as AdvisorOptions['lookaheadScope'],
+                          })
+                        }
+                        className="w-full rounded-md border border-white/[0.10] bg-[#0D1016] px-3 py-2 text-xs font-medium text-slate-100 outline-none focus:border-[#F5A623]/60"
+                      >
+                        <option value="all">All Remaining Rebirths (to RB 50)</option>
+                        <option value="target">Up to Target Rebirth (Goal RB)</option>
+                        <option value="next10">Next 10 Rebirths</option>
+                        <option value="next5">Next 5 Rebirths</option>
+                      </select>
+                    </div>
+
+                    {state.advisorOptions.lookaheadScope === 'target' && (
+                      <div className="flex items-center justify-between gap-2 rounded-md border border-white/[0.08] bg-[#0D1016] px-3 py-2">
+                        <span className="text-xs font-medium text-slate-300">Goal RB</span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            onClick={() =>
+                              onUpdateAdvisorOptions({
+                                targetRebirth: Math.max(1, state.advisorOptions.targetRebirth - 1),
+                              })
+                            }
+                            className="rounded border border-white/[0.08] px-2 py-0.5 text-xs text-slate-300 hover:text-white"
+                          >
+                            -
+                          </button>
+                          <input
+                            type="number"
+                            min={1}
+                            max={50}
+                            value={state.advisorOptions.targetRebirth}
+                            onChange={(e) =>
+                              onUpdateAdvisorOptions({
+                                targetRebirth: Math.max(1, Math.min(50, Number(e.target.value) || 1)),
+                              })
+                            }
+                            className="font-mono-tabular w-12 rounded border border-white/[0.08] bg-[#141820] py-0.5 text-center text-xs font-semibold text-[#F6C453] outline-none"
+                          />
+                          <button
+                            onClick={() =>
+                              onUpdateAdvisorOptions({
+                                targetRebirth: Math.min(50, state.advisorOptions.targetRebirth + 1),
+                              })
+                            }
+                            className="rounded border border-white/[0.08] px-2 py-0.5 text-xs text-slate-300 hover:text-white"
+                          >
+                            +
+                          </button>
+                        </div>
+                        <button
+                          onClick={() =>
+                            onUpdateAdvisorOptions({
+                              lookaheadScope: 'target',
+                              targetRebirth: state.superRebirth.requiredRebirthRank,
+                            })
+                          }
+                          className="text-[11px] font-medium text-violet-300 hover:underline whitespace-nowrap"
+                        >
+                          Sync SRB ({state.superRebirth.requiredRebirthRank})
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="space-y-2 border-t border-white/[0.06] pt-3">
+                    {(
+                      [
+                        ['protectCompanions', 'Protect equipped Companions'],
+                        ['protectIconics', 'Protect Iconic droids'],
+                        ['protectScourge', 'Protect Scourge variants'],
+                      ] as const
+                    ).map(([key, label]) => (
+                      <label
+                        key={key}
+                        className="flex cursor-pointer items-center justify-between text-xs text-slate-300"
+                      >
+                        <span>{label}</span>
+                        <input
+                          type="checkbox"
+                          checked={state.advisorOptions[key]}
+                          onChange={(e) => onUpdateAdvisorOptions({ [key]: e.target.checked })}
+                          className="h-4 w-4 accent-[#F5A623]"
+                        />
+                      </label>
                     ))}
                   </div>
                 </section>
-              )}
-
-              {/* Sell Advisor Protection Rules */}
-              <section className="rounded-lg border border-white/[0.08] bg-[#141820]/90 p-4 space-y-3.5">
-                <div>
-                  <h2 className="font-display text-sm font-semibold text-white">
-                    Sell Advisor Protection
-                  </h2>
-                  <p className="mt-1 text-xs leading-relaxed text-slate-400">
-                    Holds droids needed at current or higher tiers on {state.cycleId}, plus fusion ingredients and Super Rebirth targets.
-                  </p>
-                </div>
-
-                <div className="space-y-2.5">
-                  <div>
-                    <label className="mb-1 block text-[11px] font-medium text-slate-400">
-                      Rebirth Lookahead Scope
-                    </label>
-                    <select
-                      value={state.advisorOptions.lookaheadScope}
-                      onChange={(e) =>
-                        onUpdateAdvisorOptions({
-                          lookaheadScope: e.target.value as AdvisorOptions['lookaheadScope'],
-                        })
-                      }
-                      className="w-full rounded-md border border-white/[0.10] bg-[#0D1016] px-3 py-2 text-xs font-medium text-slate-100 outline-none focus:border-[#F5A623]/60"
-                    >
-                      <option value="all">All Remaining Rebirths (to RB 50)</option>
-                      <option value="target">Up to Target Rebirth (Goal RB)</option>
-                      <option value="next10">Next 10 Rebirths</option>
-                      <option value="next5">Next 5 Rebirths</option>
-                    </select>
-                  </div>
-
-                  {state.advisorOptions.lookaheadScope === 'target' && (
-                    <div className="flex items-center justify-between gap-2 rounded-md border border-white/[0.08] bg-[#0D1016] px-3 py-2">
-                      <span className="text-xs font-medium text-slate-300">Goal RB</span>
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          onClick={() =>
-                            onUpdateAdvisorOptions({
-                              targetRebirth: Math.max(1, state.advisorOptions.targetRebirth - 1),
-                            })
-                          }
-                          className="rounded border border-white/[0.08] px-2 py-0.5 text-xs text-slate-300 hover:text-white"
-                        >
-                          -
-                        </button>
-                        <input
-                          type="number"
-                          min={1}
-                          max={50}
-                          value={state.advisorOptions.targetRebirth}
-                          onChange={(e) =>
-                            onUpdateAdvisorOptions({
-                              targetRebirth: Math.max(1, Math.min(50, Number(e.target.value) || 1)),
-                            })
-                          }
-                          className="font-mono-tabular w-12 rounded border border-white/[0.08] bg-[#141820] py-0.5 text-center text-xs font-semibold text-[#F6C453] outline-none"
-                        />
-                        <button
-                          onClick={() =>
-                            onUpdateAdvisorOptions({
-                              targetRebirth: Math.min(50, state.advisorOptions.targetRebirth + 1),
-                            })
-                          }
-                          className="rounded border border-white/[0.08] px-2 py-0.5 text-xs text-slate-300 hover:text-white"
-                        >
-                          +
-                        </button>
-                      </div>
-                      <button
-                        onClick={() =>
-                          onUpdateAdvisorOptions({
-                            lookaheadScope: 'target',
-                            targetRebirth: state.superRebirth.requiredRebirthRank,
-                          })
-                        }
-                        className="text-[11px] font-medium text-violet-300 hover:underline whitespace-nowrap"
-                      >
-                        Sync SRB ({state.superRebirth.requiredRebirthRank})
-                      </button>
-                    </div>
-                  )}
-                </div>
-
-                <div className="space-y-2 border-t border-white/[0.06] pt-3">
-                  {(
-                    [
-                      ['protectCompanions', 'Protect equipped Companions'],
-                      ['protectIconics', 'Protect Iconic droids'],
-                      ['protectScourge', 'Protect Scourge variants'],
-                    ] as const
-                  ).map(([key, label]) => (
-                    <label
-                      key={key}
-                      className="flex cursor-pointer items-center justify-between text-xs text-slate-300"
-                    >
-                      <span>{label}</span>
-                      <input
-                        type="checkbox"
-                        checked={state.advisorOptions[key]}
-                        onChange={(e) => onUpdateAdvisorOptions({ [key]: e.target.checked })}
-                        className="h-4 w-4 accent-[#F5A623]"
-                      />
-                    </label>
-                  ))}
-
-                  <div className="pt-2 border-t border-white/[0.08] space-y-2">
-                    <label className="flex cursor-pointer items-center justify-between gap-3 text-purple-200 font-semibold">
-                      <span>Use Gemini Decision 1 (Card AI)</span>
-                      <input
-                        type="checkbox"
-                        checked={state.geminiDecisionEnabled}
-                        onChange={(e) =>
-                          onSetScannerConfig({ geminiDecisionEnabled: e.target.checked })
-                        }
-                        className="h-4 w-4 accent-purple-400"
-                      />
-                    </label>
-                    {state.geminiDecisionEnabled && (
-                      <input
-                        type="password"
-                        value={state.geminiApiKey}
-                        onChange={(e) =>
-                          onSetScannerConfig({ geminiApiKey: e.target.value.trim() })
-                        }
-                        placeholder="Paste Gemini API Key (AIza...)"
-                        className="w-full rounded border border-purple-400/40 bg-[#0D1016] px-2.5 py-1.5 text-xs text-slate-100 outline-none focus:border-purple-400"
-                      />
-                    )}
-                  </div>
-                </div>
-              </section>
-
-              {/* Upcoming Path Needs */}
-              <section className="rounded-lg border border-white/[0.08] bg-[#141820]/90 p-4">
-                <div className="mb-3 flex items-baseline justify-between">
-                  <h2 className="font-display text-sm font-semibold text-white">
-                    Upcoming Path Needs
-                  </h2>
-                  <span className="font-mono-tabular text-xs text-slate-400">
-                    {upcomingNeeds.filter((n) => n.status !== 'READY').length} remaining
-                  </span>
-                </div>
-
-                <div className="hud-scroll max-h-64 divide-y divide-white/[0.06] overflow-y-auto pr-1">
-                  {upcomingNeeds
-                    .filter((n) => n.status !== 'READY')
-                    .slice(0, 25)
-                    .map((need) => (
-                      <div
-                        key={need.droidId}
-                        className="flex items-center justify-between gap-2 py-2 text-xs"
-                      >
-                        <div className="min-w-0">
-                          <div className="font-display truncate font-semibold text-slate-100">
-                            {need.droidId}
-                          </div>
-                          <div className="font-mono-tabular text-[11px] text-slate-500">
-                            RB {need.firstNeededRb}
-                            {need.rebirthsNeededIn.length > 1
-                              ? ` (+${need.rebirthsNeededIn.length - 1} more)`
-                              : ''}
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-2 shrink-0">
-                          <VariantBadge variant={need.maxRequiredVariant} compact />
-                          <button
-                            onClick={() =>
-                              onAddDroid(need.droidId, need.maxRequiredVariant, 'work')
-                            }
-                            title="Add to base"
-                            className="rounded-md border border-white/[0.08] bg-[#0D1016] p-1 text-slate-300 transition-colors hover:border-[#F5A623]/50 hover:text-[#F6C453]"
-                          >
-                            <Plus className="h-3 w-3" />
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                </div>
-              </section>
-            </aside>
+              </aside>
+            </div>
           </div>
         )}
 
@@ -1080,17 +1401,34 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
               <div className="flex flex-col items-end gap-1.5">
                 {!confirmSuperReset ? (
                   <button
-                    onClick={() => setConfirmSuperReset(true)}
+                    onClick={() => {
+                      const idx = GAME_DATA.cycles.findIndex((c) => c.id === state.cycleId);
+                      const nextCycle = GAME_DATA.cycles[(idx + 1) % GAME_DATA.cycles.length]?.id ?? 'RBC1';
+                      setNextSuperCycle(nextCycle);
+                      setConfirmSuperReset(true);
+                    }}
                     className="inline-flex items-center gap-1.5 rounded-md border border-violet-400/35 bg-violet-500/15 px-3.5 py-1.5 text-xs font-semibold text-violet-200 transition-colors hover:bg-violet-500/25"
                   >
                     <Sparkles className="h-3.5 w-3.5" />
                     Complete Super Rebirth
                   </button>
                 ) : (
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center justify-end gap-2">
+                    <select
+                      value={nextSuperCycle}
+                      onChange={(e) => setNextSuperCycle(e.target.value as CycleId)}
+                      aria-label="Next Path Cycle"
+                      className="rounded-md border border-white/[0.12] bg-[#0D1016] px-2 py-1.5 text-xs font-medium text-slate-100 outline-none"
+                    >
+                      {GAME_DATA.cycles.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          Next: {c.label}
+                        </option>
+                      ))}
+                    </select>
                     <button
                       onClick={() => {
-                        onPerformSuperRebirth();
+                        onPerformSuperRebirth(nextSuperCycle);
                         setConfirmSuperReset(false);
                       }}
                       className="rounded-md bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-[#0B0D11] hover:bg-emerald-400"
@@ -1111,7 +1449,7 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
               </div>
             </section>
 
-            {/* Path Selector & Timeline Table */}
+            {/* Interactive Gonk Path Roadmap */}
             <section className="overflow-hidden rounded-lg border border-white/[0.08] bg-[#141820]/90">
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] px-4 py-3">
                 <div className="flex items-center gap-1 rounded-lg bg-[#0D1016] p-1">
@@ -1130,7 +1468,7 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
                   ))}
                 </div>
 
-                <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center gap-3">
                   <input
                     type="text"
                     value={rbSearch}
@@ -1147,17 +1485,40 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
                     />
                     Hide completed (≤ RB {state.currentRebirth})
                   </label>
+                  <label className="flex cursor-pointer items-center gap-1.5 text-xs text-slate-300 whitespace-nowrap">
+                    <input
+                      type="checkbox"
+                      checked={onlyMissingRb}
+                      onChange={(e) => setOnlyMissingRb(e.target.checked)}
+                      className="accent-[#F5A623]"
+                    />
+                    Only missing droids
+                  </label>
                 </div>
               </div>
 
-              <div className="border-b border-white/[0.06] bg-[#0E1117]/60 px-4 py-2 text-xs text-slate-400">
-                {currentCycle.subtitle}
+              <div className="flex items-center justify-between border-b border-white/[0.06] bg-[#0E1117]/60 px-4 py-2 text-xs text-slate-400">
+                <span>{currentCycle.subtitle}</span>
+                <span className="text-[11px] text-slate-500">
+                  Click any droid tile to add or upgrade it to the required tier
+                </span>
               </div>
 
               <div className="divide-y divide-white/[0.06]">
                 {currentCycle.steps
                   .filter((s) => {
                     if (onlyRemainingRb && s.to <= state.currentRebirth) return false;
+                    if (onlyMissingRb) {
+                      const allMet = s.reqs.every((req) => {
+                        const reqRank = VARIANT_RANK[req.tier] ?? 1;
+                        return state.inventory.some((i) => {
+                          if (i.droidId === req.droid && (VARIANT_RANK[i.variant] ?? 1) >= reqRank) return true;
+                          const covers = GAME_DATA.fusionShortcuts[i.droidId];
+                          return Boolean(covers?.includes(req.droid) && (VARIANT_RANK[i.variant] ?? 1) >= reqRank);
+                        });
+                      });
+                      if (allMet) return false;
+                    }
                     const q = rbSearch.trim().toUpperCase();
                     if (!q) return true;
                     return (
@@ -1168,6 +1529,15 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
                   .map((step) => {
                     const isNext = step.to === state.currentRebirth + 1;
                     const isDone = step.to <= state.currentRebirth;
+                    const metCount = step.reqs.filter((req) => {
+                      const reqRank = VARIANT_RANK[req.tier] ?? 1;
+                      return state.inventory.some((i) => {
+                        if (i.droidId === req.droid && (VARIANT_RANK[i.variant] ?? 1) >= reqRank) return true;
+                        const covers = GAME_DATA.fusionShortcuts[i.droidId];
+                        return Boolean(covers?.includes(req.droid) && (VARIANT_RANK[i.variant] ?? 1) >= reqRank);
+                      });
+                    }).length;
+
                     return (
                       <div
                         key={step.to}
@@ -1185,37 +1555,75 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
                                 Next
                               </span>
                             )}
+                            {metCount === step.reqs.length && !isDone && (
+                              <Check className="h-3.5 w-3.5 text-emerald-400" />
+                            )}
                           </div>
                           <div className="font-mono-tabular text-[11px] text-slate-400">
-                            {step.credits} cr
+                            {step.credits} cr · {metCount}/{step.reqs.length}
                           </div>
                         </div>
 
-                        <div className="col-span-7 grid grid-cols-3 gap-3">
+                        <div className="col-span-7 grid grid-cols-3 gap-2.5">
                           {step.reqs.map((req) => {
                             const reqRank = VARIANT_RANK[req.tier] ?? 1;
                             const owned = state.inventory
                               .filter((i) => i.droidId === req.droid)
                               .sort((a, b) => VARIANT_RANK[b.variant] - VARIANT_RANK[a.variant])[0];
-                            const met = owned && VARIANT_RANK[owned.variant] >= reqRank;
+                            const shortcutOwned = state.inventory.find(
+                              (i) =>
+                                GAME_DATA.fusionShortcuts[i.droidId]?.includes(req.droid) &&
+                                VARIANT_RANK[i.variant] >= reqRank
+                            );
+                            const met =
+                              Boolean(shortcutOwned) ||
+                              Boolean(owned && VARIANT_RANK[owned.variant] >= reqRank);
+                            const needsUpgrade = Boolean(owned && !met);
+
                             return (
-                              <div
+                              <button
                                 key={req.droid}
-                                className="flex items-center justify-between gap-2 rounded-md border border-white/[0.06] bg-[#0D1016]/80 px-2.5 py-1.5"
+                                type="button"
+                                disabled={met}
+                                onClick={() => onFulfillRebirthReq(req.droid, req.tier)}
+                                title={
+                                  met
+                                    ? 'Ready in base'
+                                    : needsUpgrade
+                                    ? `Click to upgrade ${req.droid} to ${VARIANT_STYLES[req.tier].label}`
+                                    : `Click to add ${req.droid} (${VARIANT_STYLES[req.tier].label})`
+                                }
+                                className={`flex items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-left transition-colors ${
+                                  met
+                                    ? 'border-emerald-500/30 bg-emerald-500/[0.08] cursor-default'
+                                    : needsUpgrade
+                                    ? 'border-amber-400/35 bg-amber-500/[0.07] hover:border-amber-400/60'
+                                    : 'border-white/[0.07] bg-[#0D1016]/85 hover:border-[#F5A623]/50 hover:bg-[#171C26]'
+                                }`}
                               >
-                                <span
-                                  className={`truncate text-xs font-medium ${
-                                    met
-                                      ? 'text-emerald-300'
-                                      : owned
-                                      ? 'text-amber-200'
-                                      : 'text-slate-200'
-                                  }`}
-                                >
-                                  {req.droid}
-                                </span>
-                                <VariantBadge variant={req.tier} compact />
-                              </div>
+                                <div className="min-w-0">
+                                  <div
+                                    className={`truncate text-xs font-medium ${
+                                      met
+                                        ? 'text-emerald-300'
+                                        : needsUpgrade
+                                        ? 'text-amber-200'
+                                        : 'text-slate-200'
+                                    }`}
+                                  >
+                                    {req.droid}
+                                  </div>
+                                  {needsUpgrade && owned && (
+                                    <div className="text-[10px] text-amber-300/90">
+                                      Own {VARIANT_STYLES[owned.variant].short} → {VARIANT_STYLES[req.tier].short}
+                                    </div>
+                                  )}
+                                </div>
+                                <div className="flex items-center gap-1 shrink-0">
+                                  <VariantBadge variant={req.tier} compact />
+                                  {met && <Check className="h-3 w-3 text-emerald-400" />}
+                                </div>
+                              </button>
                             );
                           })}
                         </div>
@@ -1283,7 +1691,6 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
                 </div>
               </div>
 
-              {/* Rarity Filter Row */}
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-3">
                 <div className="flex flex-wrap items-center gap-1 rounded-lg bg-[#0D1016] p-1">
                   <button
@@ -1334,7 +1741,6 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
                 </div>
               </div>
 
-              {/* Variant Selector Row */}
               <div className="flex flex-wrap items-center gap-1.5 border-t border-white/[0.06] pt-3">
                 <span className="mr-1 text-xs text-slate-500">Variant:</span>
                 <button
@@ -1542,7 +1948,7 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
               <section className="rounded-lg border border-white/[0.08] bg-[#141820]/90 p-4 space-y-4">
                 <div className="flex items-baseline justify-between gap-2">
                   <h2 className="font-display text-sm font-semibold text-white">
-                    Native Screen Watcher
+                    High-Speed Screen Watcher
                   </h2>
                   <span
                     className={`text-xs font-medium ${
@@ -1554,8 +1960,19 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
                 </div>
 
                 <p className="text-xs leading-relaxed text-slate-400">
-                  Reads Droid Cards, Upgrade & Sell Confirmations, Rebirth & Super Rebirth screens externally using WinRT OCR with strict owned-card verification so buddies&apos; bases and crafting pods are ignored.
+                  Uses sub-20ms frame fingerprinting plus 3-ROI fast-pass OCR (~150ms) so Droid Cards and Sell Confirmations log immediately without slowing down gameplay.
                 </p>
+
+                {lastScanInfo && (
+                  <div className="flex items-center justify-between rounded-md border border-white/[0.07] bg-[#0D1016] px-3 py-2 text-[11px] text-slate-300">
+                    <span className="truncate">
+                      Watching <strong className="text-white">{lastScanInfo.monitorLabel}</strong>
+                    </span>
+                    <span className="font-mono-tabular shrink-0 text-slate-400">
+                      {lastScanInfo.screenKind} · {lastScanInfo.elapsedMs}ms
+                    </span>
+                  </div>
+                )}
 
                 <div className="flex items-center gap-2.5">
                   <button
@@ -1586,7 +2003,10 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
                     >
                       {(monitors.length > 0
                         ? monitors
-                        : [{ index: -1, label: 'Auto (Follow HUD Window)' }]
+                        : [
+                            { index: -1, label: 'Primary Display (Recommended)' },
+                            { index: -2, label: 'Follow HUD Window' },
+                          ]
                       ).map((m) => (
                         <option key={m.index} value={m.index}>
                           {m.label}
@@ -1596,7 +2016,7 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
                   </div>
 
                   <div className="flex items-center justify-between gap-3">
-                    <span className="text-slate-300">Scan Cadence</span>
+                    <span className="text-slate-300">Poll Cadence</span>
                     <select
                       value={state.scanIntervalMs}
                       onChange={(e) =>
@@ -1604,10 +2024,10 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
                       }
                       className="rounded-md border border-white/[0.10] bg-[#0D1016] px-2.5 py-1.5 text-xs text-slate-100 outline-none"
                     >
-                      <option value={120}>Hyper (~8 FPS)</option>
-                      <option value={160}>Fast (~6 FPS)</option>
-                      <option value={300}>Turbo (3 FPS)</option>
-                      <option value={500}>Balanced (2 FPS)</option>
+                      <option value={80}>Instant (80ms)</option>
+                      <option value={100}>Hyper (100ms · Default)</option>
+                      <option value={160}>Fast (160ms)</option>
+                      <option value={300}>Balanced (300ms)</option>
                     </select>
                   </div>
 
@@ -1656,29 +2076,23 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
                     </label>
                   ))}
 
-                  <div className="pt-2 border-t border-white/[0.08] space-y-2">
-                    <label className="flex cursor-pointer items-center justify-between gap-3 text-purple-200 font-semibold">
-                      <span>Use Gemini Decision 1 (Card AI)</span>
+                  <div className="border-t border-white/[0.06] pt-2.5 space-y-1">
+                    <label className="flex cursor-pointer items-center justify-between gap-3 text-slate-200">
+                      <span>Gemini Decision 1 fallback (unclear cards only)</span>
                       <input
                         type="checkbox"
                         checked={state.geminiDecisionEnabled}
                         onChange={(e) =>
                           onSetScannerConfig({ geminiDecisionEnabled: e.target.checked })
                         }
-                        className="h-4 w-4 accent-purple-400"
+                        className="h-4 w-4 accent-[#F5A623]"
                       />
                     </label>
-                    {state.geminiDecisionEnabled && (
-                      <input
-                        type="password"
-                        value={state.geminiApiKey}
-                        onChange={(e) =>
-                          onSetScannerConfig({ geminiApiKey: e.target.value.trim() })
-                        }
-                        placeholder="Paste Gemini API Key (AIza...)"
-                        className="w-full rounded border border-purple-400/40 bg-[#0D1016] px-2.5 py-1.5 text-xs text-slate-100 outline-none focus:border-purple-400"
-                      />
-                    )}
+                    <p className="text-[11px] text-slate-500">
+                      {hasGeminiKey
+                        ? 'GEMINI_API_KEY detected in environment — only runs if local OCR cannot read a glowing tier.'
+                        : 'Running 100% locally via fast WinRT OCR (set GEMINI_API_KEY in your environment to enable AI fallback).'}
+                    </p>
                   </div>
                 </div>
               </section>
@@ -1727,14 +2141,20 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
                       No scan events recorded yet
                     </p>
                     <p className="mt-1 text-xs text-slate-500">
-                      Press F9 over a game screen or choose Test Screenshot to inspect OCR output.
+                      Turn on Watcher Active, press F9 over a game screen, or choose Test Screenshot.
                     </p>
                   </div>
                 ) : (
                   state.detectionLog.map((ev) => (
                     <div key={ev.id} className="px-4 py-2.5 text-xs">
                       <div className="flex items-baseline justify-between gap-3">
-                        <span className="font-medium text-slate-100">{ev.summary}</span>
+                        <span
+                          className={`font-medium ${
+                            ev.type === 'error' ? 'text-rose-300' : 'text-slate-100'
+                          }`}
+                        >
+                          {ev.summary}
+                        </span>
                         <span className="font-mono-tabular shrink-0 text-[11px] text-slate-500">
                           {new Date(ev.timestamp).toLocaleTimeString()}
                         </span>

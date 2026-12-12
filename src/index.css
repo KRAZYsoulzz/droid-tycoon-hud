@@ -25,6 +25,13 @@
     font-family: inherit;
   }
 
+  button:focus-visible,
+  select:focus-visible,
+  input:focus-visible {
+    outline: 2px solid rgba(245, 166, 35, 0.7);
+    outline-offset: 1px;
+  }
+
   select option {
     background-color: #141820;
     color: #eceef2;

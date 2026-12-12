@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { getNextVariant } from '../data';
+import { VARIANT_RANK, getNextVariant } from '../data';
 import { DEFAULT_ADVISOR_OPTIONS } from '../lib/sellAdvisor';
 import type {
   AdvisorOptions,
@@ -36,7 +36,6 @@ export interface TrackerState {
   selectedMonitor: number;
   scannerPresetVersion?: number;
   geminiDecisionEnabled: boolean;
-  geminiApiKey: string;
 }
 
 const STORAGE_KEY = 'droid-tycoon-hud-state-v1';
@@ -101,17 +100,16 @@ export function createInitialState(): TrackerState {
     alerts: [],
     detectionLog: [],
     overlayOpacity: 0.92,
-    autoScanEnabled: false,
-    scanIntervalMs: 120,
+    autoScanEnabled: typeof window !== 'undefined' && Boolean(window.droidHud?.isElectron),
+    scanIntervalMs: 100,
     autoApplyCardAdds: true,
     autoApplyUpgrades: true,
     autoRemoveSold: true,
     autoSyncRebirthScreen: true,
     visitingMode: false,
     selectedMonitor: -1,
-    scannerPresetVersion: 3,
+    scannerPresetVersion: 4,
     geminiDecisionEnabled: false,
-    geminiApiKey: '',
   };
 }
 
@@ -136,21 +134,23 @@ export function useTrackerStore() {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as Partial<TrackerState>;
-        const needsPresetMigrate = (parsed.scannerPresetVersion ?? 1) < 3;
+        const needsPresetMigrate = (parsed.scannerPresetVersion ?? 1) < 4;
+        const isElectronEnv = typeof window !== 'undefined' && Boolean(window.droidHud?.isElectron);
         return {
           ...initial,
           ...parsed,
           advisorOptions: { ...DEFAULT_ADVISOR_OPTIONS, ...(parsed.advisorOptions ?? {}) },
           superRebirth: { ...DEFAULT_SUPER_REBIRTH, ...(parsed.superRebirth ?? {}) },
+          autoScanEnabled: needsPresetMigrate && isElectronEnv ? true : (parsed.autoScanEnabled ?? initial.autoScanEnabled),
           scanIntervalMs:
-            needsPresetMigrate && (parsed.scanIntervalMs === 1200 || parsed.scanIntervalMs === 300)
-              ? 120
+            needsPresetMigrate && (!parsed.scanIntervalMs || parsed.scanIntervalMs >= 120)
+              ? 100
               : (parsed.scanIntervalMs ?? initial.scanIntervalMs),
           selectedMonitor:
             needsPresetMigrate && parsed.selectedMonitor === 0
               ? -1
               : (parsed.selectedMonitor ?? initial.selectedMonitor),
-          scannerPresetVersion: 3,
+          scannerPresetVersion: 4,
         };
       }
     } catch {
@@ -173,21 +173,22 @@ export function useTrackerStore() {
       if (!active) return;
       if (saved && typeof saved === 'object') {
         const parsed = saved as Partial<TrackerState>;
-        const needsPresetMigrate = (parsed.scannerPresetVersion ?? 1) < 3;
+        const needsPresetMigrate = (parsed.scannerPresetVersion ?? 1) < 4;
         setState((prev) => ({
           ...prev,
           ...parsed,
           advisorOptions: { ...DEFAULT_ADVISOR_OPTIONS, ...prev.advisorOptions, ...(parsed.advisorOptions ?? {}) },
           superRebirth: { ...prev.superRebirth, ...(parsed.superRebirth ?? {}) },
+          autoScanEnabled: needsPresetMigrate ? true : (parsed.autoScanEnabled ?? prev.autoScanEnabled),
           scanIntervalMs:
-            needsPresetMigrate && (parsed.scanIntervalMs === 1200 || parsed.scanIntervalMs === 300)
-              ? 120
+            needsPresetMigrate && (!parsed.scanIntervalMs || parsed.scanIntervalMs >= 120)
+              ? 100
               : (parsed.scanIntervalMs ?? prev.scanIntervalMs),
           selectedMonitor:
             needsPresetMigrate && parsed.selectedMonitor === 0
               ? -1
               : (parsed.selectedMonitor ?? prev.selectedMonitor),
-          scannerPresetVersion: 3,
+          scannerPresetVersion: 4,
         }));
       }
       setHydratedFromElectron(true);
@@ -364,6 +365,19 @@ export function useTrackerStore() {
     });
   }, []);
 
+  const restoreDroids = useCallback((items: OwnedDroid[]) => {
+    if (items.length === 0) return;
+    setState((s) => {
+      const existingIds = new Set(s.inventory.map((i) => i.uid));
+      const toAdd = items.filter((i) => !existingIds.has(i.uid));
+      if (toAdd.length === 0) return s;
+      return {
+        ...s,
+        inventory: [...toAdd, ...s.inventory],
+      };
+    });
+  }, []);
+
   const promoteDroidByNameAndVariant = useCallback(
     (droidId: string, fromVariant: VariantId, toVariant: VariantId) => {
       const now = Date.now();
@@ -464,6 +478,50 @@ export function useTrackerStore() {
     }));
   }, []);
 
+  const fulfillRebirthReq = useCallback((droidId: string, requiredTier: VariantId) => {
+    const now = Date.now();
+    setState((s) => {
+      const reqRank = VARIANT_RANK[requiredTier] ?? 1;
+      const ownedMatches = s.inventory
+        .filter((i) => i.droidId === droidId)
+        .sort((a, b) => (VARIANT_RANK[b.variant] ?? 1) - (VARIANT_RANK[a.variant] ?? 1));
+      const best = ownedMatches[0];
+
+      // Already satisfied at or above required tier -> no-op
+      if (best && (VARIANT_RANK[best.variant] ?? 1) >= reqRank) {
+        return s;
+      }
+
+      // Own a lower tier -> promote it directly to required tier
+      if (best) {
+        const inventory = s.inventory.map((i) =>
+          i.uid === best.uid ? { ...i, variant: requiredTier, updatedAt: now, source: 'manual' as const } : i
+        );
+        return {
+          ...s,
+          inventory,
+          droidex: mergeDroidex(s.droidex, droidId, requiredTier),
+        };
+      }
+
+      // Not owned -> add directly at required tier
+      const nextItem: OwnedDroid = {
+        uid: uid(),
+        droidId,
+        variant: requiredTier,
+        location: 'work',
+        addedAt: now,
+        updatedAt: now,
+        source: 'manual',
+      };
+      return {
+        ...s,
+        inventory: [nextItem, ...s.inventory],
+        droidex: mergeDroidex(s.droidex, droidId, requiredTier),
+      };
+    });
+  }, []);
+
   const setScannerConfig = useCallback(
     (
       patch: Partial<
@@ -479,7 +537,6 @@ export function useTrackerStore() {
           | 'visitingMode'
           | 'selectedMonitor'
           | 'geminiDecisionEnabled'
-          | 'geminiApiKey'
         >
       >
     ) => {
@@ -542,12 +599,14 @@ export function useTrackerStore() {
     updateDroidLocation,
     removeDroid,
     restoreDroid,
+    restoreDroids,
     promoteDroidByNameAndVariant,
     toggleDroidexVariant,
     updateAdvisorOptions,
     updateTelemetry,
     pushAlert,
     pushDetection,
+    fulfillRebirthReq,
     setScannerConfig,
     updateSuperRebirth,
     performSuperRebirth,

@@ -363,5 +363,41 @@ describe('ocrParser', () => {
       expect(sellBtnSolved.modal.variant).toBe('GALACTIC');
     }
   });
+
+  it('prevents perk text containing BASE from overriding sell-button variant fingerprinting and detects companion location', () => {
+    const perkWithBase = parseScannerFrame({
+      ok: true,
+      screenKind: 'droid_card',
+      rois: {
+        droid_card_name: ['IG'],
+        droid_card_meta: ['MYTHIC', 'Battle', '+15% Base Speed'],
+        droid_card_actions: ['SWAP', 'CUSTOMIZE', 'SELL', 'CLOSE'],
+        droid_card_sell_btn: ['750.12B', '204'],
+      },
+    });
+    expect(perkWithBase.modal?.kind).toBe('droid_card');
+    if (perkWithBase.modal?.kind === 'droid_card') {
+      expect(perkWithBase.modal.droidId).toBe('IG');
+      expect(perkWithBase.modal.variant).toBe('GALACTIC');
+      expect(perkWithBase.modal.detectedLocation).toBe('companion');
+    }
+
+    // Comma-formatted chip counts in SELL button still parse cleanly
+    const commaSell = parseScannerFrame({
+      ok: true,
+      screenKind: 'droid_card',
+      rois: {
+        droid_card_name: ['J09-4MN'],
+        droid_card_meta: ['MYTHIC', 'Worker'],
+        droid_card_actions: ['WORK 30/33', 'LOUNGE 5/11', 'SELL', 'CLOSE'],
+        droid_card_sell_btn: ['1,250'],
+      },
+    });
+    expect(commaSell.modal?.kind).toBe('droid_card');
+    if (commaSell.modal?.kind === 'droid_card') {
+      expect(commaSell.modal.droidId).toBe('J09-4MN');
+      expect(commaSell.modal.detectedLocation).toBe('work');
+    }
+  });
 });
 

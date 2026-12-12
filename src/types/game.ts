@@ -174,12 +174,14 @@ export interface DetectionEvent {
 
 export interface UndoableNotice {
   id: string;
-  kind: 'added' | 'removed' | 'upgraded';
+  kind: 'added' | 'removed' | 'removed_bulk' | 'upgraded' | 'rebirth';
   message: string;
-  droidId: string;
-  variant: VariantId;
+  droidId?: string;
+  variant?: VariantId;
   removedItem?: OwnedDroid;
+  removedItems?: OwnedDroid[];
   prevVariant?: VariantId;
+  prevRebirth?: number;
   timestamp: number;
 }
 
