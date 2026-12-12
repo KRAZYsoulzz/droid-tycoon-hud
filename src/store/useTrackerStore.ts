@@ -101,14 +101,14 @@ export function createInitialState(): TrackerState {
     detectionLog: [],
     overlayOpacity: 0.92,
     autoScanEnabled: typeof window !== 'undefined' && Boolean(window.droidHud?.isElectron),
-    scanIntervalMs: 100,
+    scanIntervalMs: 70,
     autoApplyCardAdds: true,
     autoApplyUpgrades: true,
     autoRemoveSold: true,
     autoSyncRebirthScreen: true,
     visitingMode: false,
     selectedMonitor: -1,
-    scannerPresetVersion: 4,
+    scannerPresetVersion: 5,
     geminiDecisionEnabled: false,
   };
 }
@@ -134,7 +134,7 @@ export function useTrackerStore() {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as Partial<TrackerState>;
-        const needsPresetMigrate = (parsed.scannerPresetVersion ?? 1) < 4;
+        const needsPresetMigrate = (parsed.scannerPresetVersion ?? 1) < 5;
         const isElectronEnv = typeof window !== 'undefined' && Boolean(window.droidHud?.isElectron);
         return {
           ...initial,
@@ -143,14 +143,14 @@ export function useTrackerStore() {
           superRebirth: { ...DEFAULT_SUPER_REBIRTH, ...(parsed.superRebirth ?? {}) },
           autoScanEnabled: needsPresetMigrate && isElectronEnv ? true : (parsed.autoScanEnabled ?? initial.autoScanEnabled),
           scanIntervalMs:
-            needsPresetMigrate && (!parsed.scanIntervalMs || parsed.scanIntervalMs >= 120)
-              ? 100
+            needsPresetMigrate && (!parsed.scanIntervalMs || parsed.scanIntervalMs >= 100)
+              ? 70
               : (parsed.scanIntervalMs ?? initial.scanIntervalMs),
           selectedMonitor:
             needsPresetMigrate && parsed.selectedMonitor === 0
               ? -1
               : (parsed.selectedMonitor ?? initial.selectedMonitor),
-          scannerPresetVersion: 4,
+          scannerPresetVersion: 5,
         };
       }
     } catch {
@@ -173,7 +173,7 @@ export function useTrackerStore() {
       if (!active) return;
       if (saved && typeof saved === 'object') {
         const parsed = saved as Partial<TrackerState>;
-        const needsPresetMigrate = (parsed.scannerPresetVersion ?? 1) < 4;
+        const needsPresetMigrate = (parsed.scannerPresetVersion ?? 1) < 5;
         setState((prev) => ({
           ...prev,
           ...parsed,
@@ -181,14 +181,14 @@ export function useTrackerStore() {
           superRebirth: { ...prev.superRebirth, ...(parsed.superRebirth ?? {}) },
           autoScanEnabled: needsPresetMigrate ? true : (parsed.autoScanEnabled ?? prev.autoScanEnabled),
           scanIntervalMs:
-            needsPresetMigrate && (!parsed.scanIntervalMs || parsed.scanIntervalMs >= 120)
-              ? 100
+            needsPresetMigrate && (!parsed.scanIntervalMs || parsed.scanIntervalMs >= 100)
+              ? 70
               : (parsed.scanIntervalMs ?? prev.scanIntervalMs),
           selectedMonitor:
             needsPresetMigrate && parsed.selectedMonitor === 0
               ? -1
               : (parsed.selectedMonitor ?? prev.selectedMonitor),
-          scannerPresetVersion: 4,
+          scannerPresetVersion: 5,
         }));
       }
       setHydratedFromElectron(true);

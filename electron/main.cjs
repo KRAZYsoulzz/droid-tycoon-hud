@@ -118,8 +118,8 @@ function createWindow() {
   const savedBounds = readJsonSafe(BOUNDS_FILE, null);
   const display = screen.getPrimaryDisplay().workArea;
 
-  const width = savedBounds?.hudWidth || 384;
-  const height = savedBounds?.hudHeight || 660;
+  const width = savedBounds?.hudWidth || 412;
+  const height = savedBounds?.hudHeight || 700;
   const x = typeof savedBounds?.x === 'number' ? savedBounds.x : Math.max(16, display.width - width - 20);
   const y = typeof savedBounds?.y === 'number' ? savedBounds.y : 24;
 
@@ -128,8 +128,8 @@ function createWindow() {
     height,
     x,
     y,
-    minWidth: 340,
-    minHeight: 420,
+    minWidth: 360,
+    minHeight: 460,
     frame: false,
     transparent: true,
     alwaysOnTop: true,
@@ -202,8 +202,8 @@ ipcMain.handle('window:set-mode', (_, mode) => {
   const display = screen.getPrimaryDisplay().workArea;
 
   if (currentMode === 'deck') {
-    const w = savedBounds?.deckWidth || 1140;
-    const h = savedBounds?.deckHeight || 740;
+    const w = savedBounds?.deckWidth || 1220;
+    const h = savedBounds?.deckHeight || 780;
     const x = Math.max(display.x + 12, Math.min(display.x + display.width - w - 12, mainWindow.getPosition()[0]));
     const y = Math.max(display.y + 12, Math.min(display.y + display.height - h - 12, mainWindow.getPosition()[1]));
     mainWindow.setSize(w, h, true);
@@ -214,8 +214,8 @@ ipcMain.handle('window:set-mode', (_, mode) => {
       mainWindow.webContents.send('hud:click-through-changed', false);
     }
   } else {
-    const w = savedBounds?.hudWidth || 384;
-    const h = savedBounds?.hudHeight || 660;
+    const w = savedBounds?.hudWidth || 412;
+    const h = savedBounds?.hudHeight || 700;
     mainWindow.setSize(w, h, true);
   }
 });

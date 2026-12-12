@@ -69,7 +69,9 @@ export function App() {
   const pendingUpgradeRef = useRef<{ droidId: string; fromVariant: VariantId; toVariant: VariantId } | null>(null);
   const pendingSellRef = useRef<{ droidId: string | null; variant: VariantId | null; seenAt: number } | null>(null);
   const scanInFlightRef = useRef(false);
+  const decisionInFlightRef = useRef(false);
   const lastHudOcrAtRef = useRef(0);
+  const lastModalSeenAtRef = useRef(0);
   const lastDecisionHashRef = useRef<string | null>(null);
 
   // Auto-dismiss undo notice after 14 seconds
@@ -698,7 +700,9 @@ export function App() {
       setIsScanning(true);
       try {
         const now = Date.now();
-        const shouldRefreshHud = isManual || now - lastHudOcrAtRef.current >= 1200;
+        // Keep HUD OCR out of the way right after closing a modal so fast Droid Card -> Sell chains NEVER stall!
+        const modalCooldownActive = now - lastModalSeenAtRef.current < 2500;
+        const shouldRefreshHud = isManual || (!modalCooldownActive && now - lastHudOcrAtRef.current >= 3500);
         const skipHudOcr = !shouldRefreshHud;
         const wantFallbackImage = Boolean(state.geminiDecisionEnabled && hasGeminiKey);
 
@@ -709,16 +713,20 @@ export function App() {
           skipHudOcr
         );
 
+        if (res.ok && res.screenKind && res.screenKind !== 'hud') {
+          lastModalSeenAtRef.current = Date.now();
+        }
         if (res.ok && res.screenKind === 'hud' && !skipHudOcr) {
           lastHudOcrAtRef.current = Date.now();
         }
 
-        // Always run ultra-fast local OCR parser FIRST (~150ms total, zero network lag)
+        // Always run ultra-fast local 1-pass composite OCR parser FIRST (~70-100ms total, zero network lag)
         const { needsDecisionFallback } = processScanResult(res, isManual);
 
-        // Only call Gemini Decision 1 as a precision tiebreaker when local OCR was ambiguous
+        // Fire Gemini Decision 1 NON-BLOCKING in the background so local 70ms modal & sell watching NEVER stalls!
         if (
           needsDecisionFallback &&
+          !decisionInFlightRef.current &&
           res.ok &&
           res.screenKind === 'droid_card' &&
           res.cardImageBase64 &&
@@ -727,26 +735,39 @@ export function App() {
           (isManual || !res.frameHash || res.frameHash !== lastDecisionHashRef.current)
         ) {
           lastDecisionHashRef.current = res.frameHash ?? null;
-          const dec = await window.droidHud.decideCard({
-            imageBase64: res.cardImageBase64,
-            droidIds: Object.keys(GAME_DATA.droids),
-          });
-          if (dec.ok && dec.isOwnedCard !== false && dec.droidId && dec.variant) {
-            commitDetectedCard(
-              dec.droidId,
-              dec.variant as VariantId,
-              true,
-              isManual,
-              `Gemini Decision (${Math.round((dec.variantConfidence ?? 0) * 100)}%)`,
-              undefined,
-              dec.kyberColor as KyberColor | undefined
-            );
-          } else if (!dec.ok && dec.error) {
-            pushDetection({
-              type: 'error',
-              summary: `Gemini Decision fallback failed: ${dec.error}`,
+          decisionInFlightRef.current = true;
+          const imgB64 = res.cardImageBase64;
+          void window.droidHud
+            .decideCard({
+              imageBase64: imgB64,
+              droidIds: Object.keys(GAME_DATA.droids),
+            })
+            .then((dec) => {
+              if (dec.ok && dec.isOwnedCard !== false && dec.droidId && dec.variant) {
+                // If user already clicked SELL while Gemini was resolving, backfill pendingSellRef too!
+                if (pendingSellRef.current && !pendingSellRef.current.droidId) {
+                  pendingSellRef.current.droidId = dec.droidId;
+                  pendingSellRef.current.variant = dec.variant as VariantId;
+                }
+                commitDetectedCard(
+                  dec.droidId,
+                  dec.variant as VariantId,
+                  true,
+                  isManual,
+                  `Gemini Decision (${Math.round((dec.variantConfidence ?? 0) * 100)}%)`,
+                  undefined,
+                  dec.kyberColor as KyberColor | undefined
+                );
+              } else if (!dec.ok && dec.error) {
+                pushDetection({
+                  type: 'error',
+                  summary: `Gemini Decision fallback failed: ${dec.error}`,
+                });
+              }
+            })
+            .finally(() => {
+              decisionInFlightRef.current = false;
             });
-          }
         }
       } finally {
         scanInFlightRef.current = false;
@@ -803,7 +824,7 @@ export function App() {
     };
   }, [handleToggleMode]);
 
-  // Non-overlapping self-scheduling watcher loop (zero timer churn or dropped modal transitions)
+  // Non-overlapping self-scheduling watcher loop (ultra-responsive 45ms+ cadence for instant Sell/Card capture)
   useEffect(() => {
     if (!state.autoScanEnabled) return;
     let cancelled = false;
@@ -813,10 +834,10 @@ export function App() {
       if (cancelled) return;
       await runLiveScanRef.current(false);
       if (cancelled) return;
-      timerId = setTimeout(tick, Math.max(80, state.scanIntervalMs));
+      timerId = setTimeout(tick, Math.max(45, state.scanIntervalMs));
     };
 
-    timerId = setTimeout(tick, 60);
+    timerId = setTimeout(tick, 45);
     return () => {
       cancelled = true;
       if (timerId) clearTimeout(timerId);

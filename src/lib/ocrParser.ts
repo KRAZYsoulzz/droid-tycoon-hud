@@ -894,7 +894,13 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
         matchDroidName(cardNameRaw) ||
         matchDroidName(cardNameAdaptive) ||
         matchDroidName(cleanMetaNameLines);
-      const cardHeaderLines = [...cardNameRaw, ...cardTierRaw, ...cardTierAdaptive];
+      const cardHeaderLines = [
+        ...cardName,
+        ...cardNameRaw,
+        ...cardTierRaw,
+        ...cardTierAdaptive,
+        ...cardMeta.slice(0, 2),
+      ];
       const ocrHeaderVariant = extractVariantFromLines(cardHeaderLines, false);
       const ocrMetaVariant = extractVariantFromLines([...cardIncome, ...cardMeta], false);
       const ocrVariant = ocrHeaderVariant ?? ocrMetaVariant;

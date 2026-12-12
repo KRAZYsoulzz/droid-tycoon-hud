@@ -40,87 +40,105 @@ export const VARIANT_RANK: Record<VariantId, number> = {
 
 export const VARIANT_STYLES: Record<
   VariantId,
-  { label: string; short: string; badgeBg: string; border: string; text: string; swatch: string; glow: string }
+  {
+    label: string;
+    short: string;
+    badgeBg: string;
+    border: string;
+    text: string;
+    swatch: string;
+    bar: string;
+    glow: string;
+  }
 > = {
   BASE: {
     label: 'Default',
     short: 'DEF',
-    badgeBg: 'bg-white/[0.06]',
-    border: 'border-white/15',
-    text: 'text-slate-300',
+    badgeBg: 'bg-slate-400/14',
+    border: 'border-slate-400/30',
+    text: 'text-slate-200',
     swatch: 'bg-slate-400',
+    bar: 'bg-slate-500/75',
     glow: '',
   },
   GOLD: {
     label: 'Gold',
     short: 'GLD',
-    badgeBg: 'bg-[#F5A623]/14',
-    border: 'border-[#F5A623]/40',
-    text: 'text-[#F6C453]',
+    badgeBg: 'bg-[#F5A623]/18',
+    border: 'border-[#F5A623]/45',
+    text: 'text-[#FFD166]',
     swatch: 'bg-[#F5A623]',
+    bar: 'bg-gradient-to-r from-[#D97706] via-[#F5A623] to-[#FFD166]',
     glow: '',
   },
   DIAMOND: {
     label: 'Diamond',
     short: 'DIA',
-    badgeBg: 'bg-sky-400/14',
-    border: 'border-sky-400/40',
+    badgeBg: 'bg-sky-400/18',
+    border: 'border-sky-400/45',
     text: 'text-sky-300',
     swatch: 'bg-sky-400',
+    bar: 'bg-gradient-to-r from-cyan-400 via-sky-400 to-blue-300',
     glow: '',
   },
   RAINBOW: {
     label: 'Rainbow',
     short: 'RBW',
-    badgeBg: 'bg-gradient-to-r from-pink-500/20 via-amber-400/20 to-sky-400/20',
-    border: 'border-pink-400/40',
+    badgeBg: 'bg-gradient-to-r from-pink-500/22 via-amber-400/22 to-sky-400/22',
+    border: 'border-pink-400/45',
     text: 'text-pink-200',
     swatch: 'bg-gradient-to-tr from-pink-400 via-amber-300 to-sky-400',
+    bar: 'bg-gradient-to-r from-pink-400 via-amber-300 to-sky-400',
     glow: '',
   },
   BESKAR: {
     label: 'Beskar',
     short: 'BSK',
-    badgeBg: 'bg-zinc-300/12',
-    border: 'border-amber-500/35',
+    badgeBg: 'bg-zinc-200/15',
+    border: 'border-zinc-300/40',
     text: 'text-zinc-100',
-    swatch: 'bg-gradient-to-tr from-zinc-400 to-zinc-100',
+    swatch: 'bg-gradient-to-tr from-zinc-400 to-white',
+    bar: 'bg-gradient-to-r from-zinc-400 via-zinc-100 to-amber-200/80',
     glow: '',
   },
   GALACTIC: {
     label: 'Galactic',
     short: 'GLC',
-    badgeBg: 'bg-violet-500/16',
-    border: 'border-violet-400/40',
+    badgeBg: 'bg-violet-500/20',
+    border: 'border-violet-400/45',
     text: 'text-violet-300',
     swatch: 'bg-violet-400',
+    bar: 'bg-gradient-to-r from-indigo-500 via-violet-400 to-fuchsia-400',
     glow: '',
   },
   STELLAR: {
     label: 'Stellar',
     short: 'STL',
-    badgeBg: 'bg-blue-500/16',
-    border: 'border-blue-400/40',
+    badgeBg: 'bg-blue-500/20',
+    border: 'border-blue-400/45',
     text: 'text-blue-200',
     swatch: 'bg-blue-400',
+    bar: 'bg-gradient-to-r from-blue-500 via-sky-400 to-indigo-300',
     glow: '',
   },
   KYBER: {
     label: 'Kyber',
     short: 'KYB',
-    badgeBg: 'bg-emerald-500/16',
-    border: 'border-emerald-400/40',
+    badgeBg: 'bg-emerald-500/20',
+    border: 'border-emerald-400/45',
     text: 'text-emerald-300',
     swatch: 'bg-emerald-400',
+    bar: 'bg-gradient-to-r from-emerald-500 via-teal-300 to-lime-300',
     glow: '',
   },
   SCOURGE: {
     label: 'Scourge',
     short: 'SCR',
-    badgeBg: 'bg-rose-500/16',
-    border: 'border-rose-400/40',
+    badgeBg: 'bg-rose-500/20',
+    border: 'border-rose-400/45',
     text: 'text-rose-300',
     swatch: 'bg-rose-400',
+    bar: 'bg-gradient-to-r from-rose-600 via-red-500 to-orange-400',
     glow: '',
   },
 };

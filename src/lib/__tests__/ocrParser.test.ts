@@ -399,5 +399,71 @@ describe('ocrParser', () => {
       expect(commaSell.modal.detectedLocation).toBe('work');
     }
   });
+
+  it('parses 1-call composite ROI outputs for R9, IG, STRIKE-ORB, BB-8, and zero-OCR sell_modal', () => {
+    // 1. R9 Galactic Rare (6-button card with FUSION + SELL at ry=0.69..0.75)
+    const r9Composite = parseScannerFrame({
+      ok: true,
+      screenKind: 'droid_card',
+      rois: {
+        droid_card_name: ['R9'],
+        droid_card_meta: ['GALACTIC', 'RARE', '+7 Pickaxe Level', '1.29K/s Astromech'],
+        droid_card_actions: ['WORK 30/33', 'LOUNGE 5/11', 'CUSTOMIZE', 'FUSION 1/3', 'SELL', 'CLOSE'],
+        droid_card_sell_btn: ['SELL 1.68M 18', '1.68M'],
+      },
+    });
+    expect(r9Composite.modal?.kind).toBe('droid_card');
+    if (r9Composite.modal?.kind === 'droid_card') {
+      expect(r9Composite.modal.droidId).toBe('R9');
+      expect(r9Composite.modal.variant).toBe('GALACTIC');
+      expect(r9Composite.modal.hasOwnerControls).toBe(true);
+    }
+
+    // 2. IG Galactic Mythic (variant text faded out by glow, solved cleanly via cyan sell credits + chips!)
+    const igComposite = parseScannerFrame({
+      ok: true,
+      screenKind: 'droid_card',
+      rois: {
+        droid_card_name: ['IG'],
+        droid_card_meta: ['MYTHIC', '+300 Max Health', '255.20K/s Battle'],
+        droid_card_actions: ['WORK 30/33', 'LOUNGE 5/11', 'CUSTOMIZE', 'SELL', 'CLOSE'],
+        droid_card_sell_btn: ['SELL 750.12B 204', '750.12B'],
+      },
+    });
+    expect(igComposite.modal?.kind).toBe('droid_card');
+    if (igComposite.modal?.kind === 'droid_card') {
+      expect(igComposite.modal.droidId).toBe('IG');
+      expect(igComposite.modal.variant).toBe('GALACTIC');
+    }
+
+    // 3. STRIKE-ORB Galactic Epic (5-button card, SELL at ry=0.61..0.68)
+    const strikeComposite = parseScannerFrame({
+      ok: true,
+      screenKind: 'droid_card',
+      rois: {
+        droid_card_name: ['STRIKE-ORB'],
+        droid_card_meta: ['EPIC', '+25% Droid Health', '28.08K/s Battle'],
+        droid_card_actions: ['WORK 30/33', 'LOUNGE 5/11', 'CUSTOMIZE', 'SELL', 'CLOSE'],
+        droid_card_sell_btn: ['SELL 1.07B 42', '1.07B'],
+      },
+    });
+    expect(strikeComposite.modal?.kind).toBe('droid_card');
+    if (strikeComposite.modal?.kind === 'droid_card') {
+      expect(strikeComposite.modal.droidId).toBe('STRIKE-ORB');
+      expect(strikeComposite.modal.variant).toBe('GALACTIC');
+    }
+
+    // 4. Zero-OCR 12ms sell_modal payload from scanner-worker.ps1
+    const zeroOcrSell = parseScannerFrame({
+      ok: true,
+      screenKind: 'sell_modal',
+      rois: {
+        sell_header: ['SELL DROID?'],
+        sell_buttons: ['CLOSE', 'SELL'],
+      },
+    });
+    expect(zeroOcrSell.modal?.kind).toBe('sell_modal');
+  });
 });
+
 
