@@ -86,6 +86,8 @@ interface CommandDeckProps {
         | 'autoSyncRebirthScreen'
         | 'visitingMode'
         | 'selectedMonitor'
+        | 'geminiDecisionEnabled'
+        | 'geminiApiKey'
       >
     >
   ) => void;
@@ -883,6 +885,31 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
                       />
                     </label>
                   ))}
+
+                  <div className="pt-2 border-t border-white/[0.08] space-y-2">
+                    <label className="flex cursor-pointer items-center justify-between gap-3 text-purple-200 font-semibold">
+                      <span>Use Gemini Decision 1 (Card AI)</span>
+                      <input
+                        type="checkbox"
+                        checked={state.geminiDecisionEnabled}
+                        onChange={(e) =>
+                          onSetScannerConfig({ geminiDecisionEnabled: e.target.checked })
+                        }
+                        className="h-4 w-4 accent-purple-400"
+                      />
+                    </label>
+                    {state.geminiDecisionEnabled && (
+                      <input
+                        type="password"
+                        value={state.geminiApiKey}
+                        onChange={(e) =>
+                          onSetScannerConfig({ geminiApiKey: e.target.value.trim() })
+                        }
+                        placeholder="Paste Gemini API Key (AIza...)"
+                        className="w-full rounded border border-purple-400/40 bg-[#0D1016] px-2.5 py-1.5 text-xs text-slate-100 outline-none focus:border-purple-400"
+                      />
+                    )}
+                  </div>
                 </div>
               </section>
 
@@ -1628,6 +1655,31 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
                       />
                     </label>
                   ))}
+
+                  <div className="pt-2 border-t border-white/[0.08] space-y-2">
+                    <label className="flex cursor-pointer items-center justify-between gap-3 text-purple-200 font-semibold">
+                      <span>Use Gemini Decision 1 (Card AI)</span>
+                      <input
+                        type="checkbox"
+                        checked={state.geminiDecisionEnabled}
+                        onChange={(e) =>
+                          onSetScannerConfig({ geminiDecisionEnabled: e.target.checked })
+                        }
+                        className="h-4 w-4 accent-purple-400"
+                      />
+                    </label>
+                    {state.geminiDecisionEnabled && (
+                      <input
+                        type="password"
+                        value={state.geminiApiKey}
+                        onChange={(e) =>
+                          onSetScannerConfig({ geminiApiKey: e.target.value.trim() })
+                        }
+                        placeholder="Paste Gemini API Key (AIza...)"
+                        className="w-full rounded border border-purple-400/40 bg-[#0D1016] px-2.5 py-1.5 text-xs text-slate-100 outline-none focus:border-purple-400"
+                      />
+                    )}
+                  </div>
                 </div>
               </section>
 

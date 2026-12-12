@@ -5,7 +5,7 @@ import { GAME_DATA, VARIANT_RANK, VARIANT_STYLES, getNextVariant } from './data'
 import { parseScannerFrame, type OcrScanOutput } from './lib/ocrParser';
 import { evaluateInventory, getUpcomingNeeds } from './lib/sellAdvisor';
 import { useTrackerStore } from './store/useTrackerStore';
-import type { UndoableNotice, VariantId } from './types/game';
+import type { KyberColor, UndoableNotice, VariantId } from './types/game';
 
 function getInitialMode(): 'hud' | 'deck' {
   if (typeof window !== 'undefined') {
@@ -593,14 +593,59 @@ export function App() {
       scanInFlightRef.current = true;
       setIsScanning(true);
       try {
-        const res = await window.droidHud.scanScreen(state.selectedMonitor, isManual);
+        const res = await window.droidHud.scanScreen(
+          state.selectedMonitor,
+          isManual,
+          Boolean(state.geminiDecisionEnabled && state.geminiApiKey)
+        );
+        if (
+          res.ok &&
+          res.screenKind === 'droid_card' &&
+          res.cardImageBase64 &&
+          state.geminiDecisionEnabled &&
+          state.geminiApiKey &&
+          window.droidHud?.decideCard
+        ) {
+          const dec = await window.droidHud.decideCard({
+            imageBase64: res.cardImageBase64,
+            apiKey: state.geminiApiKey,
+            droidIds: Object.keys(GAME_DATA.droids),
+          });
+          if (dec.ok && dec.droidId && dec.variant) {
+            const cardKey = `${dec.droidId}:${dec.variant}`;
+            if (cardKey !== lastCardKeyRef.current || isManual) {
+              lastCardKeyRef.current = cardKey;
+              const wasAdded = addDroidFromScan(
+                dec.droidId,
+                dec.variant as VariantId,
+                'work',
+                'ocr-card',
+                dec.kyberColor as KyberColor | undefined
+              );
+              if (wasAdded || isManual) {
+                pushDetection({
+                  type: 'droid_card',
+                  summary: `Gemini Decision: ${dec.droidId} [${dec.variant}] (${Math.round((dec.variantConfidence ?? 0) * 100)}%)`,
+                });
+              }
+            }
+            return;
+          }
+        }
         processScanResult(res, isManual);
       } finally {
         scanInFlightRef.current = false;
         setIsScanning(false);
       }
     },
-    [processScanResult, pushDetection, state.selectedMonitor]
+    [
+      addDroidFromScan,
+      processScanResult,
+      pushDetection,
+      state.geminiApiKey,
+      state.geminiDecisionEnabled,
+      state.selectedMonitor,
+    ]
   );
 
   const handleTestScreenshot = useCallback(async () => {

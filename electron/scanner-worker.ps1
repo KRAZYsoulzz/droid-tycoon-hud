@@ -515,7 +515,8 @@ function Invoke-RoiMap {
 function Analyze-Bitmap {
     param(
         [System.Drawing.Bitmap]$Bitmap,
-        [bool]$ForceCardCheck = $false
+        [bool]$ForceCardCheck = $false,
+        [bool]$IncludeCardImage = $false
     )
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
 
@@ -553,6 +554,18 @@ function Analyze-Bitmap {
                 } finally {
                     $prefNameBmp.Dispose()
                 }
+            }
+            if ($IncludeCardImage) {
+                $cx = [int]($Bitmap.Width * 0.08); $cy = [int]($Bitmap.Height * 0.10)
+                $cw = [int]($Bitmap.Width * 0.42); $ch = [int]($Bitmap.Height * 0.65)
+                $cardBmp = New-Object System.Drawing.Bitmap($cw, $ch, [System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
+                $cg = [System.Drawing.Graphics]::FromImage($cardBmp)
+                $cg.DrawImage($Bitmap, (New-Object System.Drawing.Rectangle(0, 0, $cw, $ch)), (New-Object System.Drawing.Rectangle($cx, $cy, $cw, $ch)), [System.Drawing.GraphicsUnit]::Pixel)
+                $cg.Dispose()
+                $cms = New-Object System.IO.MemoryStream
+                $cardBmp.Save($cms, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+                $cardImageBase64 = [Convert]::ToBase64String($cms.ToArray())
+                $cms.Dispose(); $cardBmp.Dispose()
             }
         }
         'upgrade_modal' {
@@ -629,7 +642,7 @@ function Analyze-Bitmap {
     }
 
     $sw.Stop()
-    return @{
+    $out = @{
         ok = $true
         screenKind = $screenKind
         width = $Bitmap.Width
@@ -638,6 +651,8 @@ function Analyze-Bitmap {
         rois = $results
         badges = $badges
     }
+    if ($cardImageBase64) { $out['cardImageBase64'] = $cardImageBase64 }
+    return $out
 }
 
 # Read commands line-by-line from stdin
@@ -670,7 +685,8 @@ while ($true) {
             $bmp = Capture-ScreenBitmap -MonitorIndex $monIdx -Bounds $req.bounds
             try {
                 $forceCard = [bool]($req.forceCardCheck)
-                $out = Analyze-Bitmap -Bitmap $bmp -ForceCardCheck $forceCard
+                $incImg = [bool]($req.includeCardImage)
+                $out = Analyze-Bitmap -Bitmap $bmp -ForceCardCheck $forceCard -IncludeCardImage $incImg
                 ($out | ConvertTo-Json -Compress -Depth 6)
             } finally {
                 $bmp.Dispose()

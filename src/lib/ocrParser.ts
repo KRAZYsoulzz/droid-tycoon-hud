@@ -4,6 +4,7 @@ import type { CycleId, DroidTypeId, KyberColor, RarityId, VariantId } from '../t
 export interface OcrScanOutput {
   ok: boolean;
   screenKind?: string;
+  cardImageBase64?: string;
   width?: number;
   height?: number;
   elapsedMs?: number;

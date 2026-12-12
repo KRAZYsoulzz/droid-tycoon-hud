@@ -236,7 +236,7 @@ ipcMain.handle('window:set-always-on-top', (_, enabled) => {
 ipcMain.handle('window:minimize', () => mainWindow?.minimize());
 ipcMain.handle('window:close', () => app.quit());
 
-ipcMain.handle('scanner:scan-screen', async (_, monitorIndex = -1, forceCardCheck = false) => {
+ipcMain.handle('scanner:scan-screen', async (_, monitorIndex = -1, forceCardCheck = false, includeCardImage = false) => {
   const displays = screen.getAllDisplays();
   let targetDisplay = screen.getPrimaryDisplay();
   if (monitorIndex === -1 && mainWindow && !mainWindow.isDestroyed()) {
@@ -260,7 +260,89 @@ ipcMain.handle('scanner:scan-screen', async (_, monitorIndex = -1, forceCardChec
     monitorIndex: resolvedIdx,
     bounds,
     forceCardCheck: Boolean(forceCardCheck),
+    includeCardImage: Boolean(includeCardImage),
   });
+});
+
+ipcMain.handle('scanner:decide-card', async (_, { imageBase64, apiKey, droidIds }) => {
+  if (!apiKey || !imageBase64) return { ok: false, error: 'Missing API key or image' };
+  try {
+    const droidCriteria = {};
+    for (const id of droidIds || []) {
+      droidCriteria[id] = `The droid name shown on the card is ${id}.`;
+    }
+    const body = {
+      model: 'gemini-decision-1',
+      input: [
+        {
+          role: 'user',
+          parts: [
+            { inlineData: { mimeType: 'image/jpeg', data: imageBase64 } },
+            { text: 'Identify the Star Wars: Droid Tycoon droid name, tier/variant, and Kyber color (if Kyber) from this Droid Card.' },
+          ],
+        },
+      ],
+      questions: {
+        droid_id: {
+          type: 'choice',
+          instructions: 'Select the exact droid name shown in large white text on the card.',
+          criteria: droidCriteria,
+        },
+        variant: {
+          type: 'choice',
+          instructions: 'Select the exact tier/variant shown below the droid name.',
+          criteria: {
+            BASE: 'DEFAULT (gray/white)',
+            GOLD: 'GOLD (yellow/gold)',
+            DIAMOND: 'DIAMOND (cyan/light blue)',
+            RAINBOW: 'RAINBOW (multi-color)',
+            BESKAR: 'BESKAR (silver/metallic)',
+            GALACTIC: 'GALACTIC (purple/space)',
+            STELLAR: 'STELLAR (bright blue/starry)',
+            KYBER: 'KYBER (glowing green, blue, purple, or yellow crystal)',
+            SCOURGE: 'SCOURGE (red/crimson)',
+          },
+        },
+        kyber_color: {
+          type: 'choice',
+          instructions: 'If the tier is KYBER, select its glow color; otherwise select NONE.',
+          criteria: {
+            NONE: 'Not a Kyber tier droid',
+            GREEN: 'Green Kyber',
+            BLUE: 'Blue Kyber',
+            PURPLE: 'Purple Kyber',
+            YELLOW: 'Yellow Kyber',
+          },
+        },
+      },
+    };
+    const resp = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/decisions?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      }
+    );
+    if (!resp.ok) {
+      const errText = await resp.text();
+      return { ok: false, error: `HTTP ${resp.status}: ${errText.slice(0, 160)}` };
+    }
+    const data = await resp.json();
+    const dAns = data?.answers?.droid_id;
+    const vAns = data?.answers?.variant;
+    const kAns = data?.answers?.kyber_color;
+    return {
+      ok: true,
+      droidId: dAns?.choice ?? null,
+      droidConfidence: dAns?.confidence ?? 0,
+      variant: vAns?.choice ?? null,
+      variantConfidence: vAns?.confidence ?? 0,
+      kyberColor: kAns?.choice && kAns.choice !== 'NONE' ? kAns.choice : undefined,
+    };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Decision request failed' };
+  }
 });
 
 ipcMain.handle('scanner:scan-file', async (_, filePath) => {
