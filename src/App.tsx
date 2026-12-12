@@ -64,6 +64,7 @@ export function App() {
   const pendingUpgradeRef = useRef<{ droidId: string; fromVariant: VariantId; toVariant: VariantId } | null>(null);
   const pendingSellRef = useRef<{ droidId: string | null; variant: VariantId | null; seenAt: number } | null>(null);
   const scanInFlightRef = useRef(false);
+  const hudTickRef = useRef(0);
 
   // Auto-dismiss undo notice after 14 seconds
   useEffect(() => {
@@ -593,10 +594,13 @@ export function App() {
       scanInFlightRef.current = true;
       setIsScanning(true);
       try {
+        hudTickRef.current = (hudTickRef.current + 1) % 8;
+        const skipHudOcr = !isManual && hudTickRef.current !== 0;
         const res = await window.droidHud.scanScreen(
           state.selectedMonitor,
           isManual,
-          Boolean(state.geminiDecisionEnabled && state.geminiApiKey)
+          Boolean(state.geminiDecisionEnabled && state.geminiApiKey),
+          skipHudOcr
         );
         if (
           res.ok &&

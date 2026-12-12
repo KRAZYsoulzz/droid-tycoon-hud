@@ -9,8 +9,8 @@ contextBridge.exposeInMainWorld('droidHud', {
   setAlwaysOnTop: (enabled) => ipcRenderer.invoke('window:set-always-on-top', enabled),
   minimize: () => ipcRenderer.invoke('window:minimize'),
   close: () => ipcRenderer.invoke('window:close'),
-  scanScreen: (monitorIndex = -1, forceCardCheck = false, includeCardImage = false) =>
-    ipcRenderer.invoke('scanner:scan-screen', monitorIndex, forceCardCheck, includeCardImage),
+  scanScreen: (monitorIndex = -1, forceCardCheck = false, includeCardImage = false, skipHudOcr = false) =>
+    ipcRenderer.invoke('scanner:scan-screen', monitorIndex, forceCardCheck, includeCardImage, skipHudOcr),
   decideCard: (payload) => ipcRenderer.invoke('scanner:decide-card', payload),
   scanFile: (filePath) => ipcRenderer.invoke('scanner:scan-file', filePath),
   pickScreenshot: () => ipcRenderer.invoke('scanner:pick-file'),

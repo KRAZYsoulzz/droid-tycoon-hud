@@ -516,7 +516,8 @@ function Analyze-Bitmap {
     param(
         [System.Drawing.Bitmap]$Bitmap,
         [bool]$ForceCardCheck = $false,
-        [bool]$IncludeCardImage = $false
+        [bool]$IncludeCardImage = $false,
+        [bool]$SkipHudOcr = $false
     )
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
 
@@ -600,11 +601,12 @@ function Analyze-Bitmap {
             Invoke-RoiMap -Bitmap $Bitmap -Rois $rois -Results $results
         }
         default {
-            $rois = @{
-                hud_bottom_left  = @{ rx = 0.00; ry = 0.90; rw = 0.38; rh = 0.10; scale = 1.8; filter = 'none' }
-                sandcrawler_feed = @{ rx = 0.00; ry = 0.31; rw = 0.36; rh = 0.19; scale = 2.0; filter = 'none' }
-            }
-            Invoke-RoiMap -Bitmap $Bitmap -Rois $rois -Results $results
+            if (-not $SkipHudOcr -or $ForceCardCheck) {
+                $rois = @{
+                    hud_bottom_left  = @{ rx = 0.00; ry = 0.90; rw = 0.38; rh = 0.10; scale = 1.8; filter = 'none' }
+                    sandcrawler_feed = @{ rx = 0.00; ry = 0.31; rw = 0.36; rh = 0.19; scale = 2.0; filter = 'none' }
+                }
+                Invoke-RoiMap -Bitmap $Bitmap -Rois $rois -Results $results
 
             $anchor = [FastOcrHelper]::FindRebirthAnchor($Bitmap)
             if ($null -ne $anchor) {
@@ -633,6 +635,7 @@ function Analyze-Bitmap {
                         }
                     }
                 }
+            }
             }
             if ($ForceCardCheck) {
                 Invoke-RoiMap -Bitmap $Bitmap -Rois $cardRois -Results $results
@@ -686,7 +689,8 @@ while ($true) {
             try {
                 $forceCard = [bool]($req.forceCardCheck)
                 $incImg = [bool]($req.includeCardImage)
-                $out = Analyze-Bitmap -Bitmap $bmp -ForceCardCheck $forceCard -IncludeCardImage $incImg
+                $skipHud = [bool]($req.skipHudOcr)
+                $out = Analyze-Bitmap -Bitmap $bmp -ForceCardCheck $forceCard -IncludeCardImage $incImg -SkipHudOcr $skipHud
                 ($out | ConvertTo-Json -Compress -Depth 6)
             } finally {
                 $bmp.Dispose()

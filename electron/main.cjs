@@ -236,7 +236,7 @@ ipcMain.handle('window:set-always-on-top', (_, enabled) => {
 ipcMain.handle('window:minimize', () => mainWindow?.minimize());
 ipcMain.handle('window:close', () => app.quit());
 
-ipcMain.handle('scanner:scan-screen', async (_, monitorIndex = -1, forceCardCheck = false, includeCardImage = false) => {
+ipcMain.handle('scanner:scan-screen', async (_, monitorIndex = -1, forceCardCheck = false, includeCardImage = false, skipHudOcr = false) => {
   const displays = screen.getAllDisplays();
   let targetDisplay = screen.getPrimaryDisplay();
   if (monitorIndex === -1 && mainWindow && !mainWindow.isDestroyed()) {
@@ -261,6 +261,7 @@ ipcMain.handle('scanner:scan-screen', async (_, monitorIndex = -1, forceCardChec
     bounds,
     forceCardCheck: Boolean(forceCardCheck),
     includeCardImage: Boolean(includeCardImage),
+    skipHudOcr: Boolean(skipHudOcr),
   });
 });
 

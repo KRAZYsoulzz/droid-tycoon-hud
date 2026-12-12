@@ -10,7 +10,7 @@ export interface DroidHudBridge {
   setAlwaysOnTop: (enabled: boolean) => Promise<void>;
   minimize: () => Promise<void>;
   close: () => Promise<void>;
-  scanScreen: (monitorIndex?: number, forceCardCheck?: boolean, includeCardImage?: boolean) => Promise<OcrScanOutput>;
+  scanScreen: (monitorIndex?: number, forceCardCheck?: boolean, includeCardImage?: boolean, skipHudOcr?: boolean) => Promise<OcrScanOutput>;
   decideCard: (payload: {
     imageBase64: string;
     apiKey: string;
