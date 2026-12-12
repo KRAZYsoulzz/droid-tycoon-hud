@@ -84,4 +84,27 @@ describe('sellAdvisor', () => {
       expect(prog.slots).toHaveLength(3);
     }
   });
+
+  it('protects an otherwise excess RAINBOW LEGENDARY droid for Super Rebirth without double-protecting duplicates', () => {
+    // Pick a LEGENDARY droid not needed on RBC6 after RB 45 (or check CB/similar)
+    const legendaryNotNeeded = Object.values(GAME_DATA.droids).find(
+      (d) =>
+        d.rarity === 'LEGENDARY' &&
+        d.acquisition !== 'fusion' &&
+        !GAME_DATA.cycles[5].steps.filter((s) => s.to > 45).some((s) => s.reqs.some((r) => r.droid === d.id))
+    )!;
+    const inv = [
+      mkDroid('leg1', legendaryNotNeeded.id, 'RAINBOW'),
+      mkDroid('leg2', legendaryNotNeeded.id, 'RAINBOW'),
+    ];
+    const verdicts = evaluateInventory(inv, 'RBC6', 45, DEFAULT_ADVISOR_OPTIONS, {
+      superRebirthRank: 33,
+      requiredRebirthRank: 12,
+      requiredVariant: 'RAINBOW',
+      requiredRarity: 'LEGENDARY',
+      novaReward: 2,
+    });
+    expect(verdicts['leg1'].kind).toBe('KEEP_SUPER_REBIRTH');
+    expect(verdicts['leg2'].kind).toBe('SAFE_TO_SELL');
+  });
 });

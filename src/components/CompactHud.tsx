@@ -13,11 +13,12 @@ import {
   Plus,
   Radar,
   ScanSearch,
+  Sparkles,
   Trash2,
   Unlock,
   X,
 } from 'lucide-react';
-import { GAME_DATA, VARIANT_ORDER, VARIANT_STYLES, getNextVariant } from '../data';
+import { GAME_DATA, RARITY_STYLES, VARIANT_ORDER, VARIANT_RANK, VARIANT_STYLES, getNextVariant } from '../data';
 import { getNextRebirthProgress, getUpcomingNeeds } from '../lib/sellAdvisor';
 import type { TrackerState } from '../store/useTrackerStore';
 import type { CycleId, OwnedDroid, SellVerdict, VariantId } from '../types/game';
@@ -93,6 +94,18 @@ export const CompactHud: React.FC<CompactHudProps> = ({
   }, [tab, state.inventory, safeToSellItems, verdicts]);
 
   const latestAlert = state.alerts[0];
+
+  const superRbGoal = state.superRebirth;
+  const superRbRankMet = state.currentRebirth >= superRbGoal.requiredRebirthRank;
+  const superRbDroidMet = useMemo(() => {
+    if (!superRbGoal.requiredVariant || !superRbGoal.requiredRarity) return false;
+    const reqRank = VARIANT_RANK[superRbGoal.requiredVariant] ?? 1;
+    return state.inventory.some(
+      (item) =>
+        GAME_DATA.droids[item.droidId]?.rarity === superRbGoal.requiredRarity &&
+        (VARIANT_RANK[item.variant] ?? 1) >= reqRank
+    );
+  }, [state.inventory, superRbGoal.requiredRarity, superRbGoal.requiredVariant]);
 
   return (
     <div
@@ -200,22 +213,32 @@ export const CompactHud: React.FC<CompactHudProps> = ({
             ))}
           </select>
 
-          <div className="flex items-center gap-1 rounded-lg border border-slate-700/80 bg-slate-900/90 px-1.5 py-0.5">
-            <button
-              onClick={() => onChangeRebirth(state.currentRebirth - 1)}
-              className="rounded px-1 text-xs font-bold text-slate-300 hover:bg-slate-800"
+          <div className="flex items-center gap-1.5">
+            <span
+              title={`Super Rebirth Rank ${superRbGoal.superRebirthRank}`}
+              className="inline-flex items-center gap-1 rounded-lg border border-purple-400/40 bg-purple-500/15 px-1.5 py-0.5 text-[11px] font-bold text-purple-200 whitespace-nowrap"
             >
-              -
-            </button>
-            <span className="px-1.5 text-xs font-bold text-amber-300">
-              RB {state.currentRebirth}
+              <Sparkles className="h-3 w-3 text-purple-300" />
+              SRB {superRbGoal.superRebirthRank}
             </span>
-            <button
-              onClick={() => onChangeRebirth(state.currentRebirth + 1)}
-              className="rounded px-1 text-xs font-bold text-slate-300 hover:bg-slate-800"
-            >
-              +
-            </button>
+
+            <div className="flex items-center gap-1 rounded-lg border border-slate-700/80 bg-slate-900/90 px-1.5 py-0.5">
+              <button
+                onClick={() => onChangeRebirth(state.currentRebirth - 1)}
+                className="rounded px-1 text-xs font-bold text-slate-300 hover:bg-slate-800"
+              >
+                -
+              </button>
+              <span className="px-1.5 text-xs font-bold text-amber-300">
+                RB {state.currentRebirth}
+              </span>
+              <button
+                onClick={() => onChangeRebirth(state.currentRebirth + 1)}
+                className="rounded px-1 text-xs font-bold text-slate-300 hover:bg-slate-800"
+              >
+                +
+              </button>
+            </div>
           </div>
         </div>
 
@@ -302,6 +325,40 @@ export const CompactHud: React.FC<CompactHudProps> = ({
                 </div>
               );
             })}
+          </div>
+        </div>
+      )}
+
+      {/* Super Rebirth Goal Strip */}
+      {(superRbGoal.requiredRebirthRank > 0 || (superRbGoal.requiredVariant && superRbGoal.requiredRarity)) && (
+        <div className="flex items-center justify-between gap-2 border-b border-purple-500/20 bg-purple-950/20 px-3 py-1 text-[10px]">
+          <div className="flex items-center gap-1.5 font-bold text-purple-200 whitespace-nowrap">
+            <Sparkles className="h-3 w-3 text-purple-300 shrink-0" />
+            <span>SRB {superRbGoal.superRebirthRank + 1}</span>
+          </div>
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span
+              className={`rounded border px-1.5 py-0.5 font-bold whitespace-nowrap ${
+                superRbRankMet
+                  ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
+                  : 'border-slate-700 bg-slate-900/80 text-slate-300'
+              }`}
+            >
+              RB {state.currentRebirth}/{superRbGoal.requiredRebirthRank}
+            </span>
+            {superRbGoal.requiredVariant && superRbGoal.requiredRarity && (
+              <span
+                className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-bold truncate ${
+                  superRbDroidMet
+                    ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
+                    : 'border-amber-400/45 bg-amber-500/10 text-amber-200'
+                }`}
+              >
+                {superRbDroidMet && <CheckCircle2 className="h-2.5 w-2.5 shrink-0 text-emerald-300" />}
+                {VARIANT_STYLES[superRbGoal.requiredVariant].short}{' '}
+                {RARITY_STYLES[superRbGoal.requiredRarity].label}
+              </span>
+            )}
           </div>
         </div>
       )}

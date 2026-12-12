@@ -10,12 +10,14 @@ import type {
   KyberColor,
   OwnedDroid,
   SandcrawlerAlert,
+  SuperRebirthGoal,
   VariantId,
 } from '../types/game';
 
 export interface TrackerState {
   cycleId: CycleId;
   currentRebirth: number;
+  superRebirth: SuperRebirthGoal;
   inventory: OwnedDroid[];
   droidex: Record<string, VariantId[]>;
   scourgedex: string[];
@@ -28,6 +30,7 @@ export interface TrackerState {
   scanIntervalMs: number;
   autoApplyCardAdds: boolean;
   autoApplyUpgrades: boolean;
+  autoSyncRebirthScreen: boolean;
   selectedMonitor: number;
 }
 
@@ -37,11 +40,21 @@ function uid(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
+export const DEFAULT_SUPER_REBIRTH: SuperRebirthGoal = {
+  superRebirthRank: 33,
+  requiredRebirthRank: 12,
+  requiredVariant: 'RAINBOW',
+  requiredRarity: 'LEGENDARY',
+  novaReward: 2,
+};
+
 export function createDemoBaseInventory(): OwnedDroid[] {
   const now = Date.now();
   return [
     { uid: 'demo-bb8', droidId: 'BB-8', variant: 'BASE', location: 'companion', addedAt: now, updatedAt: now, source: 'demo' },
     { uid: 'demo-chopper', droidId: 'CHOPPER', variant: 'BASE', location: 'companion', addedAt: now, updatedAt: now, source: 'demo' },
+    { uid: 'demo-groundmech', droidId: 'GROUNDMECH', variant: 'BASE', location: 'work', addedAt: now, updatedAt: now, source: 'demo' },
+    { uid: 'demo-ampwalker', droidId: 'AMP WALKER', variant: 'BASE', location: 'work', addedAt: now, updatedAt: now, source: 'demo' },
     { uid: 'demo-j09', droidId: 'J09-4MN', variant: 'RAINBOW', location: 'work', addedAt: now, updatedAt: now, source: 'demo' },
     { uid: 'demo-r2', droidId: 'R2-D2', variant: 'BESKAR', location: 'work', addedAt: now, updatedAt: now, source: 'demo' },
     { uid: 'demo-mouse-1', droidId: 'MOUSE', variant: 'GOLD', location: 'work', addedAt: now, updatedAt: now, source: 'demo' },
@@ -60,16 +73,17 @@ export function createInitialState(): TrackerState {
     droidex[item.droidId] = [item.variant];
   }
   return {
-    cycleId: 'RBC1',
+    cycleId: 'RBC6',
     currentRebirth: 9,
+    superRebirth: DEFAULT_SUPER_REBIRTH,
     inventory: demo,
     droidex,
     scourgedex: [],
     advisorOptions: DEFAULT_ADVISOR_OPTIONS,
     telemetry: {
-      creditsText: '218.83B',
-      upgradeChipsText: '17.73K',
-      kyberCrystalsText: '3.13K',
+      creditsText: '221.53B',
+      upgradeChipsText: '17.80K',
+      kyberCrystalsText: '3.19K',
       novaCrystalsText: '18',
       rebirthLevel: 9,
       workSlotsUsed: 11,
@@ -86,6 +100,7 @@ export function createInitialState(): TrackerState {
     scanIntervalMs: 1200,
     autoApplyCardAdds: true,
     autoApplyUpgrades: true,
+    autoSyncRebirthScreen: true,
     selectedMonitor: 0,
   };
 }
@@ -106,15 +121,21 @@ function mergeDroidex(
 
 export function useTrackerStore() {
   const [state, setState] = useState<TrackerState>(() => {
+    const initial = createInitialState();
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
-        return { ...createInitialState(), ...JSON.parse(raw) };
+        const parsed = JSON.parse(raw) as Partial<TrackerState>;
+        return {
+          ...initial,
+          ...parsed,
+          superRebirth: { ...DEFAULT_SUPER_REBIRTH, ...(parsed.superRebirth ?? {}) },
+        };
       }
     } catch {
       // ignore
     }
-    return createInitialState();
+    return initial;
   });
 
   const [hydratedFromElectron, setHydratedFromElectron] = useState(false);
@@ -130,7 +151,12 @@ export function useTrackerStore() {
     bridge.loadState().then((saved) => {
       if (!active) return;
       if (saved && typeof saved === 'object') {
-        setState((prev) => ({ ...prev, ...(saved as Partial<TrackerState>) }));
+        const parsed = saved as Partial<TrackerState>;
+        setState((prev) => ({
+          ...prev,
+          ...parsed,
+          superRebirth: { ...prev.superRebirth, ...(parsed.superRebirth ?? {}) },
+        }));
       }
       setHydratedFromElectron(true);
     });
@@ -351,11 +377,49 @@ export function useTrackerStore() {
   }, []);
 
   const setScannerConfig = useCallback(
-    (patch: Partial<Pick<TrackerState, 'overlayOpacity' | 'autoScanEnabled' | 'scanIntervalMs' | 'autoApplyCardAdds' | 'autoApplyUpgrades' | 'selectedMonitor'>>) => {
+    (
+      patch: Partial<
+        Pick<
+          TrackerState,
+          | 'overlayOpacity'
+          | 'autoScanEnabled'
+          | 'scanIntervalMs'
+          | 'autoApplyCardAdds'
+          | 'autoApplyUpgrades'
+          | 'autoSyncRebirthScreen'
+          | 'selectedMonitor'
+        >
+      >
+    ) => {
       setState((s) => ({ ...s, ...patch }));
     },
     []
   );
+
+  const updateSuperRebirth = useCallback((patch: Partial<SuperRebirthGoal>) => {
+    setState((s) => ({
+      ...s,
+      superRebirth: { ...s.superRebirth, ...patch },
+    }));
+  }, []);
+
+  const performSuperRebirth = useCallback((nextCycleId?: CycleId) => {
+    setState((s) => ({
+      ...s,
+      cycleId: nextCycleId ?? s.cycleId,
+      currentRebirth: 0,
+      inventory: [],
+      superRebirth: {
+        ...s.superRebirth,
+        superRebirthRank: s.superRebirth.superRebirthRank + 1,
+      },
+      telemetry: {
+        ...s.telemetry,
+        rebirthLevel: 0,
+        creditsText: '0',
+      },
+    }));
+  }, []);
 
   const loadDemoBase = useCallback(() => {
     const demo = createDemoBaseInventory();
@@ -364,7 +428,8 @@ export function useTrackerStore() {
     setState((s) => ({
       ...s,
       currentRebirth: 9,
-      cycleId: 'RBC1',
+      cycleId: 'RBC6',
+      superRebirth: DEFAULT_SUPER_REBIRTH,
       inventory: demo,
       droidex,
     }));
@@ -390,6 +455,8 @@ export function useTrackerStore() {
     pushAlert,
     pushDetection,
     setScannerConfig,
+    updateSuperRebirth,
+    performSuperRebirth,
     loadDemoBase,
     clearInventory,
   };

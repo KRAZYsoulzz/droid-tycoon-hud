@@ -40,6 +40,7 @@ import type {
   DroidTypeId,
   RarityId,
   SellVerdict,
+  SuperRebirthGoal,
   VariantId,
 } from '../types/game';
 import { RarityBadge, VariantBadge, VerdictBadge } from './Badges';
@@ -58,6 +59,8 @@ interface CommandDeckProps {
   onClose: () => void;
   onChangeCycle: (cycleId: CycleId) => void;
   onChangeRebirth: (rb: number) => void;
+  onUpdateSuperRebirth: (patch: Partial<SuperRebirthGoal>) => void;
+  onPerformSuperRebirth: (nextCycleId?: CycleId) => void;
   onAddDroid: (droidId: string, variant: VariantId, location: DroidLocation) => void;
   onUpdateVariant: (uid: string, variant: VariantId) => void;
   onUpdateLocation: (uid: string, location: DroidLocation) => void;
@@ -69,7 +72,19 @@ interface CommandDeckProps {
   onScanNow: () => void;
   onTestScreenshot: () => void;
   onToggleAutoScan: () => void;
-  onSetScannerConfig: (patch: Partial<Pick<TrackerState, 'overlayOpacity' | 'scanIntervalMs' | 'autoApplyCardAdds' | 'autoApplyUpgrades' | 'selectedMonitor'>>) => void;
+  onSetScannerConfig: (
+    patch: Partial<
+      Pick<
+        TrackerState,
+        | 'overlayOpacity'
+        | 'scanIntervalMs'
+        | 'autoApplyCardAdds'
+        | 'autoApplyUpgrades'
+        | 'autoSyncRebirthScreen'
+        | 'selectedMonitor'
+      >
+    >
+  ) => void;
   onLoadDemo: () => void;
   onClearInventory: () => void;
 }
@@ -88,6 +103,8 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
   onClose,
   onChangeCycle,
   onChangeRebirth,
+  onUpdateSuperRebirth,
+  onPerformSuperRebirth,
   onAddDroid,
   onUpdateVariant,
   onUpdateLocation,
@@ -123,6 +140,19 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
 
   // Fusion tab state
   const [fusionTargetVariant, setFusionTargetVariant] = useState<VariantId>('BASE');
+
+  // Super Rebirth reset confirmation
+  const [confirmSuperReset, setConfirmSuperReset] = useState(false);
+
+  const superRbRankMet = state.currentRebirth >= state.superRebirth.requiredRebirthRank;
+  const superRbDroidMet = useMemo(() => {
+    const { requiredVariant, requiredRarity } = state.superRebirth;
+    if (!requiredVariant || !requiredRarity) return false;
+    const reqRank = VARIANT_RANK[requiredVariant] ?? 1;
+    return state.inventory.some(
+      (i) => GAME_DATA.droids[i.droidId]?.rarity === requiredRarity && (VARIANT_RANK[i.variant] ?? 1) >= reqRank
+    );
+  }, [state.inventory, state.superRebirth]);
 
   const safeToSell = useMemo(
     () => state.inventory.filter((i) => verdicts[i.uid]?.kind === 'SAFE_TO_SELL'),
@@ -676,6 +706,155 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
 
         {activeTab === 'rebirths' && (
           <div className="space-y-3">
+            {/* Super Rebirth Console */}
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-purple-500/35 bg-purple-950/20 p-3">
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-purple-200">
+                    <Sparkles className="h-3.5 w-3.5 text-purple-300" />
+                    Super Rebirth Console
+                  </span>
+                  <div className="flex items-center gap-1 rounded-lg border border-purple-400/35 bg-slate-950/80 px-1.5 py-0.5">
+                    <button
+                      onClick={() =>
+                        onUpdateSuperRebirth({
+                          superRebirthRank: Math.max(0, state.superRebirth.superRebirthRank - 1),
+                        })
+                      }
+                      className="rounded px-1.5 text-xs font-bold text-slate-300 hover:bg-slate-800"
+                    >
+                      -
+                    </button>
+                    <span className="px-1 text-xs font-bold text-purple-200">
+                      SRB {state.superRebirth.superRebirthRank}
+                    </span>
+                    <button
+                      onClick={() =>
+                        onUpdateSuperRebirth({
+                          superRebirthRank: state.superRebirth.superRebirthRank + 1,
+                        })
+                      }
+                      className="rounded px-1.5 text-xs font-bold text-slate-300 hover:bg-slate-800"
+                    >
+                      +
+                    </button>
+                  </div>
+                  <span
+                    className={`rounded border px-2 py-0.5 text-[10px] font-bold ${
+                      superRbRankMet && superRbDroidMet
+                        ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200'
+                        : 'border-amber-400/40 bg-amber-500/15 text-amber-200'
+                    }`}
+                  >
+                    {superRbRankMet && superRbDroidMet ? 'SUPER REBIRTH READY' : 'IN PROGRESS'}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="text-[11px] font-semibold text-slate-400">Requirements:</span>
+                  <div className="flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900/90 px-2 py-1">
+                    <span className="text-[11px] text-slate-400">RB</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={50}
+                      value={state.superRebirth.requiredRebirthRank}
+                      onChange={(e) =>
+                        onUpdateSuperRebirth({
+                          requiredRebirthRank: Math.max(1, Math.min(50, Number(e.target.value) || 1)),
+                        })
+                      }
+                      className="w-10 bg-transparent text-xs font-bold text-slate-100 outline-none"
+                    />
+                    <span
+                      className={`text-[10px] font-bold ${
+                        superRbRankMet ? 'text-emerald-300' : 'text-rose-300'
+                      }`}
+                    >
+                      ({state.currentRebirth}/{state.superRebirth.requiredRebirthRank})
+                    </span>
+                  </div>
+
+                  <select
+                    value={state.superRebirth.requiredVariant ?? ''}
+                    onChange={(e) =>
+                      onUpdateSuperRebirth({
+                        requiredVariant: (e.target.value || null) as VariantId | null,
+                      })
+                    }
+                    className="rounded-lg border border-slate-700 bg-slate-900/90 px-2 py-1 text-xs font-semibold text-slate-100"
+                  >
+                    <option value="">Any Variant</option>
+                    {UPGRADEABLE_VARIANTS.map((v) => (
+                      <option key={v} value={v}>
+                        {VARIANT_STYLES[v].label}
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
+                    value={state.superRebirth.requiredRarity ?? ''}
+                    onChange={(e) =>
+                      onUpdateSuperRebirth({
+                        requiredRarity: (e.target.value || null) as RarityId | null,
+                      })
+                    }
+                    className="rounded-lg border border-slate-700 bg-slate-900/90 px-2 py-1 text-xs font-semibold text-slate-100"
+                  >
+                    <option value="">Any Rarity</option>
+                    {GAME_DATA.rarities.map((r) => (
+                      <option key={r} value={r}>
+                        {RARITY_STYLES[r].label}
+                      </option>
+                    ))}
+                  </select>
+
+                  <span
+                    className={`rounded border px-2 py-0.5 text-[10px] font-bold ${
+                      superRbDroidMet
+                        ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
+                        : 'border-rose-500/40 bg-rose-500/10 text-rose-200'
+                    }`}
+                  >
+                    {superRbDroidMet ? 'Droid Ready' : 'Droid Needed'}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex flex-col items-end gap-1">
+                {!confirmSuperReset ? (
+                  <button
+                    onClick={() => setConfirmSuperReset(true)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-purple-400/50 bg-purple-500/20 px-3 py-1.5 text-xs font-bold text-purple-100 transition hover:bg-purple-500/35"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    Complete Super Rebirth
+                  </button>
+                ) : (
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      onClick={() => {
+                        onPerformSuperRebirth();
+                        setConfirmSuperReset(false);
+                      }}
+                      className="rounded-lg border border-emerald-400/60 bg-emerald-500/25 px-3 py-1.5 text-xs font-bold text-emerald-100 hover:bg-emerald-500/40"
+                    >
+                      Confirm Reset?
+                    </button>
+                    <button
+                      onClick={() => setConfirmSuperReset(false)}
+                      className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-slate-300 hover:bg-slate-700"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                )}
+                <span className="text-[10px] text-slate-400">
+                  {'Resets Base Droids & RB \u2192 0 \u2022 Keeps Droidex, Scourgedex & Iconic Unlocks'}
+                </span>
+              </div>
+            </div>
+
             {/* Path Selector Banner */}
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-cyan-500/25 bg-slate-950/80 p-3">
               <div className="flex items-center gap-2">
@@ -1085,7 +1264,7 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
                 </div>
 
                 <p className="text-[11px] text-slate-400">
-                  Uses native Windows Graphics Capture & WinRT OCR externally over borderless Fortnite. Zero game memory hooks or DLL injection.
+                  Uses native Windows Graphics Capture & WinRT OCR externally over borderless Fortnite — reads Droid Cards, Upgrades, Rebirth & Super Rebirth screens with zero game memory hooks.
                 </p>
 
                 <div className="flex items-center gap-2">
@@ -1174,6 +1353,18 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
                       checked={state.autoApplyUpgrades}
                       onChange={(e) =>
                         onSetScannerConfig({ autoApplyUpgrades: e.target.checked })
+                      }
+                      className="h-4 w-4 accent-cyan-400"
+                    />
+                  </label>
+
+                  <label className="flex items-center justify-between text-xs text-slate-300 cursor-pointer">
+                    <span>Auto-sync Path, Rebirth & Super Rebirth screens</span>
+                    <input
+                      type="checkbox"
+                      checked={state.autoSyncRebirthScreen}
+                      onChange={(e) =>
+                        onSetScannerConfig({ autoSyncRebirthScreen: e.target.checked })
                       }
                       className="h-4 w-4 accent-cyan-400"
                     />

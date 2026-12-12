@@ -50,6 +50,7 @@ export const VerdictBadge: React.FC<{ verdict: SellVerdict; compact?: boolean }>
     KEEP_UPGRADE: 'bg-amber-500/20 border-amber-400/65 text-amber-200',
     KEEP_FUTURE_RB: 'bg-sky-500/15 border-sky-400/50 text-sky-200',
     KEEP_FUSION: 'bg-fuchsia-500/20 border-fuchsia-400/60 text-fuchsia-200',
+    KEEP_SUPER_REBIRTH: 'bg-purple-500/20 border-purple-400/60 text-purple-200',
     PROTECTED: 'bg-slate-600/30 border-slate-400/40 text-slate-300',
   };
 

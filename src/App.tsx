@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CommandDeck, type DeckTab } from './components/CommandDeck';
 import { CompactHud } from './components/CompactHud';
-import { getNextVariant } from './data';
+import { GAME_DATA, VARIANT_RANK, getNextVariant } from './data';
 import { parseScannerFrame, type OcrScanOutput } from './lib/ocrParser';
 import { evaluateInventory, getUpcomingNeeds } from './lib/sellAdvisor';
 import { useTrackerStore } from './store/useTrackerStore';
@@ -32,6 +32,8 @@ export function App() {
     pushAlert,
     pushDetection,
     setScannerConfig,
+    updateSuperRebirth,
+    performSuperRebirth,
     loadDemoBase,
     clearInventory,
   } = useTrackerStore();
@@ -43,6 +45,8 @@ export function App() {
   const [monitors, setMonitors] = useState<Array<{ index: number; label: string }>>([]);
 
   const lastCardKeyRef = useRef<string | null>(null);
+  const lastRebirthKeyRef = useRef<string | null>(null);
+  const lastSuperKeyRef = useRef<string | null>(null);
   const pendingUpgradeRef = useRef<{ droidId: string; fromVariant: VariantId; toVariant: VariantId } | null>(null);
   const scanInFlightRef = useRef(false);
 
@@ -52,9 +56,10 @@ export function App() {
         state.inventory,
         state.cycleId,
         state.currentRebirth,
-        state.advisorOptions
+        state.advisorOptions,
+        state.superRebirth
       ),
-    [state.inventory, state.cycleId, state.currentRebirth, state.advisorOptions]
+    [state.inventory, state.cycleId, state.currentRebirth, state.advisorOptions, state.superRebirth]
   );
 
   const upcomingNeeds = useMemo(
@@ -116,8 +121,78 @@ export function App() {
       }
 
       // Modal handling
-      if (parsed.modal?.kind === 'upgrade_modal') {
+      if (parsed.modal?.kind === 'super_rebirth_modal') {
         lastCardKeyRef.current = null;
+        lastRebirthKeyRef.current = null;
+        pendingUpgradeRef.current = null;
+        const srb = parsed.modal;
+        const superKey = `${srb.superRebirthRank ?? '?'}:${srb.requiredRebirthRank ?? '?'}:${srb.requiredVariant ?? '?'}:${srb.requiredRarity ?? '?'}`;
+
+        if (state.autoSyncRebirthScreen) {
+          updateSuperRebirth({
+            ...(typeof srb.superRebirthRank === 'number' ? { superRebirthRank: srb.superRebirthRank } : {}),
+            ...(typeof srb.requiredRebirthRank === 'number' ? { requiredRebirthRank: srb.requiredRebirthRank } : {}),
+            ...(srb.requiredVariant ? { requiredVariant: srb.requiredVariant } : {}),
+            ...(srb.requiredRarity ? { requiredRarity: srb.requiredRarity } : {}),
+            ...(typeof srb.novaReward === 'number' ? { novaReward: srb.novaReward } : {}),
+          });
+        }
+
+        if (superKey !== lastSuperKeyRef.current || isManual) {
+          lastSuperKeyRef.current = superKey;
+          pushDetection({
+            type: 'super_rebirth_modal',
+            summary: `Super Rebirth #${srb.superRebirthRank ?? '?'} • Req RB ${srb.requiredRebirthRank ?? '?'} & ${srb.requiredVariant ?? '?'} ${srb.requiredRarity ?? '?'}`,
+            rawLines: parsed.rawSummary,
+          });
+        }
+      } else if (parsed.modal?.kind === 'rebirth_modal') {
+        lastCardKeyRef.current = null;
+        lastSuperKeyRef.current = null;
+        pendingUpgradeRef.current = null;
+        const rb = parsed.modal;
+        const resolvedCycle = rb.cycleId ?? state.cycleId;
+        const resolvedTarget = rb.targetRank ?? state.currentRebirth + 1;
+        const rbKey = `${resolvedCycle}:${resolvedTarget}:${rb.slotStates.join(',')}`;
+
+        if (state.autoSyncRebirthScreen) {
+          if (rb.cycleId) setCycleId(rb.cycleId);
+          if (typeof rb.targetRank === 'number' && rb.targetRank >= 1) {
+            setCurrentRebirth(rb.targetRank - 1);
+          }
+
+          const cycle = GAME_DATA.cycles.find((c) => c.id === resolvedCycle);
+          const step = cycle?.steps.find((s) => s.to === resolvedTarget);
+          if (step) {
+            rb.slotStates.forEach((slotState, idx) => {
+              if (slotState !== 'met') return;
+              const req = step.reqs[idx];
+              if (!req) return;
+              const reqRank = VARIANT_RANK[req.tier] ?? 1;
+              const alreadyMet = state.inventory.some((item) => {
+                if (item.droidId === req.droid && (VARIANT_RANK[item.variant] ?? 1) >= reqRank) return true;
+                const covers = GAME_DATA.fusionShortcuts[item.droidId];
+                return Boolean(covers?.includes(req.droid) && (VARIANT_RANK[item.variant] ?? 1) >= reqRank);
+              });
+              if (!alreadyMet) {
+                addDroid(req.droid, req.tier, 'work', 'ocr-rebirth');
+              }
+            });
+          }
+        }
+
+        if (rbKey !== lastRebirthKeyRef.current || isManual) {
+          lastRebirthKeyRef.current = rbKey;
+          pushDetection({
+            type: 'rebirth_modal',
+            summary: `Rebirth Screen: ${resolvedCycle} RB ${resolvedTarget} [${rb.slotStates.join('/') || 'detected'}]`,
+            rawLines: parsed.rawSummary,
+          });
+        }
+      } else if (parsed.modal?.kind === 'upgrade_modal') {
+        lastCardKeyRef.current = null;
+        lastRebirthKeyRef.current = null;
+        lastSuperKeyRef.current = null;
         const { droidId, fromVariant, toVariant, chipCost } = parsed.modal;
         const existing = state.inventory.find((i) => i.droidId === droidId);
         const resolvedFrom = fromVariant ?? existing?.variant ?? 'BASE';
@@ -212,10 +287,16 @@ export function App() {
       pushAlert,
       pushDetection,
       removeDroid,
+      setCurrentRebirth,
+      setCycleId,
       state.autoApplyCardAdds,
       state.autoApplyUpgrades,
+      state.autoSyncRebirthScreen,
+      state.currentRebirth,
+      state.cycleId,
       state.inventory,
       upcomingNeeds,
+      updateSuperRebirth,
       updateTelemetry,
     ]
   );
@@ -314,6 +395,8 @@ export function App() {
           onClose={() => window.droidHud?.close()}
           onChangeCycle={setCycleId}
           onChangeRebirth={setCurrentRebirth}
+          onUpdateSuperRebirth={updateSuperRebirth}
+          onPerformSuperRebirth={performSuperRebirth}
           onAddDroid={(d, v, loc) => addDroid(d, v, loc, 'manual')}
           onUpdateVariant={(uid, v) => updateDroidVariant(uid, v, 'manual')}
           onUpdateLocation={updateDroidLocation}

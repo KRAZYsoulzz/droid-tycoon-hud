@@ -12,6 +12,7 @@ import type {
   RebirthCycle,
   RebirthSlotStatus,
   SellVerdict,
+  SuperRebirthGoal,
   UpcomingNeed,
   VariantId,
 } from '../types/game';
@@ -132,7 +133,8 @@ export function evaluateInventory(
   inventory: OwnedDroid[],
   cycleId: CycleId,
   currentRebirth: number,
-  options: AdvisorOptions = DEFAULT_ADVISOR_OPTIONS
+  options: AdvisorOptions = DEFAULT_ADVISOR_OPTIONS,
+  superRebirth?: SuperRebirthGoal | null
 ): Record<string, SellVerdict> {
   const cycle = getCycle(cycleId);
   const remainingSteps = getRemainingSteps(cycle, currentRebirth, options.lookaheadScope);
@@ -429,6 +431,48 @@ export function evaluateInventory(
         estimatedChips: chips,
         estimatedCredits: credits,
       };
+    }
+  }
+
+  // 5. Super Rebirth protection: ensure at least 1 kept droid matches required rarity (and >= required variant if possible)
+  if (superRebirth?.requiredVariant && superRebirth?.requiredRarity) {
+    const reqRank = variantRank(superRebirth.requiredVariant);
+    const reqRarity = superRebirth.requiredRarity;
+    const reqVarLabel = VARIANT_STYLES[superRebirth.requiredVariant].label;
+
+    const alreadySatisfied = inventory.some((item) => {
+      const v = verdicts[item.uid];
+      if (!v || v.kind === 'SAFE_TO_SELL') return false;
+      const meta = GAME_DATA.droids[item.droidId];
+      return meta?.rarity === reqRarity && variantRank(item.variant) >= reqRank;
+    });
+
+    if (!alreadySatisfied) {
+      const candidates = inventory
+        .filter((item) => {
+          const v = verdicts[item.uid];
+          if (!v || v.kind !== 'SAFE_TO_SELL') return false;
+          return GAME_DATA.droids[item.droidId]?.rarity === reqRarity;
+        })
+        .sort((a, b) => variantRank(b.variant) - variantRank(a.variant));
+
+      const best = candidates[0];
+      if (best) {
+        const meta = GAME_DATA.droids[best.droidId];
+        const chips = estimateSellChips(best.droidId, best.variant);
+        const credits = meta?.sellCredits?.[best.variant] ?? 0;
+        const meetsTier = variantRank(best.variant) >= reqRank;
+
+        verdicts[best.uid] = {
+          uid: best.uid,
+          kind: 'KEEP_SUPER_REBIRTH',
+          headline: meetsTier ? 'Keep \u2022 Super Rebirth' : `SRB \u2022 Up -> ${reqVarLabel}`,
+          detail: `Needed for Super Rebirth #${superRebirth.superRebirthRank + 1} (${reqVarLabel} ${reqRarity})`,
+          targetVariant: superRebirth.requiredVariant,
+          estimatedChips: chips,
+          estimatedCredits: credits,
+        };
+      }
     }
   }
 

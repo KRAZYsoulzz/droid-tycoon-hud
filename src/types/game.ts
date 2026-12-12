@@ -82,7 +82,15 @@ export interface OwnedDroid {
   location: DroidLocation;
   addedAt: number;
   updatedAt: number;
-  source: 'manual' | 'ocr-card' | 'ocr-upgrade' | 'demo';
+  source: 'manual' | 'ocr-card' | 'ocr-upgrade' | 'ocr-rebirth' | 'demo';
+}
+
+export interface SuperRebirthGoal {
+  superRebirthRank: number;
+  requiredRebirthRank: number;
+  requiredVariant: VariantId | null;
+  requiredRarity: RarityId | null;
+  novaReward: number | null;
 }
 
 export interface HudTelemetry {
@@ -120,6 +128,7 @@ export type SellVerdictKind =
   | 'KEEP_UPGRADE'
   | 'KEEP_FUTURE_RB'
   | 'KEEP_FUSION'
+  | 'KEEP_SUPER_REBIRTH'
   | 'PROTECTED'
   | 'SAFE_TO_SELL';
 
@@ -156,7 +165,7 @@ export interface UpcomingNeed {
 
 export interface DetectionEvent {
   id: string;
-  type: 'droid_card' | 'upgrade_modal' | 'hud' | 'sandcrawler' | 'sell_modal' | 'error';
+  type: 'droid_card' | 'upgrade_modal' | 'hud' | 'sandcrawler' | 'sell_modal' | 'rebirth_modal' | 'super_rebirth_modal' | 'error';
   summary: string;
   rawLines?: string[];
   timestamp: number;

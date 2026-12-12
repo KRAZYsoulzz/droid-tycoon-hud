@@ -68,4 +68,46 @@ describe('ocrParser', () => {
     expect(res.sandcrawlerSpawns[0].variant).toBe('BESKAR');
     expect(res.sandcrawlerSpawns[0].rarity).toBe('RARE');
   });
+
+  it('parses the Rebirth screen with PATH 6, Rank 10, and NEED checkmarks', () => {
+    const res = parseScannerFrame({
+      ok: true,
+      rois: {
+        rebirth_header: ['REBIRTH'],
+        rebirth_rank: ['Rank 10'],
+        rebirth_path: ['PATH 6'],
+      },
+      badges: {
+        rebirthNeed: ['met', 'met', 'missing', 'met'],
+      },
+    });
+    expect(res.modal?.kind).toBe('rebirth_modal');
+    if (res.modal?.kind === 'rebirth_modal') {
+      expect(res.modal.cycleId).toBe('RBC6');
+      expect(res.modal.targetRank).toBe(10);
+      expect(res.modal.creditsMet).toBe(true);
+      expect(res.modal.slotStates).toEqual(['met', 'missing', 'met']);
+    }
+  });
+
+  it('parses the Super Rebirth screen with Rank 33, RB 12, Rainbow Legendary, and Nova x2', () => {
+    const res = parseScannerFrame({
+      ok: true,
+      rois: {
+        upgrade_header: ['SUPER', 'REBIRTH'],
+        droid_card_meta: ['REQUIREMENTS', 'REBIRTH', 'RANK', 'RAINBOW', 'LEGENDARY'],
+        super_workshop: ['33'],
+        super_reqs_inv: ['RANK 12'],
+        super_gain: ['GAIN', 'NOVA', 'CRYSTALS', 'x2'],
+      },
+    });
+    expect(res.modal?.kind).toBe('super_rebirth_modal');
+    if (res.modal?.kind === 'super_rebirth_modal') {
+      expect(res.modal.superRebirthRank).toBe(33);
+      expect(res.modal.requiredRebirthRank).toBe(12);
+      expect(res.modal.requiredVariant).toBe('RAINBOW');
+      expect(res.modal.requiredRarity).toBe('LEGENDARY');
+      expect(res.modal.novaReward).toBe(2);
+    }
+  });
 });

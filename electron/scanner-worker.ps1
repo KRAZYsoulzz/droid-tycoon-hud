@@ -48,15 +48,15 @@ function New-RoiBitmap {
     $g.DrawImage($Source, (New-Object System.Drawing.Rectangle(0, 0, $dw, $dh)), (New-Object System.Drawing.Rectangle($sx, $sy, $sw, $sh)), [System.Drawing.GraphicsUnit]::Pixel)
     $g.Dispose()
 
-    if ($Filter -eq 'white_on_black_inv' -or $Filter -eq 'bright_inv') {
+    if ($Filter -eq 'white_on_black_inv' -or $Filter -eq 'bright_inv' -or $Filter -eq 'white_soft_inv') {
         $rect = New-Object System.Drawing.Rectangle(0, 0, $dw, $dh)
         $bmpData = $crop.LockBits($rect, [System.Drawing.Imaging.ImageLockMode]::ReadWrite, [System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
         $stride = $bmpData.Stride
         $bytes = New-Object byte[] ($stride * $dh)
         [System.Runtime.InteropServices.Marshal]::Copy($bmpData.Scan0, $bytes, 0, $bytes.Length)
 
-        $threshold = if ($Filter -eq 'white_on_black_inv') { 210 } else { 170 }
-        $maxDiff = if ($Filter -eq 'white_on_black_inv') { 45 } else { 120 }
+        $threshold = if ($Filter -eq 'white_on_black_inv') { 210 } elseif ($Filter -eq 'white_soft_inv') { 180 } else { 170 }
+        $maxDiff = if ($Filter -eq 'white_on_black_inv') { 45 } elseif ($Filter -eq 'white_soft_inv') { 60 } else { 120 }
 
         for ($y = 0; $y -lt $dh; $y++) {
             $rowOffset = $y * $stride
@@ -113,6 +113,40 @@ function Capture-ScreenBitmap {
     return $bmp
 }
 
+function Get-RebirthNeedBadges {
+    param([System.Drawing.Bitmap]$Bitmap)
+    $boxes = @(
+        @{ x0 = 0.365; x1 = 0.390; y0 = 0.605; y1 = 0.640 },
+        @{ x0 = 0.432; x1 = 0.456; y0 = 0.605; y1 = 0.640 },
+        @{ x0 = 0.496; x1 = 0.520; y0 = 0.605; y1 = 0.640 },
+        @{ x0 = 0.560; x1 = 0.584; y0 = 0.605; y1 = 0.640 }
+    )
+    $out = @()
+    foreach ($box in $boxes) {
+        $xStart = [Math]::Max(0, [int]($Bitmap.Width * $box.x0))
+        $xEnd = [Math]::Min($Bitmap.Width - 1, [int]($Bitmap.Width * $box.x1))
+        $yStart = [Math]::Max(0, [int]($Bitmap.Height * $box.y0))
+        $yEnd = [Math]::Min($Bitmap.Height - 1, [int]($Bitmap.Height * $box.y1))
+        $gCnt = 0
+        $rCnt = 0
+        for ($y = $yStart; $y -le $yEnd; $y++) {
+            for ($x = $xStart; $x -le $xEnd; $x++) {
+                $px = $Bitmap.GetPixel($x, $y)
+                if ($px.G -gt 140 -and ($px.G - $px.R) -gt 60 -and ($px.G - $px.B) -gt 40) { $gCnt++ }
+                if ($px.R -gt 160 -and ($px.R - $px.G) -gt 80 -and ($px.R - $px.B) -gt 60) { $rCnt++ }
+            }
+        }
+        if ($gCnt -ge 35 -and $gCnt -gt ($rCnt * 2)) {
+            $out += 'met'
+        } elseif ($rCnt -ge 35 -and $rCnt -gt ($gCnt * 2)) {
+            $out += 'missing'
+        } else {
+            $out += 'unknown'
+        }
+    }
+    return ,$out
+}
+
 function Analyze-Bitmap {
     param([System.Drawing.Bitmap]$Bitmap)
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
@@ -131,6 +165,8 @@ function Analyze-Bitmap {
         hud_bottom_left     = @{ rx = 0.00; ry = 0.77; rw = 0.38; rh = 0.23; scale = 2.2; filter = 'none' }
         hud_numbers         = @{ rx = 0.00; ry = 0.77; rw = 0.30; rh = 0.16; scale = 2.6; filter = 'white_on_black_inv' }
         sandcrawler_feed    = @{ rx = 0.00; ry = 0.31; rw = 0.36; rh = 0.19; scale = 2.4; filter = 'none' }
+        rebirth_header      = @{ rx = 0.00; ry = 0.00; rw = 0.28; rh = 0.09; scale = 2.6; filter = 'none' }
+        rebirth_path        = @{ rx = 0.82; ry = 0.00; rw = 0.15; rh = 0.08; scale = 2.8; filter = 'white_soft_inv' }
     }
 
     $results = @{}
@@ -145,6 +181,38 @@ function Analyze-Bitmap {
         }
     }
 
+    $badges = @{}
+    $upgHeaderText = ($results['upgrade_header'] -join ' ')
+    $cardMetaText = ($results['droid_card_meta'] -join ' ')
+    $rbHeaderText = ($results['rebirth_header'] -join ' ')
+    $rbPathText = ($results['rebirth_path'] -join ' ')
+
+    $isSuperRebirth = ($upgHeaderText -match 'SUPER') -or (($upgHeaderText -match 'REBIRTH') -and ($cardMetaText -match 'REQUIREMENTS'))
+    if ($isSuperRebirth) {
+        $superRois = @{
+            super_workshop = @{ rx = 0.80; ry = 0.18; rw = 0.16; rh = 0.08; scale = 2.5; filter = 'none' }
+            super_reqs_inv = @{ rx = 0.10; ry = 0.41; rw = 0.22; rh = 0.33; scale = 2.4; filter = 'white_soft_inv' }
+            super_gain     = @{ rx = 0.37; ry = 0.20; rw = 0.26; rh = 0.56; scale = 2.2; filter = 'none' }
+        }
+        foreach ($key in $superRois.Keys) {
+            $cfg = $superRois[$key]
+            $roiBmp = New-RoiBitmap -Source $Bitmap -Rx $cfg.rx -Ry $cfg.ry -Rw $cfg.rw -Rh $cfg.rh -Scale $cfg.scale -Filter $cfg.filter
+            try {
+                $results[$key] = Invoke-OcrBitmap -Bitmap $roiBmp
+            } finally {
+                $roiBmp.Dispose()
+            }
+        }
+    } elseif ((($rbHeaderText -match 'REBIRTH') -or ($rbPathText -match 'PATH')) -and ($upgHeaderText -notmatch 'SUPER')) {
+        $rankBmp = New-RoiBitmap -Source $Bitmap -Rx 0.14 -Ry 0.00 -Rw 0.16 -Rh 0.08 -Scale 3.2 -Filter 'white_soft_inv'
+        try {
+            $results['rebirth_rank'] = Invoke-OcrBitmap -Bitmap $rankBmp
+        } finally {
+            $rankBmp.Dispose()
+        }
+        $badges['rebirthNeed'] = Get-RebirthNeedBadges -Bitmap $Bitmap
+    }
+
     $sw.Stop()
     return @{
         ok = $true
@@ -152,6 +220,7 @@ function Analyze-Bitmap {
         height = $Bitmap.Height
         elapsedMs = $sw.ElapsedMilliseconds
         rois = $results
+        badges = $badges
     }
 }
 

@@ -1,5 +1,5 @@
 import { GAME_DATA, getNextVariant, normalizeVariantToken } from '../data';
-import type { RarityId, VariantId } from '../types/game';
+import type { CycleId, RarityId, VariantId } from '../types/game';
 
 export interface OcrScanOutput {
   ok: boolean;
@@ -8,6 +8,9 @@ export interface OcrScanOutput {
   elapsedMs?: number;
   error?: string;
   rois?: Record<string, string[]>;
+  badges?: {
+    rebirthNeed?: Array<'met' | 'missing' | 'unknown'>;
+  };
 }
 
 export interface ParsedUpgradeModal {
@@ -48,8 +51,31 @@ export interface ParsedSellModal {
   variant: VariantId | null;
 }
 
+export interface ParsedRebirthModal {
+  kind: 'rebirth_modal';
+  targetRank: number | null;
+  cycleId: CycleId | null;
+  creditsMet: boolean | null;
+  slotStates: Array<'met' | 'missing' | 'unknown'>;
+}
+
+export interface ParsedSuperRebirthModal {
+  kind: 'super_rebirth_modal';
+  superRebirthRank: number | null;
+  requiredRebirthRank: number | null;
+  requiredVariant: VariantId | null;
+  requiredRarity: RarityId | null;
+  novaReward: number | null;
+}
+
 export interface ParsedFrameResult {
-  modal: ParsedUpgradeModal | ParsedDroidCard | ParsedSellModal | null;
+  modal:
+    | ParsedUpgradeModal
+    | ParsedDroidCard
+    | ParsedSellModal
+    | ParsedRebirthModal
+    | ParsedSuperRebirthModal
+    | null;
   hud: ParsedHudUpdate;
   sandcrawlerSpawns: ParsedSandcrawlerSpawn[];
   rawSummary: string[];
@@ -211,7 +237,94 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
   const hudLines = [...(rois.hud_bottom_left ?? []), ...(rois.hud_numbers ?? [])];
   const feedLines = [...(rois.sandcrawler_feed ?? []), ...(rois.sandcrawler_raw ?? [])];
 
+  const rebirthHeader = rois.rebirth_header ?? [];
+  const rebirthPath = rois.rebirth_path ?? [];
+  const rebirthRankLines = rois.rebirth_rank ?? [];
+  const superWorkshop = rois.super_workshop ?? [];
+  const superReqsInv = rois.super_reqs_inv ?? [];
+  const superGain = rois.super_gain ?? [];
+
   let modal: ParsedFrameResult['modal'] = null;
+
+  // 0a. Check Super Rebirth Modal
+  const upgHeaderUpper = upgradeHeader.join(' ').toUpperCase();
+  const cardMetaUpper = cardMeta.join(' ').toUpperCase();
+  const cardActionsUpper = cardActions.join(' ').toUpperCase();
+  const upgradeCostUpper = upgradeCost.join(' ').toUpperCase();
+  const isSuperRebirthScreen =
+    (upgHeaderUpper.includes('SUPER') &&
+      (upgHeaderUpper.includes('REBIRTH') ||
+        upgradeCostUpper.includes('SUPER REBIRTH') ||
+        cardActionsUpper.includes('SUPER REBIRTH'))) ||
+    (cardMetaUpper.includes('REQUIREMENTS') &&
+      (cardActionsUpper.includes('SUPER REBIRTH') || cardActionsUpper.includes('NOVA')));
+
+  if (isSuperRebirthScreen) {
+    const workshopJoined = superWorkshop.join(' ').toUpperCase();
+    const workshopMatch =
+      workshopJoined.match(/RANK[:\s]*(\d{1,3})/) ?? workshopJoined.match(/\b(\d{1,3})\b/);
+    const superRebirthRank = workshopMatch ? Number(workshopMatch[1]) : null;
+
+    const reqLines = [...cardMeta, ...superReqsInv];
+    const reqJoined = reqLines.join(' ').toUpperCase();
+    const reqRankMatch = reqJoined.match(/RANK\s*(\d{1,2})/);
+    const requiredRebirthRank = reqRankMatch ? Number(reqRankMatch[1]) : null;
+    const requiredVariant = extractVariantFromLines(reqLines);
+    const requiredRarity = extractRarityFromLines(reqLines);
+
+    const gainJoined = [...superGain, ...cardActions].join(' ').toUpperCase();
+    const novaMatch = gainJoined.match(/[X×]\s*(\d{1,3})/);
+    const novaReward = novaMatch ? Number(novaMatch[1]) : null;
+
+    modal = {
+      kind: 'super_rebirth_modal',
+      superRebirthRank,
+      requiredRebirthRank,
+      requiredVariant,
+      requiredRarity,
+      novaReward,
+    };
+    rawSummary.push(
+      `Super Rebirth: Rank ${superRebirthRank ?? '?'} (Req RB ${requiredRebirthRank ?? '?'}, ${requiredVariant ?? '?'} ${requiredRarity ?? '?'})`
+    );
+  }
+
+  // 0b. Check Rebirth Modal
+  if (!modal) {
+    const rbHeaderUpper = rebirthHeader.join(' ').toUpperCase();
+    const rbPathUpper = rebirthPath.join(' ').toUpperCase();
+    if (rbHeaderUpper.includes('REBIRTH') || /\bPATH\s*[1-6]\b/.test(rbPathUpper)) {
+      const pathMatch = rbPathUpper.match(/PATH\s*([1-6])/);
+      const cycleId = pathMatch ? (`RBC${pathMatch[1]}` as CycleId) : null;
+
+      const rankJoined = [...rebirthRankLines, ...rebirthHeader]
+        .join(' ')
+        .toUpperCase()
+        .replace(/\bRANK\s+([A-Z0-9]{1,2})/g, (_, d: string) =>
+          `RANK ${d.replace(/[ILT]/g, '1').replace(/[OQ]/g, '0')}`
+        );
+      const rankMatch = rankJoined.match(/RANK\s*(\d{1,2})/);
+      const targetRank = rankMatch ? Number(rankMatch[1]) : null;
+
+      if (cycleId !== null || targetRank !== null) {
+        const badges = scan.badges?.rebirthNeed ?? [];
+        const creditsMet =
+          badges[0] === 'met' ? true : badges[0] === 'missing' ? false : null;
+        const slotStates = badges.slice(1, 4);
+
+        modal = {
+          kind: 'rebirth_modal',
+          targetRank,
+          cycleId,
+          creditsMet,
+          slotStates,
+        };
+        rawSummary.push(
+          `Rebirth Screen: ${cycleId ?? '?'} RB ${targetRank ?? '?'}${slotStates.length ? ` [${slotStates.join('/')}]` : ''}`
+        );
+      }
+    }
+  }
 
   // 1. Check Upgrade Modal
   const leftDroid = matchDroidName([...upgradeLeft, ...upgradeLeftMeta]);
@@ -219,7 +332,7 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
   const isUpgradeHeader = parseUpgradeHeaderHit([...upgradeHeader, ...cardActions]);
   const hasUpgradeButton = upgradeCost.join(' ').toUpperCase().includes('UPGRADE');
 
-  if ((isUpgradeHeader || hasUpgradeButton) && (leftDroid || rightDroid)) {
+  if (!modal && (isUpgradeHeader || hasUpgradeButton) && (leftDroid || rightDroid)) {
     const droidId = leftDroid || rightDroid!;
     const fromVariant = extractVariantFromLines([...upgradeLeft, ...upgradeLeftMeta]);
     let toVariant = extractVariantFromLines([...upgradeRight, ...upgradeRightMeta]);
