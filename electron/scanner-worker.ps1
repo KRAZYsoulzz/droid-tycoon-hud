@@ -546,6 +546,14 @@ function Analyze-Bitmap {
         }
         'droid_card' {
             Invoke-RoiMap -Bitmap $Bitmap -Rois $cardRois -Results $results
+            $prefNameBmp = [FastOcrHelper]::CropAnchoredHudBox($Bitmap, [int]($Bitmap.Width * 0.21), [int]($Bitmap.Height * 0.25), [int]($Bitmap.Width * 0.20), [int]($Bitmap.Height * 0.11), 2.4, 'white', 'DROID')
+            if ($null -ne $prefNameBmp) {
+                try {
+                    $results['droid_card_name_prefixed'] = Invoke-OcrBitmap -Bitmap $prefNameBmp
+                } finally {
+                    $prefNameBmp.Dispose()
+                }
+            }
         }
         'upgrade_modal' {
             $rois = @{

@@ -686,6 +686,9 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
   const cardName = rois.droid_card_name ?? [];
   const cardNameRaw = rois.droid_card_name_raw ?? [];
   const cardNameAdaptive = rois.droid_card_name_adaptive ?? [];
+  const cardNamePrefixed = (rois.droid_card_name_prefixed ?? [])
+    .map((l) => l.replace(/\bDROID\b/gi, '').trim())
+    .filter(Boolean);
   const cardTierRaw = rois.droid_card_tier_raw ?? [];
   const cardTierAdaptive = rois.droid_card_tier_adaptive ?? [];
   const cardIncome = rois.droid_card_income ?? [];
@@ -876,6 +879,7 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
       const cleanMetaNameLines = cardMeta.filter((l) => !/[/%+]/.test(l));
       const matchedName =
         matchDroidName(cardName) ||
+        matchDroidName(cardNamePrefixed) ||
         matchDroidName(cardNameRaw) ||
         matchDroidName(cardNameAdaptive) ||
         matchDroidName(cleanMetaNameLines);
