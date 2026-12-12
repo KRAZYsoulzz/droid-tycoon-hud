@@ -21,7 +21,7 @@ import {
 import { GAME_DATA, RARITY_STYLES, VARIANT_ORDER, VARIANT_RANK, VARIANT_STYLES, getNextVariant } from '../data';
 import { getNextRebirthProgress, getUpcomingNeeds } from '../lib/sellAdvisor';
 import type { TrackerState } from '../store/useTrackerStore';
-import type { CycleId, OwnedDroid, SellVerdict, VariantId } from '../types/game';
+import type { AdvisorOptions, CycleId, OwnedDroid, SellVerdict, VariantId } from '../types/game';
 import { RarityBadge, VariantBadge, VerdictBadge } from './Badges';
 
 interface CompactHudProps {
@@ -35,6 +35,7 @@ interface CompactHudProps {
   onToggleAutoScan: () => void;
   onChangeCycle: (cycleId: CycleId) => void;
   onChangeRebirth: (rb: number) => void;
+  onUpdateAdvisorOptions: (patch: Partial<AdvisorOptions>) => void;
   onAddDroid: (droidId: string, variant: VariantId) => void;
   onUpgradeDroid: (uid: string) => void;
   onRemoveDroid: (uid: string) => void;
@@ -57,6 +58,7 @@ export const CompactHud: React.FC<CompactHudProps> = ({
   onToggleAutoScan,
   onChangeCycle,
   onChangeRebirth,
+  onUpdateAdvisorOptions,
   onAddDroid,
   onUpgradeDroid,
   onRemoveDroid,
@@ -73,8 +75,21 @@ export const CompactHud: React.FC<CompactHudProps> = ({
   );
 
   const upcomingNeeds = useMemo(
-    () => getUpcomingNeeds(state.inventory, state.cycleId, state.currentRebirth, state.advisorOptions.lookaheadScope),
-    [state.inventory, state.cycleId, state.currentRebirth, state.advisorOptions.lookaheadScope]
+    () =>
+      getUpcomingNeeds(
+        state.inventory,
+        state.cycleId,
+        state.currentRebirth,
+        state.advisorOptions.lookaheadScope,
+        state.advisorOptions.targetRebirth
+      ),
+    [
+      state.inventory,
+      state.cycleId,
+      state.currentRebirth,
+      state.advisorOptions.lookaheadScope,
+      state.advisorOptions.targetRebirth,
+    ]
   );
 
   const safeToSellItems = useMemo(
@@ -362,6 +377,59 @@ export const CompactHud: React.FC<CompactHudProps> = ({
           </div>
         </div>
       )}
+
+      {/* Compact Sell Advisor Goal Strip */}
+      <div className="flex items-center justify-between gap-2 border-b border-slate-800/80 bg-slate-950/60 px-3 py-1 text-[10px]">
+        <span className="font-bold uppercase tracking-wider text-slate-400">Sell Guard</span>
+        <div className="flex items-center gap-1.5">
+          <button
+            onClick={() =>
+              onUpdateAdvisorOptions({
+                lookaheadScope:
+                  state.advisorOptions.lookaheadScope === 'target' ? 'all' : 'target',
+              })
+            }
+            title="Toggle protecting all rebirths (to 50) vs up to your Goal RB"
+            className={`rounded border px-1.5 py-0.5 font-bold transition ${
+              state.advisorOptions.lookaheadScope === 'target'
+                ? 'border-cyan-400/50 bg-cyan-500/20 text-cyan-200'
+                : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
+            }`}
+          >
+            {state.advisorOptions.lookaheadScope === 'target'
+              ? `Goal: RB ${state.advisorOptions.targetRebirth}`
+              : state.advisorOptions.lookaheadScope === 'next10'
+              ? 'Next 10 RBs'
+              : state.advisorOptions.lookaheadScope === 'next5'
+              ? 'Next 5 RBs'
+              : 'All (to RB 50)'}
+          </button>
+          {state.advisorOptions.lookaheadScope === 'target' && (
+            <div className="flex items-center gap-0.5">
+              <button
+                onClick={() =>
+                  onUpdateAdvisorOptions({
+                    targetRebirth: Math.max(1, state.advisorOptions.targetRebirth - 1),
+                  })
+                }
+                className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-bold text-slate-300 hover:bg-slate-800"
+              >
+                -
+              </button>
+              <button
+                onClick={() =>
+                  onUpdateAdvisorOptions({
+                    targetRebirth: Math.min(50, state.advisorOptions.targetRebirth + 1),
+                  })
+                }
+                className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-bold text-slate-300 hover:bg-slate-800"
+              >
+                +
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
 
       {/* Filter Tabs */}
       <div className="flex items-center justify-between border-b border-slate-800/80 bg-slate-950/50 px-3 py-1.5">

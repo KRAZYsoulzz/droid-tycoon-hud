@@ -21,6 +21,7 @@ export function App() {
     setCycleId,
     setCurrentRebirth,
     addDroid,
+    addDroidFromScan,
     updateDroidVariant,
     stepUpgradeDroid,
     updateDroidLocation,
@@ -48,6 +49,11 @@ export function App() {
   const lastRebirthKeyRef = useRef<string | null>(null);
   const lastSuperKeyRef = useRef<string | null>(null);
   const pendingHudRbRef = useRef<{ value: number; count: number } | null>(null);
+  const pendingHudMetricsRef = useRef<{
+    credits?: { value: string; count: number };
+    chips?: { value: string; count: number };
+    kyber?: { value: string; count: number };
+  }>({});
   const pendingUpgradeRef = useRef<{ droidId: string; fromVariant: VariantId; toVariant: VariantId } | null>(null);
   const scanInFlightRef = useRef(false);
 
@@ -64,8 +70,21 @@ export function App() {
   );
 
   const upcomingNeeds = useMemo(
-    () => getUpcomingNeeds(state.inventory, state.cycleId, state.currentRebirth, state.advisorOptions.lookaheadScope),
-    [state.inventory, state.cycleId, state.currentRebirth, state.advisorOptions.lookaheadScope]
+    () =>
+      getUpcomingNeeds(
+        state.inventory,
+        state.cycleId,
+        state.currentRebirth,
+        state.advisorOptions.lookaheadScope,
+        state.advisorOptions.targetRebirth
+      ),
+    [
+      state.inventory,
+      state.cycleId,
+      state.currentRebirth,
+      state.advisorOptions.lookaheadScope,
+      state.advisorOptions.targetRebirth,
+    ]
   );
 
   const handleToggleMode = useCallback(() => {
@@ -95,17 +114,34 @@ export function App() {
 
       const parsed = parseScannerFrame(res);
 
-      // Update live HUD numbers if found
-      if (
-        parsed.hud.creditsText ||
-        parsed.hud.upgradeChipsText ||
-        parsed.hud.kyberCrystalsText ||
-        parsed.hud.companions.length > 0
-      ) {
+      // Update live HUD numbers if found (require 2 consecutive matching readings on auto-scans)
+      const commitMetric = (
+        key: 'credits' | 'chips' | 'kyber',
+        val: string | undefined
+      ): string | undefined => {
+        if (!val) return undefined;
+        if (isManual) {
+          pendingHudMetricsRef.current[key] = { value: val, count: 2 };
+          return val;
+        }
+        const cur = pendingHudMetricsRef.current[key];
+        if (cur?.value === val) {
+          cur.count += 1;
+          return cur.count >= 2 ? val : undefined;
+        }
+        pendingHudMetricsRef.current[key] = { value: val, count: 1 };
+        return undefined;
+      };
+
+      const confirmedCredits = commitMetric('credits', parsed.hud.creditsText);
+      const confirmedChips = commitMetric('chips', parsed.hud.upgradeChipsText);
+      const confirmedKyber = commitMetric('kyber', parsed.hud.kyberCrystalsText);
+
+      if (confirmedCredits || confirmedChips || confirmedKyber || parsed.hud.companions.length > 0) {
         updateTelemetry({
-          ...(parsed.hud.creditsText ? { creditsText: parsed.hud.creditsText } : {}),
-          ...(parsed.hud.upgradeChipsText ? { upgradeChipsText: parsed.hud.upgradeChipsText } : {}),
-          ...(parsed.hud.kyberCrystalsText ? { kyberCrystalsText: parsed.hud.kyberCrystalsText } : {}),
+          ...(confirmedCredits ? { creditsText: confirmedCredits } : {}),
+          ...(confirmedChips ? { upgradeChipsText: confirmedChips } : {}),
+          ...(confirmedKyber ? { kyberCrystalsText: confirmedKyber } : {}),
           ...(parsed.hud.companions.length > 0 ? { companions: parsed.hud.companions } : {}),
         });
       }
@@ -202,7 +238,7 @@ export function App() {
                 return Boolean(covers?.includes(req.droid) && (VARIANT_RANK[item.variant] ?? 1) >= reqRank);
               });
               if (!alreadyMet) {
-                addDroid(req.droid, req.tier, 'work', 'ocr-rebirth');
+                addDroidFromScan(req.droid, req.tier, 'work', 'ocr-rebirth');
               }
             });
           }
@@ -273,12 +309,14 @@ export function App() {
               (i) => i.droidId === card.droidId && i.variant === card.variant
             );
             if (state.autoApplyCardAdds && !alreadyInBase) {
-              addDroid(card.droidId, card.variant, 'work', 'ocr-card', card.kyberColor);
-              pushDetection({
-                type: 'droid_card',
-                summary: `Added from Card: ${card.droidId} [${card.variant}]`,
-                rawLines: parsed.rawSummary,
-              });
+              const wasAdded = addDroidFromScan(card.droidId, card.variant, 'work', 'ocr-card', card.kyberColor);
+              if (wasAdded) {
+                pushDetection({
+                  type: 'droid_card',
+                  summary: `Added from Card: ${card.droidId} [${card.variant}]`,
+                  rawLines: parsed.rawSummary,
+                });
+              }
             } else if (isManual) {
               pushDetection({
                 type: 'droid_card',
@@ -317,7 +355,7 @@ export function App() {
       }
     },
     [
-      addDroid,
+      addDroidFromScan,
       promoteDroidByNameAndVariant,
       pushAlert,
       pushDetection,
@@ -468,6 +506,7 @@ export function App() {
         }
         onChangeCycle={setCycleId}
         onChangeRebirth={setCurrentRebirth}
+        onUpdateAdvisorOptions={updateAdvisorOptions}
         onAddDroid={(d, v) => addDroid(d, v, 'work', 'manual')}
         onUpgradeDroid={stepUpgradeDroid}
         onRemoveDroid={removeDroid}

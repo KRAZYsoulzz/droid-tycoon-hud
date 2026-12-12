@@ -132,6 +132,7 @@ export function useTrackerStore() {
         return {
           ...initial,
           ...parsed,
+          advisorOptions: { ...DEFAULT_ADVISOR_OPTIONS, ...(parsed.advisorOptions ?? {}) },
           superRebirth: { ...DEFAULT_SUPER_REBIRTH, ...(parsed.superRebirth ?? {}) },
           scanIntervalMs:
             needsPresetMigrate && parsed.scanIntervalMs === 1200
@@ -168,6 +169,7 @@ export function useTrackerStore() {
         setState((prev) => ({
           ...prev,
           ...parsed,
+          advisorOptions: { ...DEFAULT_ADVISOR_OPTIONS, ...prev.advisorOptions, ...(parsed.advisorOptions ?? {}) },
           superRebirth: { ...prev.superRebirth, ...(parsed.superRebirth ?? {}) },
           scanIntervalMs:
             needsPresetMigrate && parsed.scanIntervalMs === 1200
@@ -243,6 +245,52 @@ export function useTrackerStore() {
           scourgedex: nextScourge,
         };
       });
+    },
+    []
+  );
+
+  const addDroidFromScan = useCallback(
+    (
+      droidId: string,
+      variant: VariantId,
+      location: DroidLocation = 'work',
+      source: 'ocr-card' | 'ocr-rebirth' = 'ocr-card',
+      kyberColor?: KyberColor
+    ): boolean => {
+      let added = false;
+      const now = Date.now();
+      setState((s) => {
+        const nextDroidex = mergeDroidex(s.droidex, droidId, variant);
+        const nextScourge =
+          variant === 'SCOURGE' && !s.scourgedex.includes(droidId)
+            ? [...s.scourgedex, droidId]
+            : s.scourgedex;
+        const alreadyExists = s.inventory.some(
+          (i) => i.droidId === droidId && i.variant === variant
+        );
+        if (alreadyExists) {
+          if (nextDroidex === s.droidex && nextScourge === s.scourgedex) return s;
+          return { ...s, droidex: nextDroidex, scourgedex: nextScourge };
+        }
+        added = true;
+        const nextItem: OwnedDroid = {
+          uid: uid(),
+          droidId,
+          variant,
+          kyberColor,
+          location,
+          addedAt: now,
+          updatedAt: now,
+          source,
+        };
+        return {
+          ...s,
+          inventory: [nextItem, ...s.inventory],
+          droidex: nextDroidex,
+          scourgedex: nextScourge,
+        };
+      });
+      return added;
     },
     []
   );
@@ -466,6 +514,7 @@ export function useTrackerStore() {
     setCycleId,
     setCurrentRebirth,
     addDroid,
+    addDroidFromScan,
     updateDroidVariant,
     stepUpgradeDroid,
     updateDroidLocation,

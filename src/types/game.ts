@@ -120,7 +120,8 @@ export interface AdvisorOptions {
   protectIconics: boolean;
   protectCompanions: boolean;
   protectScourge: boolean;
-  lookaheadScope: 'all' | 'next5' | 'next10';
+  lookaheadScope: 'all' | 'target' | 'next5' | 'next10';
+  targetRebirth: number;
 }
 
 export type SellVerdictKind =

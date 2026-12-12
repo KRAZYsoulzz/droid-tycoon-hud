@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { extractVariantFromLines, matchDroidName, parseScannerFrame } from '../ocrParser';
+import { extractFormattedMetric, extractVariantFromLines, matchDroidName, parseScannerFrame } from '../ocrParser';
 
 describe('ocrParser', () => {
   it('fuzzy-matches OCR artifacts for BB-8 and J09-4MN', () => {
@@ -143,5 +143,75 @@ describe('ocrParser', () => {
       },
     });
     expect(hudRb.hud.rebirthLevel).toBe(9);
+  });
+
+  it('rejects noisy numbers in extractFormattedMetric and solves IG, R9, and SEN-TRI via Stat-Fingerprint', () => {
+    expect(extractFormattedMetric(['26060T'])).toBeUndefined();
+    expect(extractFormattedMetric(['550.6iT'])).toBeUndefined();
+    expect(extractFormattedMetric(['1BB'])).toBeUndefined();
+    expect(extractFormattedMetric(['218.83B'])).toBe('218.83B');
+    expect(extractFormattedMetric(['17.73K'])).toBe('17.73K');
+    expect(extractFormattedMetric(['3.13K'])).toBe('3.13K');
+
+    // Dedicated HUD ROIs
+    const hudFrame = parseScannerFrame({
+      ok: true,
+      rois: {
+        hud_credits: ['218.83B'],
+        hud_chips: ['17.73K'],
+        hud_kyber: ['3.13K'],
+      },
+    });
+    expect(hudFrame.hud.creditsText).toBe('218.83B');
+    expect(hudFrame.hud.upgradeChipsText).toBe('17.73K');
+    expect(hudFrame.hud.kyberCrystalsText).toBe('3.13K');
+
+    // IG Galactic Mythic (name dropped by OCR, decimal dot dropped in 25520K/s)
+    const igCard = parseScannerFrame({
+      ok: true,
+      screenKind: 'droid_card',
+      rois: {
+        droid_card_name: [],
+        droid_card_meta: ['MYTHIC', '+300 Max Health', '25520K/s', 'Battle'],
+        droid_card_actions: ['WORK 30/33', 'SELL'],
+      },
+    });
+    expect(igCard.modal?.kind).toBe('droid_card');
+    if (igCard.modal?.kind === 'droid_card') {
+      expect(igCard.modal.droidId).toBe('IG');
+      expect(igCard.modal.variant).toBe('GALACTIC');
+    }
+
+    // R9 Galactic Rare (name dropped by OCR, decimal dot dropped in 129K/s)
+    const r9Card = parseScannerFrame({
+      ok: true,
+      screenKind: 'droid_card',
+      rois: {
+        droid_card_name: [],
+        droid_card_meta: ['RARE', '7 Pickaxe Level', '129K/s', 'Astromech'],
+        droid_card_actions: ['WORK 30/33', 'FUSION 1/3'],
+      },
+    });
+    expect(r9Card.modal?.kind).toBe('droid_card');
+    if (r9Card.modal?.kind === 'droid_card') {
+      expect(r9Card.modal.droidId).toBe('R9');
+      expect(r9Card.modal.variant).toBe('GALACTIC');
+    }
+
+    // SEN-TRI Kyber (44.88K/s resolves KYBER even when glowing tier text failed OCR)
+    const sentriCard = parseScannerFrame({
+      ok: true,
+      screenKind: 'droid_card',
+      rois: {
+        droid_card_name: ['SEN-TRI'],
+        droid_card_meta: ['EPIC', '44.88K/s', 'Worker'],
+        droid_card_actions: ['WORK 30/33'],
+      },
+    });
+    expect(sentriCard.modal?.kind).toBe('droid_card');
+    if (sentriCard.modal?.kind === 'droid_card') {
+      expect(sentriCard.modal.droidId).toBe('SEN-TRI');
+      expect(sentriCard.modal.variant).toBe('KYBER');
+    }
   });
 });

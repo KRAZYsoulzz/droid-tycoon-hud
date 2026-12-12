@@ -22,6 +22,7 @@ export const DEFAULT_ADVISOR_OPTIONS: AdvisorOptions = {
   protectCompanions: true,
   protectScourge: true,
   lookaheadScope: 'all',
+  targetRebirth: 12,
 };
 
 function variantRank(v: VariantId): number {
@@ -32,8 +33,17 @@ function getCycle(cycleId: CycleId): RebirthCycle {
   return GAME_DATA.cycles.find((c) => c.id === cycleId) ?? GAME_DATA.cycles[0];
 }
 
-function getRemainingSteps(cycle: RebirthCycle, currentRebirth: number, scope: AdvisorOptions['lookaheadScope']) {
+function getRemainingSteps(
+  cycle: RebirthCycle,
+  currentRebirth: number,
+  scope: AdvisorOptions['lookaheadScope'],
+  targetRebirth?: number
+) {
   const remaining = cycle.steps.filter((s) => s.to > currentRebirth);
+  if (scope === 'target' && typeof targetRebirth === 'number') {
+    const cap = Math.max(currentRebirth + 1, Math.min(50, targetRebirth));
+    return remaining.filter((s) => s.to <= cap);
+  }
   if (scope === 'next5') return remaining.slice(0, 5);
   if (scope === 'next10') return remaining.slice(0, 10);
   return remaining;
@@ -137,7 +147,12 @@ export function evaluateInventory(
   superRebirth?: SuperRebirthGoal | null
 ): Record<string, SellVerdict> {
   const cycle = getCycle(cycleId);
-  const remainingSteps = getRemainingSteps(cycle, currentRebirth, options.lookaheadScope);
+  const remainingSteps = getRemainingSteps(
+    cycle,
+    currentRebirth,
+    options.lookaheadScope,
+    options.targetRebirth
+  );
   const verdicts: Record<string, SellVerdict> = {};
 
   // 1. Aggregate max variant & RB timeline needed per droidId across remaining steps
@@ -419,9 +434,13 @@ export function evaluateInventory(
       }
 
       // Otherwise: Safe to Sell!
+      const scopeDesc =
+        options.lookaheadScope === 'target'
+          ? `up to RB ${Math.max(currentRebirth + 1, options.targetRebirth)}`
+          : `${remainingSteps.length} checked`;
       const dupNote = directNeed
         ? `Higher copy already covers RB ${directNeed.firstRb}–${directNeed.maxTierRb}`
-        : `Not needed in remaining ${cycleId} rebirths (${remainingSteps.length} checked)`;
+        : `Not needed in ${cycleId} (${scopeDesc})`;
 
       verdicts[item.uid] = {
         uid: item.uid,
@@ -483,10 +502,11 @@ export function getUpcomingNeeds(
   inventory: OwnedDroid[],
   cycleId: CycleId,
   currentRebirth: number,
-  scope: AdvisorOptions['lookaheadScope'] = 'all'
+  scope: AdvisorOptions['lookaheadScope'] = 'all',
+  targetRebirth?: number
 ): UpcomingNeed[] {
   const cycle = getCycle(cycleId);
-  const steps = getRemainingSteps(cycle, currentRebirth, scope);
+  const steps = getRemainingSteps(cycle, currentRebirth, scope, targetRebirth);
 
   const map = new Map<
     string,

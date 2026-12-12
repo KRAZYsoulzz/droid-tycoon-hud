@@ -170,8 +170,21 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
   );
 
   const upcomingNeeds = useMemo(
-    () => getUpcomingNeeds(state.inventory, state.cycleId, state.currentRebirth, state.advisorOptions.lookaheadScope),
-    [state.inventory, state.cycleId, state.currentRebirth, state.advisorOptions.lookaheadScope]
+    () =>
+      getUpcomingNeeds(
+        state.inventory,
+        state.cycleId,
+        state.currentRebirth,
+        state.advisorOptions.lookaheadScope,
+        state.advisorOptions.targetRebirth
+      ),
+    [
+      state.inventory,
+      state.cycleId,
+      state.currentRebirth,
+      state.advisorOptions.lookaheadScope,
+      state.advisorOptions.targetRebirth,
+    ]
   );
 
   const currentCycle = useMemo(
@@ -626,23 +639,77 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
                 <div className="text-[11px] text-slate-400">
                   Automatically holds any droid needed at a <strong>higher rarity/variant</strong> later in your selected Rebirth Path ({state.cycleId}), plus fusion ingredients.
                 </div>
-                <div>
-                  <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
-                    Future Rebirth Lookahead
-                  </label>
-                  <select
-                    value={state.advisorOptions.lookaheadScope}
-                    onChange={(e) =>
-                      onUpdateAdvisorOptions({
-                        lookaheadScope: e.target.value as AdvisorOptions['lookaheadScope'],
-                      })
-                    }
-                    className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-slate-100"
-                  >
-                    <option value="all">All Remaining Rebirths (to RB 50)</option>
-                    <option value="next10">Next 10 Rebirths</option>
-                    <option value="next5">Next 5 Rebirths</option>
-                  </select>
+                <div className="space-y-2">
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
+                      Future Rebirth Lookahead
+                    </label>
+                    <select
+                      value={state.advisorOptions.lookaheadScope}
+                      onChange={(e) =>
+                        onUpdateAdvisorOptions({
+                          lookaheadScope: e.target.value as AdvisorOptions['lookaheadScope'],
+                        })
+                      }
+                      className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-slate-100"
+                    >
+                      <option value="all">All Remaining Rebirths (to RB 50)</option>
+                      <option value="target">Up to Target Rebirth (Goal RB)</option>
+                      <option value="next10">Next 10 Rebirths</option>
+                      <option value="next5">Next 5 Rebirths</option>
+                    </select>
+                  </div>
+
+                  {state.advisorOptions.lookaheadScope === 'target' && (
+                    <div className="flex items-center justify-between gap-2 rounded-lg border border-cyan-500/30 bg-cyan-950/20 px-2.5 py-1.5">
+                      <span className="text-[11px] font-bold text-cyan-200">Goal RB:</span>
+                      <div className="flex items-center gap-1">
+                        <button
+                          onClick={() =>
+                            onUpdateAdvisorOptions({
+                              targetRebirth: Math.max(1, state.advisorOptions.targetRebirth - 1),
+                            })
+                          }
+                          className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-xs font-bold text-slate-200 hover:bg-slate-800"
+                        >
+                          -
+                        </button>
+                        <input
+                          type="number"
+                          min={1}
+                          max={50}
+                          value={state.advisorOptions.targetRebirth}
+                          onChange={(e) =>
+                            onUpdateAdvisorOptions({
+                              targetRebirth: Math.max(1, Math.min(50, Number(e.target.value) || 1)),
+                            })
+                          }
+                          className="w-11 rounded border border-slate-700 bg-slate-900 px-1 py-0.5 text-center text-xs font-bold text-amber-300 outline-none"
+                        />
+                        <button
+                          onClick={() =>
+                            onUpdateAdvisorOptions({
+                              targetRebirth: Math.min(50, state.advisorOptions.targetRebirth + 1),
+                            })
+                          }
+                          className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-xs font-bold text-slate-200 hover:bg-slate-800"
+                        >
+                          +
+                        </button>
+                      </div>
+                      <button
+                        onClick={() =>
+                          onUpdateAdvisorOptions({
+                            lookaheadScope: 'target',
+                            targetRebirth: state.superRebirth.requiredRebirthRank,
+                          })
+                        }
+                        className="rounded border border-purple-400/40 bg-purple-500/20 px-2 py-0.5 text-[10px] font-bold text-purple-200 hover:bg-purple-500/35"
+                      >
+                        Use SRB Req (RB {state.superRebirth.requiredRebirthRank})
+                      </button>
+                    </div>
+                  )}
                 </div>
                 {(
                   [

@@ -107,4 +107,35 @@ describe('sellAdvisor', () => {
     expect(verdicts['leg1'].kind).toBe('KEEP_SUPER_REBIRTH');
     expect(verdicts['leg2'].kind).toBe('SAFE_TO_SELL');
   });
+
+  it('respects lookaheadScope target + targetRebirth so droids only needed past Goal RB are SAFE_TO_SELL', () => {
+    // Find a non-Iconic droid needed in RBC6 ONLY at RB >= 25 (not in RB 10..12 and not a fusion ingredient for RB 10..12)
+    const rbc6 = GAME_DATA.cycles[5];
+    const earlyDroids = new Set(
+      rbc6.steps.filter((s) => s.to > 9 && s.to <= 12).flatMap((s) => s.reqs.map((r) => r.droid))
+    );
+    const lateOnlyDroid = rbc6.steps
+      .filter((s) => s.to >= 25)
+      .flatMap((s) => s.reqs.map((r) => r.droid))
+      .find(
+        (id) =>
+          !earlyDroids.has(id) &&
+          GAME_DATA.droids[id]?.rarity !== 'ICONIC' &&
+          !Object.entries(GAME_DATA.fusionRecipes).some(
+            ([target, ings]) => earlyDroids.has(target) && ings.includes(id)
+          )
+      )!;
+
+    const inv = [
+      mkDroid('early', 'GROUNDMECH', 'GOLD'), // needed in RB 10 & RB 12 on RBC6
+      mkDroid('late', lateOnlyDroid, 'GOLD'), // only needed RB >= 25
+    ];
+    const verdicts = evaluateInventory(inv, 'RBC6', 9, {
+      ...DEFAULT_ADVISOR_OPTIONS,
+      lookaheadScope: 'target',
+      targetRebirth: 12,
+    });
+    expect(verdicts['early'].kind).not.toBe('SAFE_TO_SELL');
+    expect(verdicts['late'].kind).toBe('SAFE_TO_SELL');
+  });
 });

@@ -41,18 +41,33 @@ public static class FastOcrHelper {
                 return hits;
             };
 
-            int cardYellow = countBox(0.48, 0.21, 0.77, 0.72, (r, g, b) => r > 205 && g > 155 && b < 45);
-            int cardDark   = countBox(0.42, 0.15, 0.80, 0.82, (r, g, b) => r < 25 && g < 25 && b < 25);
-            if (cardYellow >= 80 && cardDark >= 100) return "droid_card";
-
             int upgYellow  = countBox(0.37, 0.75, 0.58, 0.82, (r, g, b) => r > 215 && g > 195 && b < 40);
             if (upgYellow >= 150) return "upgrade_modal";
 
             int rbGreen    = countBox(0.05, 0.26, 0.95, 0.51, (r, g, b) => g > 190 && r < 60 && b < 110);
             if (rbGreen >= 45) return "rebirth_modal";
 
+            int cardDark   = countBox(0.14, 0.16, 0.80, 0.82, (r, g, b) => r < 28 && g < 28 && b < 28);
+            int cardYellow = countBox(0.45, 0.18, 0.80, 0.78, (r, g, b) => r > 195 && g > 145 && b < 55);
+            int cardActionBtns = countBox(0.45, 0.18, 0.80, 0.78, (r, g, b) =>
+                (r > 195 && g < 80 && b < 80) || (g > 175 && b > 165 && r < 95) || (g > 175 && r < 85 && b < 110)
+            );
+            int cardCyan   = countBox(0.10, 0.06, 0.84, 0.92, (r, g, b) => b > 170 && g > 170 && r < 95);
+            int cardCloseGray = countBox(0.54, 0.74, 0.78, 0.86, (r, g, b) =>
+                Math.Abs(r - g) < 14 && Math.Abs(g - b) < 14 && r > 120 && r < 215
+            );
             int srbDark    = countBox(0.05, 0.10, 0.95, 0.90, (r, g, b) => r < 30 && g < 20 && b < 45);
-            if (srbDark >= 240 && cardYellow < 40 && upgYellow < 40 && rbGreen < 30) return "super_rebirth_modal";
+            int srbPurple  = countBox(0.02, 0.02, 0.98, 0.12, (r, g, b) => r > 60 && b > 120 && g < 70);
+
+            if (srbDark >= 240 && srbPurple >= 3 && cardYellow < 20 && cardActionBtns < 25 && cardCloseGray < 35) {
+                return "super_rebirth_modal";
+            }
+
+            if (cardDark >= 75 && (cardYellow >= 20 || cardActionBtns >= 25 || cardCyan >= 6 || cardCloseGray >= 35)) {
+                return "droid_card";
+            }
+
+            if (srbDark >= 240) return "super_rebirth_modal";
 
             return "hud";
         } finally {
@@ -166,8 +181,12 @@ public static class FastOcrHelper {
     }
 
     public static Bitmap BuildHudRebirthCrop(Bitmap src) {
-        int x0 = (int)(src.Width * 0.13), x1 = (int)(src.Width * 0.21);
-        int y0 = (int)(src.Height * 0.84), y1 = (int)(src.Height * 0.905);
+        return BuildHudRebirthCrop(src, false);
+    }
+
+    public static Bitmap BuildHudRebirthCrop(Bitmap src, bool rawMode) {
+        int x0 = (int)(src.Width * 0.10), x1 = (int)(src.Width * 0.24);
+        int y0 = (int)(src.Height * 0.82), y1 = (int)(src.Height * 0.92);
         int w = Math.Max(1, x1 - x0), h = Math.Max(1, y1 - y0);
         int[] colCounts = new int[w];
         int minY = h, maxY = 0;
@@ -182,7 +201,7 @@ public static class FastOcrHelper {
                 for (int x = 0; x < w; x++) {
                     int i = ro + x * 3;
                     byte b = buf[i], g = buf[i + 1], r = buf[i + 2];
-                    if (g > 165 && (g - r) > 65 && (g - b) > 45) {
+                    if (g > 160 && (g - r) > 60 && (g - b) > 40) {
                         colCounts[x]++;
                         if (y < minY) minY = y;
                         if (y > maxY) maxY = y;
@@ -199,7 +218,7 @@ public static class FastOcrHelper {
             if (colCounts[x] >= 2) {
                 if (iconStart == -1) iconStart = x;
                 iconEnd = x;
-            } else if (iconStart != -1 && (x - iconStart) >= (maxY - minY) * 0.65) {
+            } else if (iconStart != -1 && (x - iconStart) >= (maxY - minY) * 0.6) {
                 break;
             }
         }
@@ -216,11 +235,11 @@ public static class FastOcrHelper {
         }
         if (dStart == -1) return null;
 
-        int sx = Math.Max(0, x0 + Math.Max(iconEnd + 1, dStart - 1));
-        int sy = Math.Max(0, y0 + minY - 1);
-        int sw = Math.Min(src.Width - sx, Math.Max(8, (dEnd - dStart) + 3));
-        int sh = Math.Min(src.Height - sy, Math.Max(10, (maxY - minY) + 3));
-        double scale = Math.Max(2.0, 52.0 / sh);
+        int sx = Math.Max(0, x0 + Math.Max(iconEnd + 1, dStart - 2));
+        int sy = Math.Max(0, y0 + minY - 2);
+        int sw = Math.Min(src.Width - sx, Math.Max(8, (dEnd - dStart) + 5));
+        int sh = Math.Min(src.Height - sy, Math.Max(10, (maxY - minY) + 4));
+        double scale = Math.Max(2.0, 56.0 / sh);
         int dw = (int)Math.Round(sw * scale), dh = (int)Math.Round(sh * scale);
 
         var crop = new Bitmap(dw, dh, PixelFormat.Format24bppRgb);
@@ -228,25 +247,27 @@ public static class FastOcrHelper {
             g.InterpolationMode = InterpolationMode.HighQualityBicubic;
             g.DrawImage(src, new Rectangle(0, 0, dw, dh), new Rectangle(sx, sy, sw, sh), GraphicsUnit.Pixel);
         }
-        var cRect = new Rectangle(0, 0, dw, dh);
-        var cbd = crop.LockBits(cRect, ImageLockMode.ReadWrite, PixelFormat.Format24bppRgb);
-        try {
-            int st = cbd.Stride;
-            byte[] buf = new byte[st * dh];
-            Marshal.Copy(cbd.Scan0, buf, 0, buf.Length);
-            for (int y = 0; y < dh; y++) {
-                int ro = y * st;
-                for (int x = 0; x < dw; x++) {
-                    int i = ro + x * 3;
-                    byte b = buf[i], gv = buf[i + 1], r = buf[i + 2];
-                    bool isText = (gv >= 185 && (gv - r) >= 55 && (gv - b) >= 35);
-                    byte v = isText ? (byte)0 : (byte)255;
-                    buf[i] = v; buf[i + 1] = v; buf[i + 2] = v;
+        if (!rawMode) {
+            var cRect = new Rectangle(0, 0, dw, dh);
+            var cbd = crop.LockBits(cRect, ImageLockMode.ReadWrite, PixelFormat.Format24bppRgb);
+            try {
+                int st = cbd.Stride;
+                byte[] buf = new byte[st * dh];
+                Marshal.Copy(cbd.Scan0, buf, 0, buf.Length);
+                for (int y = 0; y < dh; y++) {
+                    int ro = y * st;
+                    for (int x = 0; x < dw; x++) {
+                        int i = ro + x * 3;
+                        int b = buf[i], gv = buf[i + 1], r = buf[i + 2];
+                        int v = (gv >= 170 && gv > r + 25) ? Math.Max(0, 255 - (gv - 120) * 2) : 255;
+                        byte bv = (byte)Math.Max(0, Math.Min(255, v));
+                        buf[i] = bv; buf[i + 1] = bv; buf[i + 2] = bv;
+                    }
                 }
+                Marshal.Copy(buf, 0, cbd.Scan0, buf.Length);
+            } finally {
+                crop.UnlockBits(cbd);
             }
-            Marshal.Copy(buf, 0, cbd.Scan0, buf.Length);
-        } finally {
-            crop.UnlockBits(cbd);
         }
 
         int pad = 20;
@@ -255,9 +276,9 @@ public static class FastOcrHelper {
         using (var g = Graphics.FromImage(canvas)) {
             g.Clear(Color.White);
             using (var font = new Font("Segoe UI", (float)(dh * 0.72), FontStyle.Bold, GraphicsUnit.Pixel)) {
-                g.DrawString("RANK", font, Brushes.Black, 14, pad - (float)(dh * 0.08));
+                g.DrawString("RANK", font, Brushes.Black, 12, pad - (float)(dh * 0.08));
             }
-            g.DrawImage(crop, prefixW - 10, pad);
+            g.DrawImage(crop, prefixW - 14, pad);
         }
         crop.Dispose();
         return canvas;
@@ -386,8 +407,8 @@ function Analyze-Bitmap {
     switch ($screenKind) {
         'droid_card' {
             $rois = @{
-                droid_card_name          = @{ rx = 0.10; ry = 0.22; rw = 0.35; rh = 0.18; scale = 2.2; filter = 'white_on_black_inv' }
-                droid_card_name_raw      = @{ rx = 0.10; ry = 0.22; rw = 0.35; rh = 0.18; scale = 2.0; filter = 'none' }
+                droid_card_name          = @{ rx = 0.06; ry = 0.22; rw = 0.39; rh = 0.18; scale = 2.2; filter = 'white_on_black_inv' }
+                droid_card_name_raw      = @{ rx = 0.06; ry = 0.22; rw = 0.39; rh = 0.18; scale = 2.0; filter = 'none' }
                 droid_card_tier_raw      = @{ rx = 0.10; ry = 0.31; rw = 0.35; rh = 0.14; scale = 2.4; filter = 'none' }
                 droid_card_tier_adaptive = @{ rx = 0.10; ry = 0.31; rw = 0.35; rh = 0.14; scale = 2.5; filter = 'adaptive_bright_inv' }
                 droid_card_meta          = @{ rx = 0.10; ry = 0.32; rw = 0.35; rh = 0.36; scale = 2.0; filter = 'none' }
@@ -428,17 +449,27 @@ function Analyze-Bitmap {
         }
         default {
             $rois = @{
-                hud_numbers      = @{ rx = 0.00; ry = 0.77; rw = 0.30; rh = 0.16; scale = 2.4; filter = 'white_on_black_inv' }
-                hud_bottom_left  = @{ rx = 0.00; ry = 0.77; rw = 0.38; rh = 0.23; scale = 2.0; filter = 'none' }
+                hud_credits      = @{ rx = 0.035; ry = 0.805; rw = 0.110; rh = 0.065; scale = 2.8; filter = 'white_on_black_inv' }
+                hud_chips        = @{ rx = 0.140; ry = 0.805; rw = 0.078; rh = 0.055; scale = 3.2; filter = 'white_soft_inv' }
+                hud_kyber        = @{ rx = 0.205; ry = 0.805; rw = 0.075; rh = 0.055; scale = 3.2; filter = 'white_soft_inv' }
+                hud_bottom_left  = @{ rx = 0.00; ry = 0.90; rw = 0.38; rh = 0.10; scale = 1.8; filter = 'none' }
                 sandcrawler_feed = @{ rx = 0.00; ry = 0.31; rw = 0.36; rh = 0.19; scale = 2.0; filter = 'none' }
             }
             Invoke-RoiMap -Bitmap $Bitmap -Rois $rois -Results $results
-            $rbCrop = [FastOcrHelper]::BuildHudRebirthCrop($Bitmap)
+            $rbCrop = [FastOcrHelper]::BuildHudRebirthCrop($Bitmap, $false)
             if ($null -ne $rbCrop) {
                 try {
                     $results['hud_rebirth'] = Invoke-OcrBitmap -Bitmap $rbCrop
                 } finally {
                     $rbCrop.Dispose()
+                }
+            }
+            $rbCropRaw = [FastOcrHelper]::BuildHudRebirthCrop($Bitmap, $true)
+            if ($null -ne $rbCropRaw) {
+                try {
+                    $results['hud_rebirth_raw'] = Invoke-OcrBitmap -Bitmap $rbCropRaw
+                } finally {
+                    $rbCropRaw.Dispose()
                 }
             }
         }
