@@ -1,0 +1,363 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { CommandDeck, type DeckTab } from './components/CommandDeck';
+import { CompactHud } from './components/CompactHud';
+import { getNextVariant } from './data';
+import { parseScannerFrame, type OcrScanOutput } from './lib/ocrParser';
+import { evaluateInventory, getUpcomingNeeds } from './lib/sellAdvisor';
+import { useTrackerStore } from './store/useTrackerStore';
+import type { VariantId } from './types/game';
+
+function getInitialMode(): 'hud' | 'deck' {
+  if (typeof window !== 'undefined') {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('mode') === 'deck') return 'deck';
+  }
+  return 'hud';
+}
+
+export function App() {
+  const {
+    state,
+    setCycleId,
+    setCurrentRebirth,
+    addDroid,
+    updateDroidVariant,
+    stepUpgradeDroid,
+    updateDroidLocation,
+    removeDroid,
+    promoteDroidByNameAndVariant,
+    toggleDroidexVariant,
+    updateAdvisorOptions,
+    updateTelemetry,
+    pushAlert,
+    pushDetection,
+    setScannerConfig,
+    loadDemoBase,
+    clearInventory,
+  } = useTrackerStore();
+
+  const [mode, setMode] = useState<'hud' | 'deck'>(getInitialMode);
+  const [deckTab, setDeckTab] = useState<DeckTab>('inventory');
+  const [isClickThrough, setIsClickThrough] = useState(false);
+  const [isScanning, setIsScanning] = useState(false);
+  const [monitors, setMonitors] = useState<Array<{ index: number; label: string }>>([]);
+
+  const lastCardKeyRef = useRef<string | null>(null);
+  const pendingUpgradeRef = useRef<{ droidId: string; fromVariant: VariantId; toVariant: VariantId } | null>(null);
+  const scanInFlightRef = useRef(false);
+
+  const verdicts = useMemo(
+    () =>
+      evaluateInventory(
+        state.inventory,
+        state.cycleId,
+        state.currentRebirth,
+        state.advisorOptions
+      ),
+    [state.inventory, state.cycleId, state.currentRebirth, state.advisorOptions]
+  );
+
+  const upcomingNeeds = useMemo(
+    () => getUpcomingNeeds(state.inventory, state.cycleId, state.currentRebirth, state.advisorOptions.lookaheadScope),
+    [state.inventory, state.cycleId, state.currentRebirth, state.advisorOptions.lookaheadScope]
+  );
+
+  const handleToggleMode = useCallback(() => {
+    setMode((prev) => {
+      const next = prev === 'hud' ? 'deck' : 'hud';
+      window.droidHud?.setMode(next);
+      return next;
+    });
+  }, []);
+
+  const handleToggleClickThrough = useCallback(() => {
+    setIsClickThrough((prev) => {
+      const next = !prev;
+      window.droidHud?.setClickThrough(next);
+      return next;
+    });
+  }, []);
+
+  const processScanResult = useCallback(
+    (res: OcrScanOutput, isManual: boolean) => {
+      if (!res.ok) {
+        if (isManual && res.error) {
+          pushDetection({ type: 'error', summary: `Scan failed: ${res.error}` });
+        }
+        return;
+      }
+
+      const parsed = parseScannerFrame(res);
+
+      // Update live HUD numbers if found
+      if (parsed.hud.creditsText || parsed.hud.upgradeChipsText || parsed.hud.companions.length > 0) {
+        updateTelemetry({
+          ...(parsed.hud.creditsText ? { creditsText: parsed.hud.creditsText } : {}),
+          ...(parsed.hud.upgradeChipsText ? { upgradeChipsText: parsed.hud.upgradeChipsText } : {}),
+          ...(parsed.hud.kyberCrystalsText ? { kyberCrystalsText: parsed.hud.kyberCrystalsText } : {}),
+          ...(parsed.hud.companions.length > 0 ? { companions: parsed.hud.companions } : {}),
+        });
+      }
+
+      // Sandcrawler spawn alerts
+      for (const spawn of parsed.sandcrawlerSpawns) {
+        const isNeeded = upcomingNeeds.some((n) => n.status !== 'READY');
+        pushAlert({
+          variant: spawn.variant,
+          rarity: spawn.rarity,
+          rawText: spawn.rawText,
+          isNeeded,
+        });
+        pushDetection({
+          type: 'sandcrawler',
+          summary: `Sandcrawler Spawn: ${spawn.variant}${spawn.rarity ? ` (${spawn.rarity})` : ''}`,
+          rawLines: [spawn.rawText],
+        });
+      }
+
+      // Modal handling
+      if (parsed.modal?.kind === 'upgrade_modal') {
+        lastCardKeyRef.current = null;
+        const { droidId, fromVariant, toVariant, chipCost } = parsed.modal;
+        const existing = state.inventory.find((i) => i.droidId === droidId);
+        const resolvedFrom = fromVariant ?? existing?.variant ?? 'BASE';
+        const resolvedTo = toVariant ?? getNextVariant(resolvedFrom) ?? 'GOLD';
+
+        pendingUpgradeRef.current = {
+          droidId,
+          fromVariant: resolvedFrom,
+          toVariant: resolvedTo,
+        };
+
+        pushDetection({
+          type: 'upgrade_modal',
+          summary: `Upgrade Screen: ${droidId} (${resolvedFrom} -> ${resolvedTo}${chipCost ? `, ${chipCost} chips` : ''})`,
+          rawLines: parsed.rawSummary,
+        });
+      } else {
+        // If upgrade modal just closed, promote droid if autoApplyUpgrades is enabled
+        if (pendingUpgradeRef.current && state.autoApplyUpgrades) {
+          const pending = pendingUpgradeRef.current;
+          promoteDroidByNameAndVariant(pending.droidId, pending.fromVariant, pending.toVariant);
+          pushDetection({
+            type: 'upgrade_modal',
+            summary: `Auto-Promoted: ${pending.droidId} -> ${pending.toVariant}`,
+          });
+        }
+        pendingUpgradeRef.current = null;
+
+        if (parsed.modal?.kind === 'droid_card') {
+          const card = parsed.modal;
+          const cardKey = `${card.droidId}:${card.variant}`;
+
+          if (typeof card.workUsed === 'number' && typeof card.workMax === 'number') {
+            updateTelemetry({ workSlotsUsed: card.workUsed, workSlotsMax: card.workMax });
+          }
+          if (typeof card.loungeUsed === 'number' && typeof card.loungeMax === 'number') {
+            updateTelemetry({ loungeSlotsUsed: card.loungeUsed, loungeSlotsMax: card.loungeMax });
+          }
+
+          if (cardKey !== lastCardKeyRef.current || isManual) {
+            lastCardKeyRef.current = cardKey;
+            const alreadyInBase = state.inventory.some(
+              (i) => i.droidId === card.droidId && i.variant === card.variant
+            );
+            if (state.autoApplyCardAdds && !alreadyInBase) {
+              addDroid(card.droidId, card.variant, 'work', 'ocr-card');
+              pushDetection({
+                type: 'droid_card',
+                summary: `Added from Card: ${card.droidId} [${card.variant}]`,
+                rawLines: parsed.rawSummary,
+              });
+            } else if (isManual) {
+              pushDetection({
+                type: 'droid_card',
+                summary: `Detected Card: ${card.droidId} [${card.variant}]`,
+                rawLines: parsed.rawSummary,
+              });
+            }
+          }
+        } else {
+          lastCardKeyRef.current = null;
+          if (parsed.modal?.kind === 'sell_modal') {
+            const sold = parsed.modal;
+            const match = state.inventory.find(
+              (i) => i.droidId === sold.droidId && (!sold.variant || i.variant === sold.variant)
+            );
+            if (match) {
+              removeDroid(match.uid);
+              pushDetection({
+                type: 'sell_modal',
+                summary: `Removed Sold Droid: ${sold.droidId}`,
+                rawLines: parsed.rawSummary,
+              });
+            }
+          } else if (isManual && parsed.rawSummary.length === 0) {
+            pushDetection({
+              type: 'hud',
+              summary: `Scanned (${res.elapsedMs ?? 0}ms) \u2022 No active Droid Card or Modal found`,
+            });
+          } else if (isManual && parsed.rawSummary.length > 0) {
+            pushDetection({
+              type: 'hud',
+              summary: parsed.rawSummary.join(' \u2022 '),
+            });
+          }
+        }
+      }
+    },
+    [
+      addDroid,
+      promoteDroidByNameAndVariant,
+      pushAlert,
+      pushDetection,
+      removeDroid,
+      state.autoApplyCardAdds,
+      state.autoApplyUpgrades,
+      state.inventory,
+      upcomingNeeds,
+      updateTelemetry,
+    ]
+  );
+
+  const runLiveScan = useCallback(
+    async (isManual = false) => {
+      if (!window.droidHud?.scanScreen) {
+        if (isManual) {
+          pushDetection({
+            type: 'hud',
+            summary: 'Live Screen Watcher requires the Electron desktop overlay (npm run electron).',
+          });
+        }
+        return;
+      }
+      if (scanInFlightRef.current) return;
+      scanInFlightRef.current = true;
+      setIsScanning(true);
+      try {
+        const res = await window.droidHud.scanScreen(state.selectedMonitor);
+        processScanResult(res, isManual);
+      } finally {
+        scanInFlightRef.current = false;
+        setIsScanning(false);
+      }
+    },
+    [processScanResult, pushDetection, state.selectedMonitor]
+  );
+
+  const handleTestScreenshot = useCallback(async () => {
+    if (!window.droidHud?.pickScreenshot || !window.droidHud?.scanFile) {
+      pushDetection({
+        type: 'error',
+        summary: 'File screenshot test requires running inside Electron.',
+      });
+      return;
+    }
+    const filePath = await window.droidHud.pickScreenshot();
+    if (!filePath) return;
+    setIsScanning(true);
+    try {
+      const res = await window.droidHud.scanFile(filePath);
+      processScanResult(res, true);
+    } finally {
+      setIsScanning(false);
+    }
+  }, [processScanResult, pushDetection]);
+
+  // Electron IPC listeners & monitor list
+  useEffect(() => {
+    const bridge = window.droidHud;
+    if (!bridge) return;
+    bridge.getMonitors?.().then((m) => setMonitors(m));
+
+    const offClick = bridge.onClickThroughChanged((val) => setIsClickThrough(val));
+    const offScan = bridge.onTriggerScan(() => runLiveScan(true));
+    const offMode = bridge.onToggleMode(() => handleToggleMode());
+
+    return () => {
+      offClick?.();
+      offScan?.();
+      offMode?.();
+    };
+  }, [handleToggleMode, runLiveScan]);
+
+  // Auto-scan interval
+  useEffect(() => {
+    if (!state.autoScanEnabled) return;
+    const timer = setInterval(() => {
+      runLiveScan(false);
+    }, Math.max(500, state.scanIntervalMs));
+    return () => clearInterval(timer);
+  }, [runLiveScan, state.autoScanEnabled, state.scanIntervalMs]);
+
+  const handleSellAllSafe = useCallback(
+    (uids: string[]) => {
+      for (const uid of uids) {
+        removeDroid(uid);
+      }
+    },
+    [removeDroid]
+  );
+
+  if (mode === 'deck') {
+    return (
+      <div className="h-screen w-screen p-2">
+        <CommandDeck
+          state={state}
+          verdicts={verdicts}
+          activeTab={deckTab}
+          isScanning={isScanning}
+          monitors={monitors}
+          onTabChange={setDeckTab}
+          onToggleMode={handleToggleMode}
+          onMinimize={() => window.droidHud?.minimize()}
+          onClose={() => window.droidHud?.close()}
+          onChangeCycle={setCycleId}
+          onChangeRebirth={setCurrentRebirth}
+          onAddDroid={(d, v, loc) => addDroid(d, v, loc, 'manual')}
+          onUpdateVariant={(uid, v) => updateDroidVariant(uid, v, 'manual')}
+          onUpdateLocation={updateDroidLocation}
+          onUpgradeDroid={stepUpgradeDroid}
+          onRemoveDroid={removeDroid}
+          onSellAllSafe={handleSellAllSafe}
+          onToggleDroidex={toggleDroidexVariant}
+          onUpdateAdvisorOptions={updateAdvisorOptions}
+          onScanNow={() => runLiveScan(true)}
+          onTestScreenshot={handleTestScreenshot}
+          onToggleAutoScan={() =>
+            setScannerConfig({ autoScanEnabled: !state.autoScanEnabled })
+          }
+          onSetScannerConfig={setScannerConfig}
+          onLoadDemo={loadDemoBase}
+          onClearInventory={clearInventory}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div className="h-screen w-screen p-1.5">
+      <CompactHud
+        state={state}
+        verdicts={verdicts}
+        isClickThrough={isClickThrough}
+        isScanning={isScanning}
+        onToggleMode={handleToggleMode}
+        onToggleClickThrough={handleToggleClickThrough}
+        onScanNow={() => runLiveScan(true)}
+        onToggleAutoScan={() =>
+          setScannerConfig({ autoScanEnabled: !state.autoScanEnabled })
+        }
+        onChangeCycle={setCycleId}
+        onChangeRebirth={setCurrentRebirth}
+        onAddDroid={(d, v) => addDroid(d, v, 'work', 'manual')}
+        onUpgradeDroid={stepUpgradeDroid}
+        onRemoveDroid={removeDroid}
+        onMinimize={() => window.droidHud?.minimize()}
+        onClose={() => window.droidHud?.close()}
+      />
+    </div>
+  );
+}
+
+export default App;

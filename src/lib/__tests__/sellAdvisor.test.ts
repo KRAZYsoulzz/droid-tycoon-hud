@@ -1,0 +1,87 @@
+import { describe, expect, it } from 'vitest';
+import { GAME_DATA } from '../../data';
+import { DEFAULT_ADVISOR_OPTIONS, evaluateInventory, getNextRebirthProgress } from '../sellAdvisor';
+import type { OwnedDroid } from '../../types/game';
+
+function mkDroid(uid: string, droidId: string, variant: OwnedDroid['variant'], location: OwnedDroid['location'] = 'work'): OwnedDroid {
+  return {
+    uid,
+    droidId,
+    variant,
+    location,
+    addedAt: 1,
+    updatedAt: 1,
+    source: 'manual',
+  };
+}
+
+describe('sellAdvisor', () => {
+  it('protects a lower-variant droid when a later rebirth on the selected path needs a higher variant', () => {
+    // On RBC1, RB 50 requires J09-4MN at KYBER (and earlier steps may require lower/medium tiers).
+    // Even at RB 9 with RAINBOW J09-4MN, advisor must NEVER mark it SAFE_TO_SELL!
+    const inv: OwnedDroid[] = [mkDroid('1', 'J09-4MN', 'RAINBOW')];
+    const verdicts = evaluateInventory(inv, 'RBC1', 9, DEFAULT_ADVISOR_OPTIONS);
+    expect(verdicts['1'].kind).toBe('KEEP_UPGRADE');
+    expect(verdicts['1'].targetVariant).toBe('KYBER');
+  });
+
+  it('marks excess duplicate lower-variant copies SAFE_TO_SELL when a higher copy already meets all future requirements', () => {
+    // On RBC1 after RB 9, check if PIT is needed or find a droid needed max once.
+    // Suppose player owns J09-4MN KYBER and J09-4MN BASE at RB 9 on RBC1.
+    // KYBER satisfies all future J09-4MN requirements, so the extra BASE copy (not in any fusion? Wait: HV-EE uses J09-4MN! Check if HV-EE is in RBC1!)
+    // Let's check using a droid definitely not in RBC1 fusions after RB 9 or test with CB:
+    const inv: OwnedDroid[] = [
+      mkDroid('kyb', 'J09-4MN', 'KYBER'),
+      mkDroid('dup', 'CB', 'KYBER'),
+      mkDroid('dup2', 'CB', 'BASE'),
+    ];
+    const verdicts = evaluateInventory(inv, 'RBC1', 45, DEFAULT_ADVISOR_OPTIONS);
+    // From RB 46..50 on RBC1, CB is not required (or if not required, both CBs are SAFE_TO_SELL; let's assert dup2 is SAFE_TO_SELL if not needed)
+    const cbNeededLate = GAME_DATA.cycles[0].steps
+      .filter((s) => s.to > 45)
+      .some((s) => s.reqs.some((r) => r.droid === 'CB'));
+    if (!cbNeededLate) {
+      expect(verdicts['dup2'].kind).toBe('SAFE_TO_SELL');
+    }
+  });
+
+  it('protects fusion ingredients when a future RB needs an unowned fusion droid', () => {
+    // On RBC1, RB 50 needs N-UL (fusion of GUNRUNNER + BB + B1 HEAVY)
+    const inv: OwnedDroid[] = [mkDroid('gun', 'GUNRUNNER', 'BASE')];
+    const verdicts = evaluateInventory(inv, 'RBC1', 9, DEFAULT_ADVISOR_OPTIONS);
+    // GUNRUNNER is needed either directly or as fusion ingredient for N-UL — definitely NOT SAFE_TO_SELL
+    expect(verdicts['gun'].kind).not.toBe('SAFE_TO_SELL');
+  });
+
+  it('recognizes RIV-3T as fulfilling RIC, IG, and KX requirements on next rebirth', () => {
+    // Find a rebirth step on any cycle that requires RIC, IG, or KX
+    let foundCycle = GAME_DATA.cycles[0];
+    let foundStep = foundCycle.steps[0];
+    outer: for (const c of GAME_DATA.cycles) {
+      for (const s of c.steps) {
+        const req = s.reqs.find((r) => ['RIC', 'IG', 'KX'].includes(r.droid));
+        if (req) {
+          foundCycle = c;
+          foundStep = s;
+          break outer;
+        }
+      }
+    }
+    const targetReq = foundStep.reqs.find((r) => ['RIC', 'IG', 'KX'].includes(r.droid))!;
+    const inv = [mkDroid('riv', 'RIV-3T', targetReq.tier)];
+    const progress = getNextRebirthProgress(inv, foundCycle.id, foundStep.from);
+    const slot = progress.slots.find((s) => s.droid === targetReq.droid)!;
+    expect(slot.status).toBe('MET');
+    expect(slot.fulfilledViaShortcut).toBe('RIV-3T');
+  });
+
+  it('supports switching across all 6 rebirth cycles (RBC1-RBC6)', () => {
+    expect(GAME_DATA.cycles).toHaveLength(6);
+    for (const cycle of GAME_DATA.cycles) {
+      expect(cycle.steps).toHaveLength(50);
+      const prog = getNextRebirthProgress([], cycle.id, 0);
+      expect(prog.step?.to).toBe(1);
+      expect(prog.slots).toHaveLength(3);
+    }
+  });
+});

@@ -1,0 +1,27 @@
+import type { OcrScanOutput } from '../lib/ocrParser';
+
+export interface DroidHudBridge {
+  isElectron: boolean;
+  loadState: () => Promise<unknown>;
+  saveState: (state: unknown) => Promise<boolean>;
+  setMode: (mode: 'hud' | 'deck') => Promise<void>;
+  setClickThrough: (enabled: boolean) => Promise<boolean>;
+  setAlwaysOnTop: (enabled: boolean) => Promise<void>;
+  minimize: () => Promise<void>;
+  close: () => Promise<void>;
+  scanScreen: (monitorIndex?: number) => Promise<OcrScanOutput>;
+  scanFile: (filePath: string) => Promise<OcrScanOutput>;
+  pickScreenshot: () => Promise<string | null>;
+  getMonitors: () => Promise<Array<{ index: number; id: number; label: string; primary: boolean }>>;
+  onClickThroughChanged: (cb: (val: boolean) => void) => () => void;
+  onTriggerScan: (cb: () => void) => () => void;
+  onToggleMode: (cb: () => void) => () => void;
+}
+
+declare global {
+  interface Window {
+    droidHud?: DroidHudBridge;
+  }
+}
+
+export {};

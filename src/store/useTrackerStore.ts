@@ -1,0 +1,396 @@
+import { useCallback, useEffect, useState } from 'react';
+import { getNextVariant } from '../data';
+import { DEFAULT_ADVISOR_OPTIONS } from '../lib/sellAdvisor';
+import type {
+  AdvisorOptions,
+  CycleId,
+  DetectionEvent,
+  DroidLocation,
+  HudTelemetry,
+  KyberColor,
+  OwnedDroid,
+  SandcrawlerAlert,
+  VariantId,
+} from '../types/game';
+
+export interface TrackerState {
+  cycleId: CycleId;
+  currentRebirth: number;
+  inventory: OwnedDroid[];
+  droidex: Record<string, VariantId[]>;
+  scourgedex: string[];
+  advisorOptions: AdvisorOptions;
+  telemetry: HudTelemetry;
+  alerts: SandcrawlerAlert[];
+  detectionLog: DetectionEvent[];
+  overlayOpacity: number;
+  autoScanEnabled: boolean;
+  scanIntervalMs: number;
+  autoApplyCardAdds: boolean;
+  autoApplyUpgrades: boolean;
+  selectedMonitor: number;
+}
+
+const STORAGE_KEY = 'droid-tycoon-hud-state-v1';
+
+function uid(): string {
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+export function createDemoBaseInventory(): OwnedDroid[] {
+  const now = Date.now();
+  return [
+    { uid: 'demo-bb8', droidId: 'BB-8', variant: 'BASE', location: 'companion', addedAt: now, updatedAt: now, source: 'demo' },
+    { uid: 'demo-chopper', droidId: 'CHOPPER', variant: 'BASE', location: 'companion', addedAt: now, updatedAt: now, source: 'demo' },
+    { uid: 'demo-j09', droidId: 'J09-4MN', variant: 'RAINBOW', location: 'work', addedAt: now, updatedAt: now, source: 'demo' },
+    { uid: 'demo-r2', droidId: 'R2-D2', variant: 'BESKAR', location: 'work', addedAt: now, updatedAt: now, source: 'demo' },
+    { uid: 'demo-mouse-1', droidId: 'MOUSE', variant: 'GOLD', location: 'work', addedAt: now, updatedAt: now, source: 'demo' },
+    { uid: 'demo-mouse-2', droidId: 'MOUSE', variant: 'BASE', location: 'lounge', addedAt: now, updatedAt: now, source: 'demo' },
+    { uid: 'demo-gonk', droidId: 'GONK', variant: 'GALACTIC', location: 'work', addedAt: now, updatedAt: now, source: 'demo' },
+    { uid: 'demo-b1', droidId: 'B1 BATTLE', variant: 'DIAMOND', location: 'work', addedAt: now, updatedAt: now, source: 'demo' },
+    { uid: 'demo-pit', droidId: 'PIT', variant: 'RAINBOW', location: 'lounge', addedAt: now, updatedAt: now, source: 'demo' },
+    { uid: 'demo-arg', droidId: 'ARG', variant: 'GOLD', location: 'work', addedAt: now, updatedAt: now, source: 'demo' },
+  ];
+}
+
+export function createInitialState(): TrackerState {
+  const demo = createDemoBaseInventory();
+  const droidex: Record<string, VariantId[]> = {};
+  for (const item of demo) {
+    droidex[item.droidId] = [item.variant];
+  }
+  return {
+    cycleId: 'RBC1',
+    currentRebirth: 9,
+    inventory: demo,
+    droidex,
+    scourgedex: [],
+    advisorOptions: DEFAULT_ADVISOR_OPTIONS,
+    telemetry: {
+      creditsText: '218.83B',
+      upgradeChipsText: '17.73K',
+      kyberCrystalsText: '3.13K',
+      novaCrystalsText: '18',
+      rebirthLevel: 9,
+      workSlotsUsed: 11,
+      workSlotsMax: 18,
+      loungeSlotsUsed: 3,
+      loungeSlotsMax: 9,
+      companions: ['CHOPPER', 'BB-8'],
+      lastUpdatedAt: null,
+    },
+    alerts: [],
+    detectionLog: [],
+    overlayOpacity: 0.92,
+    autoScanEnabled: false,
+    scanIntervalMs: 1200,
+    autoApplyCardAdds: true,
+    autoApplyUpgrades: true,
+    selectedMonitor: 0,
+  };
+}
+
+function mergeDroidex(
+  droidex: Record<string, VariantId[]>,
+  droidId: string,
+  variant: VariantId
+): Record<string, VariantId[]> {
+  if (variant === 'SCOURGE') return droidex;
+  const existing = droidex[droidId] ?? [];
+  if (existing.includes(variant)) return droidex;
+  return {
+    ...droidex,
+    [droidId]: [...existing, variant],
+  };
+}
+
+export function useTrackerStore() {
+  const [state, setState] = useState<TrackerState>(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        return { ...createInitialState(), ...JSON.parse(raw) };
+      }
+    } catch {
+      // ignore
+    }
+    return createInitialState();
+  });
+
+  const [hydratedFromElectron, setHydratedFromElectron] = useState(false);
+
+  // Hydrate from Electron userData file if available
+  useEffect(() => {
+    let active = true;
+    const bridge = window.droidHud;
+    if (!bridge?.loadState) {
+      setHydratedFromElectron(true);
+      return;
+    }
+    bridge.loadState().then((saved) => {
+      if (!active) return;
+      if (saved && typeof saved === 'object') {
+        setState((prev) => ({ ...prev, ...(saved as Partial<TrackerState>) }));
+      }
+      setHydratedFromElectron(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Persist changes
+  useEffect(() => {
+    if (!hydratedFromElectron) return;
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch {
+      // ignore quota errors
+    }
+    window.droidHud?.saveState?.(state);
+  }, [state, hydratedFromElectron]);
+
+  const setCycleId = useCallback((cycleId: CycleId) => {
+    setState((s) => ({ ...s, cycleId }));
+  }, []);
+
+  const setCurrentRebirth = useCallback((rb: number) => {
+    const clamped = Math.max(0, Math.min(50, rb));
+    setState((s) => ({
+      ...s,
+      currentRebirth: clamped,
+      telemetry: { ...s.telemetry, rebirthLevel: clamped },
+    }));
+  }, []);
+
+  const addDroid = useCallback(
+    (
+      droidId: string,
+      variant: VariantId = 'BASE',
+      location: DroidLocation = 'work',
+      source: OwnedDroid['source'] = 'manual',
+      kyberColor?: KyberColor
+    ) => {
+      const now = Date.now();
+      setState((s) => {
+        const nextItem: OwnedDroid = {
+          uid: uid(),
+          droidId,
+          variant,
+          kyberColor,
+          location,
+          addedAt: now,
+          updatedAt: now,
+          source,
+        };
+        const nextDroidex = mergeDroidex(s.droidex, droidId, variant);
+        const nextScourge =
+          variant === 'SCOURGE' && !s.scourgedex.includes(droidId)
+            ? [...s.scourgedex, droidId]
+            : s.scourgedex;
+        return {
+          ...s,
+          inventory: [nextItem, ...s.inventory],
+          droidex: nextDroidex,
+          scourgedex: nextScourge,
+        };
+      });
+    },
+    []
+  );
+
+  const updateDroidVariant = useCallback(
+    (targetUid: string, variant: VariantId, source: OwnedDroid['source'] = 'manual') => {
+      const now = Date.now();
+      setState((s) => {
+        let nextDroidex = s.droidex;
+        let nextScourge = s.scourgedex;
+        const inventory = s.inventory.map((item) => {
+          if (item.uid !== targetUid) return item;
+          nextDroidex = mergeDroidex(nextDroidex, item.droidId, variant);
+          if (variant === 'SCOURGE' && !nextScourge.includes(item.droidId)) {
+            nextScourge = [...nextScourge, item.droidId];
+          }
+          return { ...item, variant, updatedAt: now, source };
+        });
+        return { ...s, inventory, droidex: nextDroidex, scourgedex: nextScourge };
+      });
+    },
+    []
+  );
+
+  const stepUpgradeDroid = useCallback((targetUid: string) => {
+    const now = Date.now();
+    setState((s) => {
+      let nextDroidex = s.droidex;
+      const inventory = s.inventory.map((item) => {
+        if (item.uid !== targetUid) return item;
+        const nextVar = getNextVariant(item.variant);
+        if (!nextVar) return item;
+        nextDroidex = mergeDroidex(nextDroidex, item.droidId, nextVar);
+        return { ...item, variant: nextVar, updatedAt: now };
+      });
+      return { ...s, inventory, droidex: nextDroidex };
+    });
+  }, []);
+
+  const updateDroidLocation = useCallback((targetUid: string, location: DroidLocation) => {
+    setState((s) => ({
+      ...s,
+      inventory: s.inventory.map((item) =>
+        item.uid === targetUid ? { ...item, location, updatedAt: Date.now() } : item
+      ),
+    }));
+  }, []);
+
+  const removeDroid = useCallback((targetUid: string) => {
+    setState((s) => ({
+      ...s,
+      inventory: s.inventory.filter((item) => item.uid !== targetUid),
+    }));
+  }, []);
+
+  const promoteDroidByNameAndVariant = useCallback(
+    (droidId: string, fromVariant: VariantId, toVariant: VariantId) => {
+      const now = Date.now();
+      setState((s) => {
+        const idx = s.inventory.findIndex(
+          (i) => i.droidId === droidId && i.variant === fromVariant
+        );
+        const fallbackIdx = idx !== -1 ? idx : s.inventory.findIndex((i) => i.droidId === droidId);
+        let inventory = [...s.inventory];
+        if (fallbackIdx !== -1) {
+          inventory[fallbackIdx] = {
+            ...inventory[fallbackIdx],
+            variant: toVariant,
+            updatedAt: now,
+            source: 'ocr-upgrade',
+          };
+        } else {
+          inventory = [
+            {
+              uid: uid(),
+              droidId,
+              variant: toVariant,
+              location: 'work',
+              addedAt: now,
+              updatedAt: now,
+              source: 'ocr-upgrade',
+            },
+            ...inventory,
+          ];
+        }
+        return {
+          ...s,
+          inventory,
+          droidex: mergeDroidex(s.droidex, droidId, toVariant),
+        };
+      });
+    },
+    []
+  );
+
+  const toggleDroidexVariant = useCallback((droidId: string, variant: VariantId) => {
+    if (variant === 'SCOURGE') {
+      setState((s) => {
+        const has = s.scourgedex.includes(droidId);
+        return {
+          ...s,
+          scourgedex: has ? s.scourgedex.filter((id) => id !== droidId) : [...s.scourgedex, droidId],
+        };
+      });
+      return;
+    }
+    setState((s) => {
+      const cur = s.droidex[droidId] ?? [];
+      const has = cur.includes(variant);
+      const nextList = has ? cur.filter((v) => v !== variant) : [...cur, variant];
+      return {
+        ...s,
+        droidex: { ...s.droidex, [droidId]: nextList },
+      };
+    });
+  }, []);
+
+  const updateAdvisorOptions = useCallback((patch: Partial<AdvisorOptions>) => {
+    setState((s) => ({
+      ...s,
+      advisorOptions: { ...s.advisorOptions, ...patch },
+    }));
+  }, []);
+
+  const updateTelemetry = useCallback((patch: Partial<HudTelemetry>) => {
+    setState((s) => ({
+      ...s,
+      telemetry: { ...s.telemetry, ...patch, lastUpdatedAt: Date.now() },
+      currentRebirth:
+        typeof patch.rebirthLevel === 'number' && patch.rebirthLevel >= 0 && patch.rebirthLevel <= 50
+          ? patch.rebirthLevel
+          : s.currentRebirth,
+    }));
+  }, []);
+
+  const pushAlert = useCallback((alert: Omit<SandcrawlerAlert, 'id' | 'timestamp'>) => {
+    setState((s) => {
+      const duplicate = s.alerts.find(
+        (a) => a.rawText === alert.rawText && Date.now() - a.timestamp < 30_000
+      );
+      if (duplicate) return s;
+      return {
+        ...s,
+        alerts: [{ ...alert, id: uid(), timestamp: Date.now() }, ...s.alerts].slice(0, 15),
+      };
+    });
+  }, []);
+
+  const pushDetection = useCallback((event: Omit<DetectionEvent, 'id' | 'timestamp'>) => {
+    setState((s) => ({
+      ...s,
+      detectionLog: [{ ...event, id: uid(), timestamp: Date.now() }, ...s.detectionLog].slice(0, 40),
+    }));
+  }, []);
+
+  const setScannerConfig = useCallback(
+    (patch: Partial<Pick<TrackerState, 'overlayOpacity' | 'autoScanEnabled' | 'scanIntervalMs' | 'autoApplyCardAdds' | 'autoApplyUpgrades' | 'selectedMonitor'>>) => {
+      setState((s) => ({ ...s, ...patch }));
+    },
+    []
+  );
+
+  const loadDemoBase = useCallback(() => {
+    const demo = createDemoBaseInventory();
+    const droidex: Record<string, VariantId[]> = {};
+    for (const item of demo) droidex[item.droidId] = [item.variant];
+    setState((s) => ({
+      ...s,
+      currentRebirth: 9,
+      cycleId: 'RBC1',
+      inventory: demo,
+      droidex,
+    }));
+  }, []);
+
+  const clearInventory = useCallback(() => {
+    setState((s) => ({ ...s, inventory: [] }));
+  }, []);
+
+  return {
+    state,
+    setCycleId,
+    setCurrentRebirth,
+    addDroid,
+    updateDroidVariant,
+    stepUpgradeDroid,
+    updateDroidLocation,
+    removeDroid,
+    promoteDroidByNameAndVariant,
+    toggleDroidexVariant,
+    updateAdvisorOptions,
+    updateTelemetry,
+    pushAlert,
+    pushDetection,
+    setScannerConfig,
+    loadDemoBase,
+    clearInventory,
+  };
+}

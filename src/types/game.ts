@@ -1,0 +1,163 @@
+export type VariantId =
+  | 'BASE'
+  | 'GOLD'
+  | 'DIAMOND'
+  | 'RAINBOW'
+  | 'BESKAR'
+  | 'GALACTIC'
+  | 'STELLAR'
+  | 'KYBER'
+  | 'SCOURGE';
+
+export type KyberColor = 'GREEN' | 'BLUE' | 'PURPLE' | 'YELLOW';
+export type RarityId = 'COMMON' | 'RARE' | 'EPIC' | 'LEGENDARY' | 'MYTHIC' | 'ICONIC';
+export type DroidTypeId = 'WORKER' | 'ASTROMECH' | 'BATTLE' | 'PROTOCOL';
+export type CycleId = 'RBC1' | 'RBC2' | 'RBC3' | 'RBC4' | 'RBC5' | 'RBC6';
+export type DroidLocation = 'work' | 'lounge' | 'companion' | 'storage';
+
+export interface VariantMeta {
+  id: VariantId;
+  label: string;
+  short: string;
+  rank: number;
+}
+
+export interface DroidData {
+  id: string;
+  name: string;
+  rarity: RarityId;
+  type: DroidTypeId;
+  acquisition: string;
+  fusionIngredients: string[] | null;
+  income: Record<string, number | { pct: number }>;
+  cost: Record<string, number>;
+  perk: Record<string, string>;
+  sellUpgradeChips: Record<string, number>;
+  sellCredits: Record<string, number>;
+  craftingSeconds: Record<string, number>;
+  hasScourge: boolean;
+}
+
+export interface RebirthReq {
+  droid: string;
+  tier: VariantId;
+  colour: string | null;
+}
+
+export interface RebirthStep {
+  from: number;
+  to: number;
+  credits: string;
+  unlocks: string | null;
+  nova: number | null;
+  reqs: RebirthReq[];
+}
+
+export interface RebirthCycle {
+  id: CycleId;
+  number: number;
+  label: string;
+  subtitle: string;
+  steps: RebirthStep[];
+}
+
+export interface GameData {
+  version: string;
+  generatedAt: string;
+  variants: VariantMeta[];
+  kyberColors: KyberColor[];
+  rarities: RarityId[];
+  types: DroidTypeId[];
+  fusionRecipes: Record<string, string[]>;
+  fusionShortcuts: Record<string, string[]>;
+  droids: Record<string, DroidData>;
+  cycles: RebirthCycle[];
+}
+
+export interface OwnedDroid {
+  uid: string;
+  droidId: string;
+  variant: VariantId;
+  kyberColor?: KyberColor;
+  location: DroidLocation;
+  addedAt: number;
+  updatedAt: number;
+  source: 'manual' | 'ocr-card' | 'ocr-upgrade' | 'demo';
+}
+
+export interface HudTelemetry {
+  creditsText: string;
+  upgradeChipsText: string;
+  kyberCrystalsText: string;
+  novaCrystalsText: string;
+  rebirthLevel: number;
+  workSlotsUsed?: number;
+  workSlotsMax?: number;
+  loungeSlotsUsed?: number;
+  loungeSlotsMax?: number;
+  companions: string[];
+  lastUpdatedAt: number | null;
+}
+
+export interface SandcrawlerAlert {
+  id: string;
+  variant: VariantId;
+  rarity: RarityId | null;
+  rawText: string;
+  timestamp: number;
+  isNeeded: boolean;
+}
+
+export interface AdvisorOptions {
+  protectIconics: boolean;
+  protectCompanions: boolean;
+  protectScourge: boolean;
+  lookaheadScope: 'all' | 'next5' | 'next10';
+}
+
+export type SellVerdictKind =
+  | 'KEEP_CURRENT_RB'
+  | 'KEEP_UPGRADE'
+  | 'KEEP_FUTURE_RB'
+  | 'KEEP_FUSION'
+  | 'PROTECTED'
+  | 'SAFE_TO_SELL';
+
+export interface SellVerdict {
+  uid: string;
+  kind: SellVerdictKind;
+  headline: string;
+  detail: string;
+  targetRb?: number;
+  targetVariant?: VariantId;
+  fusionTarget?: string;
+  estimatedChips: number;
+  estimatedCredits: number;
+}
+
+export interface RebirthSlotStatus {
+  droid: string;
+  requiredTier: VariantId;
+  requiredColour: string | null;
+  status: 'MET' | 'UPGRADE_OWNED' | 'MISSING';
+  matchedOwned?: OwnedDroid;
+  fulfilledViaShortcut?: string;
+}
+
+export interface UpcomingNeed {
+  droidId: string;
+  maxRequiredVariant: VariantId;
+  firstNeededRb: number;
+  rebirthsNeededIn: number[];
+  forFusionOf: string[];
+  bestOwnedVariant: VariantId | null;
+  status: 'READY' | 'NEEDS_UPGRADE' | 'MISSING';
+}
+
+export interface DetectionEvent {
+  id: string;
+  type: 'droid_card' | 'upgrade_modal' | 'hud' | 'sandcrawler' | 'sell_modal' | 'error';
+  summary: string;
+  rawLines?: string[];
+  timestamp: number;
+}

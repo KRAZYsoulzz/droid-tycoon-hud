@@ -1,0 +1,335 @@
+import { GAME_DATA, getNextVariant, normalizeVariantToken } from '../data';
+import type { RarityId, VariantId } from '../types/game';
+
+export interface OcrScanOutput {
+  ok: boolean;
+  width?: number;
+  height?: number;
+  elapsedMs?: number;
+  error?: string;
+  rois?: Record<string, string[]>;
+}
+
+export interface ParsedUpgradeModal {
+  kind: 'upgrade_modal';
+  droidId: string;
+  fromVariant: VariantId | null;
+  toVariant: VariantId | null;
+  chipCost: number | null;
+}
+
+export interface ParsedDroidCard {
+  kind: 'droid_card';
+  droidId: string;
+  variant: VariantId;
+  rarity: RarityId | null;
+  workUsed?: number;
+  workMax?: number;
+  loungeUsed?: number;
+  loungeMax?: number;
+}
+
+export interface ParsedSandcrawlerSpawn {
+  variant: VariantId;
+  rarity: RarityId | null;
+  rawText: string;
+}
+
+export interface ParsedHudUpdate {
+  creditsText?: string;
+  upgradeChipsText?: string;
+  kyberCrystalsText?: string;
+  companions: string[];
+}
+
+export interface ParsedSellModal {
+  kind: 'sell_modal';
+  droidId: string;
+  variant: VariantId | null;
+}
+
+export interface ParsedFrameResult {
+  modal: ParsedUpgradeModal | ParsedDroidCard | ParsedSellModal | null;
+  hud: ParsedHudUpdate;
+  sandcrawlerSpawns: ParsedSandcrawlerSpawn[];
+  rawSummary: string[];
+}
+
+const ALL_DROID_IDS = Object.keys(GAME_DATA.droids).sort((a, b) => b.length - a.length);
+
+function stripAlphaNum(s: string): string {
+  return s.toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+const DROID_STRIPPED_MAP = new Map<string, string>();
+for (const id of ALL_DROID_IDS) {
+  DROID_STRIPPED_MAP.set(stripAlphaNum(id), id);
+}
+// Common OCR aliases / shorthand
+DROID_STRIPPED_MAP.set('C3P0', 'C-3PO');
+DROID_STRIPPED_MAP.set('R2D2', 'R2-D2');
+DROID_STRIPPED_MAP.set('BB8', 'BB-8');
+DROID_STRIPPED_MAP.set('J094MN', 'J09-4MN');
+DROID_STRIPPED_MAP.set('JO94MN', 'J09-4MN');
+DROID_STRIPPED_MAP.set('094MN', 'J09-4MN');
+DROID_STRIPPED_MAP.set('094M', 'J09-4MN');
+DROID_STRIPPED_MAP.set('RIV3T', 'RIV-3T');
+
+function levenshtein(a: string, b: string): number {
+  const m = a.length;
+  const n = b.length;
+  if (m === 0) return n;
+  if (n === 0) return m;
+  const dp = Array.from({ length: m + 1 }, () => new Array<number>(n + 1).fill(0));
+  for (let i = 0; i <= m; i++) dp[i][0] = i;
+  for (let j = 0; j <= n; j++) dp[0][j] = j;
+  for (let i = 1; i <= m; i++) {
+    for (let j = 1; j <= n; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost);
+    }
+  }
+  return dp[m][n];
+}
+
+/**
+ * Fuzzy-matches OCR lines or a token against the 111 known droids.
+ */
+export function matchDroidName(input: string | string[]): string | null {
+  const lines = Array.isArray(input) ? input : [input];
+  const joined = lines.join(' ').trim();
+  if (!joined) return null;
+
+  // 1. Direct stripped exact match on individual lines or tokens
+  for (const line of lines) {
+    const clean = stripAlphaNum(line);
+    if (!clean) continue;
+    const exact = DROID_STRIPPED_MAP.get(clean);
+    if (exact) return exact;
+
+    // Also try fixing leading quote/apostrophe turned from J (e.g. '09-4MN -> J09-4MN)
+    if (line.trim().startsWith("'")) {
+      const withJ = stripAlphaNum('J' + line.trim().slice(1));
+      if (DROID_STRIPPED_MAP.has(withJ)) return DROID_STRIPPED_MAP.get(withJ)!;
+    }
+  }
+
+  // 2. Substring match for longer droid names (>= 3 chars) inside full line
+  const upperJoined = joined.toUpperCase();
+  for (const id of ALL_DROID_IDS) {
+    if (id.length >= 3 && upperJoined.includes(id)) {
+      return id;
+    }
+  }
+
+  // 3. Fuzzy edit-distance match per line (tight threshold to prevent false positives)
+  let bestId: string | null = null;
+  let bestDist = Infinity;
+
+  for (const line of lines) {
+    const clean = stripAlphaNum(line);
+    if (clean.length < 2 || clean.length > 18) continue;
+    for (const [strippedKey, canonicalId] of DROID_STRIPPED_MAP.entries()) {
+      if (Math.abs(strippedKey.length - clean.length) > 2) continue;
+      const dist = levenshtein(clean, strippedKey);
+      const maxAllowed = strippedKey.length <= 3 ? 0 : strippedKey.length <= 5 ? 1 : 2;
+      if (dist <= maxAllowed && dist < bestDist) {
+        bestDist = dist;
+        bestId = canonicalId;
+      }
+    }
+  }
+
+  return bestId;
+}
+
+export function extractVariantFromLines(lines: string[]): VariantId | null {
+  const upper = lines.join(' ').toUpperCase();
+  const checks: Array<[RegExp, VariantId]> = [
+    [/\bSCOURGE\b/, 'SCOURGE'],
+    [/\bKYBER\b/, 'KYBER'],
+    [/\bSTELLAR\b/, 'STELLAR'],
+    [/\bGALACTIC\b/, 'GALACTIC'],
+    [/\bBESKAR\b/, 'BESKAR'],
+    [/\bRAINBOW\b/, 'RAINBOW'],
+    [/\bDIAMOND\b/, 'DIAMOND'],
+    [/\bGOLD\b/, 'GOLD'],
+    [/\b(DEFAULT|BASE)\b/, 'BASE'],
+  ];
+  for (const [re, variant] of checks) {
+    if (re.test(upper)) return variant;
+  }
+
+  // Fuzzy single-word check
+  for (const word of upper.split(/\s+/)) {
+    const norm = normalizeVariantToken(word);
+    if (norm) return norm;
+  }
+  return null;
+}
+
+export function extractRarityFromLines(lines: string[]): RarityId | null {
+  const upper = lines.join(' ').toUpperCase();
+  for (const r of GAME_DATA.rarities) {
+    if (upper.includes(r)) return r;
+  }
+  return null;
+}
+
+function parseSlotFraction(lines: string[], keyword: string): [number, number] | null {
+  const joined = lines.join(' ').toUpperCase();
+  const re = new RegExp(`${keyword}\\s*(\\d{1,2})\\s*[/\\\\]\\s*(\\d{1,2})`);
+  const m = joined.match(re);
+  if (m) return [Number(m[1]), Number(m[2])];
+  return null;
+}
+
+function parseUpgradeHeaderHit(lines: string[]): boolean {
+  const upper = lines.join(' ').toUpperCase();
+  return (
+    upper.includes('UPGRADE') ||
+    upper.includes('DROID?') ||
+    /UP.{0,4}RAD.{0,4}DR[O0]1?D/.test(upper)
+  );
+}
+
+export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
+  const rois = scan.rois ?? {};
+  const rawSummary: string[] = [];
+
+  const upgradeHeader = rois.upgrade_header ?? [];
+  const upgradeLeft = rois.upgrade_left ?? [];
+  const upgradeRight = rois.upgrade_right ?? [];
+  const upgradeLeftMeta = rois.upgrade_left_meta ?? [];
+  const upgradeRightMeta = rois.upgrade_right_meta ?? [];
+  const upgradeCost = [...(rois.upgrade_cost ?? []), ...(rois.upgrade_cost_raw ?? [])];
+
+  const cardName = rois.droid_card_name ?? [];
+  const cardMeta = rois.droid_card_meta ?? [];
+  const cardActions = rois.droid_card_actions ?? [];
+
+  const hudLines = [...(rois.hud_bottom_left ?? []), ...(rois.hud_numbers ?? [])];
+  const feedLines = [...(rois.sandcrawler_feed ?? []), ...(rois.sandcrawler_raw ?? [])];
+
+  let modal: ParsedFrameResult['modal'] = null;
+
+  // 1. Check Upgrade Modal
+  const leftDroid = matchDroidName([...upgradeLeft, ...upgradeLeftMeta]);
+  const rightDroid = matchDroidName([...upgradeRight, ...upgradeRightMeta]);
+  const isUpgradeHeader = parseUpgradeHeaderHit([...upgradeHeader, ...cardActions]);
+  const hasUpgradeButton = upgradeCost.join(' ').toUpperCase().includes('UPGRADE');
+
+  if ((isUpgradeHeader || hasUpgradeButton) && (leftDroid || rightDroid)) {
+    const droidId = leftDroid || rightDroid!;
+    const fromVariant = extractVariantFromLines([...upgradeLeft, ...upgradeLeftMeta]);
+    let toVariant = extractVariantFromLines([...upgradeRight, ...upgradeRightMeta]);
+    if (!toVariant && fromVariant) {
+      toVariant = getNextVariant(fromVariant);
+    }
+    let chipCost: number | null = null;
+    for (const line of upgradeCost) {
+      const numM = line.replace(/,/g, '').match(/\b(\d{1,7})\b/);
+      if (numM) {
+        chipCost = Number(numM[1]);
+        break;
+      }
+    }
+    modal = {
+      kind: 'upgrade_modal',
+      droidId,
+      fromVariant,
+      toVariant,
+      chipCost,
+    };
+    rawSummary.push(
+      `Upgrade Modal: ${droidId} (${fromVariant ?? '?'} -> ${toVariant ?? '?'}${chipCost ? `, ${chipCost} chips` : ''})`
+    );
+  }
+
+  // 2. Check Sell Modal (if not Upgrade Modal)
+  if (!modal) {
+    const centerUpper = [...upgradeHeader, ...cardActions, ...upgradeCost].join(' ').toUpperCase();
+    if (centerUpper.includes('SELL DROID') || (centerUpper.includes('SELL') && centerUpper.includes('CONFIRM'))) {
+      const soldDroid = matchDroidName([...cardName, ...upgradeLeft, ...upgradeRight, ...cardActions]);
+      if (soldDroid) {
+        modal = {
+          kind: 'sell_modal',
+          droidId: soldDroid,
+          variant: extractVariantFromLines([...cardMeta, ...upgradeLeftMeta]),
+        };
+        rawSummary.push(`Sell Modal: ${soldDroid}`);
+      }
+    }
+  }
+
+  // 3. Check Droid Card Modal
+  if (!modal) {
+    const cardTextUpper = [...cardMeta, ...cardActions].join(' ').toUpperCase();
+    const looksLikeCard =
+      cardTextUpper.includes('LOUNGE') ||
+      cardTextUpper.includes('WORK') ||
+      cardTextUpper.includes('SWAP') ||
+      cardTextUpper.includes('CUSTOMIZE') ||
+      cardTextUpper.includes('UPGRADE CHIPS') ||
+      cardTextUpper.includes('ASTROMECH') ||
+      cardTextUpper.includes('WORKER') ||
+      cardTextUpper.includes('PROTOCOL') ||
+      cardTextUpper.includes('BATTLE');
+
+    if (looksLikeCard) {
+      const matchedName = matchDroidName(cardName) || matchDroidName(cardMeta);
+      if (matchedName) {
+        const variant = extractVariantFromLines(cardMeta) ?? 'BASE';
+        const rarity = extractRarityFromLines(cardMeta) ?? GAME_DATA.droids[matchedName]?.rarity ?? null;
+        const workFrac = parseSlotFraction(cardActions, 'WORK') || parseSlotFraction([...cardActions, ...upgradeHeader], '');
+        const loungeFrac = parseSlotFraction(cardActions, 'LOUNGE');
+
+        modal = {
+          kind: 'droid_card',
+          droidId: matchedName,
+          variant,
+          rarity,
+          workUsed: workFrac?.[0],
+          workMax: workFrac?.[1],
+          loungeUsed: loungeFrac?.[0],
+          loungeMax: loungeFrac?.[1],
+        };
+        rawSummary.push(`Droid Card: ${matchedName} [${variant}]`);
+      }
+    }
+  }
+
+  // 4. Parse HUD bottom-left telemetry
+  const hud: ParsedHudUpdate = { companions: [] };
+  const hudJoined = hudLines.join(' ');
+  const bigNumMatches = [...hudJoined.matchAll(/\b(\d+(?:\.\d+)?\s*[KMBTQiQa]{1,2})\b/gi)].map((m) =>
+    m[1].replace(/\s+/g, '')
+  );
+  if (bigNumMatches.length > 0) {
+    hud.creditsText = bigNumMatches[0];
+    if (bigNumMatches[1]) hud.upgradeChipsText = bigNumMatches[1];
+    if (bigNumMatches[2]) hud.kyberCrystalsText = bigNumMatches[2];
+    rawSummary.push(`HUD: ${bigNumMatches.join(' | ')}`);
+  }
+
+  for (const line of hudLines) {
+    const comp = matchDroidName(line);
+    if (comp && !hud.companions.includes(comp)) {
+      hud.companions.push(comp);
+    }
+  }
+
+  // 5. Parse Sandcrawler spawn feed
+  const sandcrawlerSpawns: ParsedSandcrawlerSpawn[] = [];
+  for (const line of feedLines) {
+    const upper = line.toUpperCase();
+    if (upper.includes('SPAWNED') || upper.includes('SANDCRAWLER') || upper.includes('DROID (')) {
+      const variant = extractVariantFromLines([line]) ?? 'BASE';
+      const rarity = extractRarityFromLines([line]);
+      sandcrawlerSpawns.push({ variant, rarity, rawText: line });
+      rawSummary.push(`Sandcrawler: ${line}`);
+    }
+  }
+
+  return { modal, hud, sandcrawlerSpawns, rawSummary };
+}
