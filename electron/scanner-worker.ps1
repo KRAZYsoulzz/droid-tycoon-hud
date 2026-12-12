@@ -460,7 +460,7 @@ function Invoke-OcrBitmap {
     $ocrRes = Await-WinRt ($ocrEngine.RecognizeAsync($swBmp)) ([Windows.Media.Ocr.OcrResult])
     $lines = @()
     foreach ($line in $ocrRes.Lines) {
-        $t = $line.Text.Trim()
+        $t = ([regex]::Replace($line.Text, '[\x00-\x1F]', ' ')).Trim()
         if ($t) { $lines += $t }
     }
     $swBmp.Dispose()
