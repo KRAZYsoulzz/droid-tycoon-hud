@@ -468,8 +468,8 @@ export class WgcLiveWatcher {
       }
     } else if (
       det.screenKind === 'hud' &&
-      nowMs - this.lastModalAtMs >= 2500 &&
-      nowMs - this.lastHudOcrAtMs >= 4000
+      nowMs - this.lastModalAtMs >= 1000 &&
+      nowMs - this.lastHudOcrAtMs >= 1200
     ) {
       this.lastHudOcrAtMs = nowMs;
       this.snapshotAndDispatchOcr(this.video, { x: 0, y: 0, w: vw, h: vh }, vw, vh, det);
@@ -678,14 +678,11 @@ export class WgcLiveWatcher {
       ];
     } else {
       reqs = [
-        { name: 'hud_credits', rx: 0.078, ry: 0.735, rw: 0.132, rh: 0.085, scale: 1.5, filter: 'white_soft_inv' },
-        { name: 'hud_credits', rx: 0.078, ry: 0.735, rw: 0.132, rh: 0.085, scale: 1.4, filter: 'none' },
-        { name: 'hud_chips', rx: 0.214, ry: 0.73, rw: 0.085, rh: 0.065, scale: 1.85, filter: 'none' },
-        { name: 'hud_nova', rx: 0.295, ry: 0.73, rw: 0.075, rh: 0.065, scale: 1.85, filter: 'none' },
-        { name: 'hud_rebirth', rx: 0.212, ry: 0.785, rw: 0.044, rh: 0.06, scale: 2.0, filter: 'none' },
-        { name: 'hud_kyber', rx: 0.258, ry: 0.785, rw: 0.048, rh: 0.06, scale: 1.85, filter: 'none' },
-        { name: 'hud_kyber', rx: 0.258, ry: 0.785, rw: 0.048, rh: 0.06, scale: 1.85, filter: 'white_soft_inv' },
-        { name: 'hud_bottom_left', rx: 0.0, ry: 0.72, rw: 0.38, rh: 0.26, scale: 1.5, filter: 'none' },
+        { name: 'hud_credits', rx: 0.060, ry: 0.725, rw: 0.155, rh: 0.085, scale: 1.0, filter: 'none' },
+        { name: 'hud_credits', rx: 0.060, ry: 0.725, rw: 0.155, rh: 0.085, scale: 1.0, filter: 'white_on_black_inv' },
+        { name: 'hud_row_top', rx: 0.060, ry: 0.725, rw: 0.325, rh: 0.065, scale: 1.45, filter: 'none' },
+        { name: 'hud_row_bot', rx: 0.165, ry: 0.775, rw: 0.180, rh: 0.060, scale: 1.45, filter: 'none' },
+        { name: 'hud_bottom_left', rx: 0.0, ry: 0.83, rw: 0.38, rh: 0.16, scale: 1.35, filter: 'none' },
         { name: 'sandcrawler_feed', rx: 0.0, ry: 0.31, rw: 0.36, rh: 0.19, scale: 1.45, filter: 'none' },
       ];
     }

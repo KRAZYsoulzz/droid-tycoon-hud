@@ -379,6 +379,23 @@ export function extractHudCountOrMetric(lines: string[]): string | undefined {
   return intMatch ? intMatch[1] : undefined;
 }
 
+export function extractHudRowTokens(lines: string[]): string[] {
+  const joined = lines.join(' ');
+  const tokens: string[] = [];
+  const rx = /(?<![A-Za-z0-9.])(\d{1,3}(?:[.,]\d{1,2}|-\d{2})?)\s*(Qi|Qa|T|B|M|K)?(?![A-Za-z0-9%xX])/gi;
+  for (const m of joined.matchAll(rx)) {
+    const numPart = m[1].replace(/[-,]/g, '.');
+    if (m[2]) {
+      const sRaw = m[2].toLowerCase();
+      const suffix = sRaw === 'qi' ? 'Qi' : sRaw === 'qa' ? 'Qa' : sRaw.toUpperCase();
+      tokens.push(`${numPart}${suffix}`);
+    } else if (!numPart.includes('.')) {
+      tokens.push(numPart);
+    }
+  }
+  return tokens;
+}
+
 export function extractRarityFromLines(lines: string[]): RarityId | null {
   const upper = lines.join(' ').toUpperCase();
   for (const r of GAME_DATA.rarities) {
@@ -990,16 +1007,65 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
   // 4. Parse HUD bottom-left telemetry
   const hud: ParsedHudUpdate = { companions: [] };
   const hasDedicatedHudRois = Boolean(
-    rois.hud_credits || rois.hud_chips || rois.hud_nova || rois.hud_kyber
+    rois.hud_credits || rois.hud_chips || rois.hud_nova || rois.hud_kyber || rois.hud_row_top || rois.hud_row_bot
   );
 
   if (hasDedicatedHudRois) {
-    const credits =
+    let credits =
       extractFormattedMetric(rois.hud_credits ?? []) ??
       extractHudCountOrMetric(rois.hud_credits ?? []);
-    const chips = extractHudCountOrMetric(rois.hud_chips ?? []);
-    const nova = extractHudCountOrMetric(rois.hud_nova ?? []);
-    const kyber = extractHudCountOrMetric(rois.hud_kyber ?? []);
+    let chips = extractHudCountOrMetric(rois.hud_chips ?? []);
+    let nova = extractHudCountOrMetric(rois.hud_nova ?? []);
+    let kyber = extractHudCountOrMetric(rois.hud_kyber ?? []);
+
+    const rowTopTokens = extractHudRowTokens(rois.hud_row_top ?? []);
+    if (rowTopTokens.length > 0) {
+      if (rowTopTokens.length >= 3) {
+        const tail = rowTopTokens.slice(-3);
+        if (!credits) credits = tail[0];
+        if (!chips) chips = tail[1];
+        if (!nova) nova = tail[2];
+      } else if (rowTopTokens.length === 2) {
+        const firstMatchesCredits = Boolean(
+          credits &&
+            (rowTopTokens[0].toLowerCase() === credits.toLowerCase() ||
+              credits.toLowerCase().endsWith(rowTopTokens[0].toLowerCase()))
+        );
+        if (firstMatchesCredits) {
+          if (!nova) nova = rowTopTokens[1];
+        } else {
+          if (!chips) chips = rowTopTokens[0];
+          if (!nova) nova = rowTopTokens[1];
+        }
+      } else if (rowTopTokens.length === 1) {
+        const only = rowTopTokens[0];
+        const isCreditMatch = Boolean(
+          credits &&
+            (only.toLowerCase() === credits.toLowerCase() ||
+              credits.toLowerCase().endsWith(only.toLowerCase()))
+        );
+        if (!isCreditMatch) {
+          if (/(?:Qi|Qa|T|B|M|K)$/i.test(only)) {
+            if (!chips) chips = only;
+          } else if (!nova) {
+            nova = only;
+          }
+        }
+      }
+    }
+
+    const rowBotTokens = extractHudRowTokens(rois.hud_row_bot ?? []).filter((t) => /^\d{1,4}$/.test(t));
+    if (rowBotTokens.length >= 2) {
+      const firstRb = Number(rowBotTokens[0]);
+      if (firstRb >= 1 && firstRb <= 50) {
+        hud.rebirthLevel = firstRb;
+        rawSummary.push(`HUD RB ${firstRb}`);
+      }
+      if (!kyber) {
+        kyber = rowBotTokens[rowBotTokens.length - 1];
+      }
+    }
+
     if (credits) hud.creditsText = credits;
     if (chips) hud.upgradeChipsText = chips;
     if (nova) hud.novaCrystalsText = nova;

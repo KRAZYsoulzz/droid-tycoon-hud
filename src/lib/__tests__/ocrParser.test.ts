@@ -522,6 +522,23 @@ describe('ocrParser', () => {
       expect(visualFallback.modal.variant).toBe('GALACTIC');
     }
   });
+
+  it('parses wide HUD currency rows regardless of horizontal shift from Credits width', () => {
+    const res = parseScannerFrame({
+      ok: true,
+      screenKind: 'hud',
+      rois: {
+        hud_credits: ['42-88B'],
+        hud_row_top: ['160.39K', "915'"],
+        hud_row_bot: ['28 0 57'],
+      },
+    });
+    expect(res.hud.creditsText).toBe('42.88B');
+    expect(res.hud.upgradeChipsText).toBe('160.39K');
+    expect(res.hud.novaCrystalsText).toBe('915');
+    expect(res.hud.rebirthLevel).toBe(28);
+    expect(res.hud.kyberCrystalsText).toBe('57');
+  });
 });
 
 
