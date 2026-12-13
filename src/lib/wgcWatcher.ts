@@ -1209,28 +1209,29 @@ export class WgcLiveWatcher {
         const shouldHeartbeat =
           hashChanged && nowMs - this.lastPaddleCenterAtMs >= (this.sceneInMotion ? 850 : 650);
 
-        if (shouldForce || shouldOnSettle || shouldRetryCard || shouldHeartbeat) {
+        const hudChanged = hudHash !== this.lastPaddleHudHash;
+        const hudDue =
+          this.lastKind === 'hud' &&
+          this.paddleTriggerAtMs === 0 &&
+          !this.paddleForceNext &&
+          nowMs - this.lastModalAtMs >= 350 &&
+          ((hudChanged && nowMs - this.lastPaddleHudAtMs >= 450) ||
+            nowMs - this.lastPaddleHudAtMs >= 1200);
+
+        if (shouldForce || shouldOnSettle || shouldRetryCard) {
           this.paddleForceNext = false;
           this.paddleTriggerAtMs = 0;
           this.paddleCardRetryAtMs = 0;
           this.lastPaddleCenterAtMs = nowMs;
           const targetW = shouldRetryCard ? 960 : 640;
           void this.runPaddleCenterScan(this.video, safe, vw, vh, centerHash, targetW, false);
-        } else if (
-          this.lastKind === 'hud' &&
-          this.paddleTriggerAtMs === 0 &&
-          !this.paddleForceNext &&
-          nowMs - this.lastModalAtMs >= 350
-        ) {
-          const hudChanged = hudHash !== this.lastPaddleHudHash;
-          const hudDue =
-            (hudChanged && nowMs - this.lastPaddleHudAtMs >= 350) ||
-            nowMs - this.lastPaddleHudAtMs >= 1500;
-          if (hudDue) {
-            this.lastPaddleHudAtMs = nowMs;
-            this.lastPaddleHudHash = hudHash;
-            void this.runPaddleHudScan(this.video, vw, vh);
-          }
+        } else if (hudDue) {
+          this.lastPaddleHudAtMs = nowMs;
+          this.lastPaddleHudHash = hudHash;
+          void this.runPaddleHudScan(this.video, vw, vh);
+        } else if (shouldHeartbeat) {
+          this.lastPaddleCenterAtMs = nowMs;
+          void this.runPaddleCenterScan(this.video, safe, vw, vh, centerHash, 640, false);
         }
       }
     } else {
@@ -1551,7 +1552,7 @@ export class WgcLiveWatcher {
       const sw = Math.max(64, Math.ceil(vw * 0.38));
       const sh = Math.max(64, Math.min(vh - sy, Math.ceil(vh * 0.32)));
 
-      const { rgbaBytes, width, height } = this.capturePaddleCropRgba(video, sx, sy, sw, sh, 880);
+      const { rgbaBytes, width, height } = this.capturePaddleCropRgba(video, sx, sy, sw, sh, 640);
       const res = await bridge.ocrPaddleRaw({ rgbaBytes, width, height });
       if (!this.running || !res?.ok || !Array.isArray(res.texts)) return;
 
