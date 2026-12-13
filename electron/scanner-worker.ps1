@@ -1980,14 +1980,13 @@ $ocrHelperScript = {
             foreach ($line in $ocrRes.Lines) {
                 $txt = ([regex]::Replace($line.Text, '[\x00-\x1F]', ' ')).Trim()
                 if (-not $txt) { continue }
-                $midY = 0.0
-                if ($line.Words.Count -gt 0) {
-                    [double]$sumY = 0.0
-                    foreach ($w in $line.Words) {
-                        $sumY += ([double]$w.BoundingRect.Y + ([double]$w.BoundingRect.Height * 0.5))
-                    }
-                    $midY = $sumY / [double]$line.Words.Count
+                [int]$wCount = 0
+                [double]$sumY = 0.0
+                foreach ($w in $line.Words) {
+                    $sumY += ([double]$w.BoundingRect.Y + ([double]$w.BoundingRect.Height * 0.5))
+                    $wCount++
                 }
+                $midY = if ($wCount -gt 0) { $sumY / [double]$wCount } else { 0.0 }
                 $assigned = $null
                 for ($bi = 0; $bi -lt $Sheet.BandNames.Length; $bi++) {
                     if ($midY -ge $Sheet.BandYStart[$bi] -and $midY -le $Sheet.BandYEnd[$bi]) {
@@ -2052,14 +2051,13 @@ $ocrHelperScript = {
             foreach ($line in $ocrRes.Lines) {
                 $txt = ([regex]::Replace($line.Text, '[\x00-\x1F]', ' ')).Trim()
                 if (-not $txt) { continue }
-                $midY = 0.0
-                if ($line.Words.Count -gt 0) {
-                    [double]$sumY = 0.0
-                    foreach ($w in $line.Words) {
-                        $sumY += ([double]$w.BoundingRect.Y + ([double]$w.BoundingRect.Height * 0.5))
-                    }
-                    $midY = $sumY / [double]$line.Words.Count
+                [int]$wCount = 0
+                [double]$sumY = 0.0
+                foreach ($w in $line.Words) {
+                    $sumY += ([double]$w.BoundingRect.Y + ([double]$w.BoundingRect.Height * 0.5))
+                    $wCount++
                 }
+                $midY = if ($wCount -gt 0) { $sumY / [double]$wCount } else { 0.0 }
                 $assigned = $null
                 foreach ($b in $bandList) {
                     if ($null -ne $b -and $midY -ge [double]$b.yStart -and $midY -le [double]$b.yEnd) {

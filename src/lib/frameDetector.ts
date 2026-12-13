@@ -730,6 +730,13 @@ export function detectScreenFromProbeRgba(
     det.confidence = tplCardScore;
     det.visualVariant = classifyVisualVariantRgba(probe, det.cardRect);
   } else {
+    const modalDark = countBox(
+      0.22,
+      0.28,
+      0.78,
+      0.68,
+      (r, g, b) => r < 42 && g < 48 && b < 60
+    );
     // 4. Upgrade Modal
     const upgYellow = countBox(
       0.35,
@@ -745,13 +752,13 @@ export function detectScreenFromProbeRgba(
       0.86,
       (r, g, b) => Math.abs(r - g) < 28 && Math.abs(g - b) < 28 && r > 80 && r < 248
     );
-    if (upgYellow >= 90 && sellBtnGrayLeft < 40) {
+    if (modalDark >= 220 && upgYellow >= 90 && sellBtnGrayLeft < 40) {
       det.screenKind = 'upgrade_modal';
       det.confidence = 0.90;
     } else {
       // 5. Rebirth Modal
       const rbGreen = countBox(0.05, 0.25, 0.95, 0.52, (r, g, b) => g > 185 && r < 65 && b < 115);
-      if (rbGreen >= 45) {
+      if (modalDark >= 220 && rbGreen >= 45) {
         det.screenKind = 'rebirth_modal';
         det.confidence = 0.92;
       } else {

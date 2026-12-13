@@ -354,9 +354,10 @@ export function extractVariantFromLines(lines: string[], allowBareBase = true): 
 export function extractFormattedMetric(lines: string[]): string | undefined {
   const joined = lines.join(' ');
   const m = joined.match(
-    /(?<![A-Za-z0-9])(\d{1,3}(?:\.\d{1,2})?)\s*(Qi|Qa|T|B|M|K)(?![A-Za-z0-9])/i
+    /(?<![A-Za-z0-9])(\d{1,3}(?:[.,]\d{1,2}|-\d{2})?)\s*(Qi|Qa|T|B|M|K)(?![A-Za-z0-9])/i
   );
   if (!m) return undefined;
+  const numPart = m[1].replace(/[-,]/g, '.');
   const suffixRaw = m[2].toLowerCase();
   const suffix =
     suffixRaw === 'qi'
@@ -364,7 +365,7 @@ export function extractFormattedMetric(lines: string[]): string | undefined {
       : suffixRaw === 'qa'
       ? 'Qa'
       : suffixRaw.toUpperCase();
-  return `${m[1]}${suffix}`;
+  return `${numPart}${suffix}`;
 }
 
 export function extractHudCountOrMetric(lines: string[]): string | undefined {

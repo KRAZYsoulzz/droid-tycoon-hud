@@ -678,12 +678,14 @@ export class WgcLiveWatcher {
       ];
     } else {
       reqs = [
-        { name: 'hud_credits', rx: 0.08, ry: 0.71, rw: 0.12, rh: 0.09, scale: 2.0, filter: 'white_soft_inv' },
-        { name: 'hud_chips', rx: 0.21, ry: 0.72, rw: 0.08, rh: 0.06, scale: 2.2, filter: 'white_soft_inv' },
-        { name: 'hud_nova', rx: 0.29, ry: 0.72, rw: 0.06, rh: 0.06, scale: 2.2, filter: 'white_soft_inv' },
-        { name: 'hud_rebirth', rx: 0.21, ry: 0.77, rw: 0.045, rh: 0.06, scale: 2.2, filter: 'white_soft_inv' },
-        { name: 'hud_kyber', rx: 0.255, ry: 0.77, rw: 0.05, rh: 0.06, scale: 2.2, filter: 'white_soft_inv' },
-        { name: 'hud_bottom_left', rx: 0.0, ry: 0.70, rw: 0.38, rh: 0.28, scale: 1.5, filter: 'white_soft_inv' },
+        { name: 'hud_credits', rx: 0.078, ry: 0.735, rw: 0.132, rh: 0.085, scale: 1.5, filter: 'white_soft_inv' },
+        { name: 'hud_credits', rx: 0.078, ry: 0.735, rw: 0.132, rh: 0.085, scale: 1.4, filter: 'none' },
+        { name: 'hud_chips', rx: 0.214, ry: 0.73, rw: 0.085, rh: 0.065, scale: 1.85, filter: 'none' },
+        { name: 'hud_nova', rx: 0.295, ry: 0.73, rw: 0.075, rh: 0.065, scale: 1.85, filter: 'none' },
+        { name: 'hud_rebirth', rx: 0.212, ry: 0.785, rw: 0.044, rh: 0.06, scale: 2.0, filter: 'none' },
+        { name: 'hud_kyber', rx: 0.258, ry: 0.785, rw: 0.048, rh: 0.06, scale: 1.85, filter: 'none' },
+        { name: 'hud_kyber', rx: 0.258, ry: 0.785, rw: 0.048, rh: 0.06, scale: 1.85, filter: 'white_soft_inv' },
+        { name: 'hud_bottom_left', rx: 0.0, ry: 0.72, rw: 0.38, rh: 0.26, scale: 1.5, filter: 'none' },
         { name: 'sandcrawler_feed', rx: 0.0, ry: 0.31, rw: 0.36, rh: 0.19, scale: 1.45, filter: 'none' },
       ];
     }
