@@ -374,6 +374,8 @@ export function extractHudCountOrMetric(lines: string[]): string | undefined {
   if (formatted) return formatted;
   const stripped = lines
     .join(' ')
+    .replace(/\b\d{1,2}\s*:\s*\d{2}\b/g, ' ')
+    .replace(/\b\d+\s*\/\s*\d+\b/g, ' ')
     .replace(/\b(?:VAL|RANK)\b/gi, ' ')
     .trim();
   const intMatch = stripped.match(/(?<![A-Za-z0-9.])(\d{1,4})(?![A-Za-z0-9.%])/);
@@ -383,6 +385,8 @@ export function extractHudCountOrMetric(lines: string[]): string | undefined {
 export function extractHudRowTokens(lines: string[]): string[] {
   const joined = lines
     .join(' ')
+    .replace(/\b\d{1,2}\s*:\s*\d{2}\b/g, ' ')
+    .replace(/\b\d+\s*\/\s*\d+\b/g, ' ')
     .replace(
       /\b([0-9Il]{1,3})\s*([.,-])\s*([0-9OQ]{1,2})\s*(Qi|Qa|T|B|M|K)\b/gi,
       (_, a: string, _dot: string, b: string, u: string) =>

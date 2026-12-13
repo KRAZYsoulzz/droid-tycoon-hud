@@ -144,6 +144,8 @@ export class WgcLiveWatcher {
   private cardNextRetryAtMs = 0;
 
   private ocrInFlight = false;
+  private disableRawGray = false;
+  private lastOcrErrAtMs = 0;
   private queuedOcrPayload: QueuedOcrPayload | null = null;
 
   private cardRect: RectNorm = { x0: 0.14, y0: 0.10, x1: 0.86, y1: 0.92 };
@@ -817,18 +819,18 @@ export class WgcLiveWatcher {
         { name: 'super_gain', rx: 0.37, ry: 0.20, rw: 0.26, rh: 0.56, scale: 1.25, filter: 'none' },
       ];
     } else {
-      // Compact low-priority HUD sheet
+      // Widened low-priority HUD sheet supporting both 80% and 100% Fortnite HUD scales
       reqs = [
-        { name: 'hud_credits', rx: 0.06, ry: 0.725, rw: 0.155, rh: 0.085, scale: 1.0, filter: 'white_on_black_inv' },
-        { name: 'hud_row_top', rx: 0.06, ry: 0.725, rw: 0.325, rh: 0.065, scale: 1.25, filter: 'none' },
-        { name: 'hud_row_bot', rx: 0.165, ry: 0.775, rw: 0.18, rh: 0.06, scale: 1.25, filter: 'none' },
-        { name: 'hud_bottom_left', rx: 0.0, ry: 0.83, rw: 0.36, rh: 0.15, scale: 1.1, filter: 'none' },
+        { name: 'hud_credits', rx: 0.055, ry: 0.68, rw: 0.18, rh: 0.13, scale: 1.0, filter: 'white_on_black_inv' },
+        { name: 'hud_row_top', rx: 0.055, ry: 0.68, rw: 0.39, rh: 0.105, scale: 1.25, filter: 'none' },
+        { name: 'hud_row_bot', rx: 0.16, ry: 0.75, rw: 0.24, rh: 0.095, scale: 1.25, filter: 'none' },
+        { name: 'hud_bottom_left', rx: 0.0, ry: 0.82, rw: 0.38, rh: 0.16, scale: 1.1, filter: 'none' },
         { name: 'sandcrawler_feed', rx: 0.0, ry: 0.31, rw: 0.35, rh: 0.18, scale: 1.2, filter: 'none' },
       ];
     }
 
     const bridge = window.droidHud;
-    const useRawGray = Boolean(bridge?.ocrRawBandSheet);
+    const useRawGray = Boolean(bridge?.ocrRawBandSheet) && !this.disableRawGray;
     const { width, height, grayBytes, bands } = this.buildRawGrayBandSheet(video, safe, reqs);
 
     const payload: QueuedOcrPayload = {
@@ -897,6 +899,19 @@ export class WgcLiveWatcher {
           badges: payload.rebirthBadges ? { rebirthNeed: payload.rebirthBadges } : {},
           ...(payload.cardImageBase64 ? { cardImageBase64: payload.cardImageBase64 } : {}),
         });
+      } else if (this.running && res && !res.ok && res.error) {
+        if (payload.mode === 'raw_gray8') {
+          this.disableRawGray = true;
+        }
+        const now = Date.now();
+        if (now - this.lastOcrErrAtMs >= 10000) {
+          this.lastOcrErrAtMs = now;
+          this.opts.onEvent({
+            push: true,
+            event: 'worker_error',
+            error: res.error,
+          });
+        }
       }
     } finally {
       this.ocrInFlight = false;

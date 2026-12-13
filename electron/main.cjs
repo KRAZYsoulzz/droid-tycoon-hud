@@ -182,16 +182,26 @@ function ensureScannerWorker() {
     }
   });
 
+  let workerErrTail = '';
   scannerProc.stderr.setEncoding('utf8');
   scannerProc.stderr.on('data', (errChunk) => {
-    if (errChunk.trim()) {
-      console.error('[scanner-worker]', errChunk.trim());
+    const clean = errChunk.trim();
+    if (clean) {
+      console.error('[scanner-worker]', clean);
+      workerErrTail = clean.slice(0, 240);
     }
   });
 
-  scannerProc.on('exit', () => {
+  scannerProc.on('exit', (code) => {
+    if (mainWindow && !mainWindow.isDestroyed() && (code !== 0 || workerErrTail)) {
+      mainWindow.webContents.send('scanner:event', {
+        push: true,
+        event: 'worker_error',
+        error: workerErrTail || `OCR worker exited with code ${code}`,
+      });
+    }
     for (const entry of pendingScannerMap.values()) {
-      entry.resolve({ ok: false, error: 'Scanner worker exited unexpectedly' });
+      entry.resolve({ ok: false, error: workerErrTail || 'Scanner worker exited unexpectedly' });
     }
     pendingScannerMap.clear();
     scannerFallbackQueue = [];
