@@ -100,6 +100,12 @@ public sealed class ProbeDetection {
     public double SellCloseY0;
     public double SellCloseX1;
     public double SellCloseY1;
+    public int RawBars;
+    public int AlignedButtons;
+    public int CardDark;
+    public int SellOrange;
+    public int SellMatchedRows;
+    public string RejectReason;
 }
 
 public sealed class OcrJob {
@@ -605,9 +611,9 @@ public static class FastOcrHelper {
             }
         }
 
-        // 1. Mathematically verified Yellow Button-Stack Locator (immune to 2px cyan border loss at 1440p!)
+        // 1. Mathematically verified Yellow Button-Stack Locator (HDR, hover, and 50%-125% HUD scale resilient!)
         int bxMin = (int)(PROBE_W * 0.35), bxMax = (int)(PROBE_W * 0.97);
-        int byMin = (int)(PROBE_H * 0.05), byMax = (int)(PROBE_H * 0.89);
+        int byMin = (int)(PROBE_H * 0.04), byMax = (int)(PROBE_H * 0.95);
         int[] rowYel = new int[PROBE_H];
         int[] rowX0 = new int[PROBE_H];
         int[] rowX1 = new int[PROBE_H];
@@ -618,7 +624,8 @@ public static class FastOcrHelper {
             for (int x = bxMin; x < bxMax; x++) {
                 int i = ro + x * 3;
                 int b = probe[i], g = probe[i + 1], r = probe[i + 2];
-                if (r > 185 && g > 135 && b < 130 && (r - b) > 70) {
+                if ((r > 170 && g > 125 && b < 155 && (r - b) > 50) ||
+                    (r > 218 && g > 192 && b < 208 && (r - b) > 18)) {
                     rowYel[y]++;
                     if (x < rowX0[y]) rowX0[y] = x;
                     if (x > rowX1[y]) rowX1[y] = x;
@@ -630,18 +637,18 @@ public static class FastOcrHelper {
         bool inBar = false;
         int barStart = 0;
         for (int y = byMin; y <= byMax; y++) {
-            bool isHit = (y < byMax && rowYel[y] >= 22);
+            bool isHit = (y < byMax && rowYel[y] >= 16);
             if (isHit && !inBar) { inBar = true; barStart = y; }
             else if (!isHit && inBar) {
                 inBar = false;
                 int bh = y - barStart;
-                if (bh >= 4 && bh <= 34) {
+                if (bh >= 3 && bh <= 38) {
                     int lx = PROBE_W, rx = 0;
                     for (int k = barStart; k < y; k++) {
                         if (rowX0[k] < lx) lx = rowX0[k];
                         if (rowX1[k] > rx) rx = rowX1[k];
                     }
-                    if ((rx - lx) >= 36) rawBars.Add(new int[] { barStart, y - 1, lx, rx });
+                    if ((rx - lx) >= 28) rawBars.Add(new int[] { barStart, y - 1, lx, rx });
                 }
             }
         }
@@ -656,31 +663,55 @@ public static class FastOcrHelper {
             medX0 = xs[xs.Length / 2];
             medX1 = x1s[x1s.Length / 2];
             for (int k = 0; k < rawBars.Count; k++) {
-                if (Math.Abs(rawBars[k][2] - medX0) <= 12 && Math.Abs(rawBars[k][3] - medX1) <= 16) {
+                if (Math.Abs(rawBars[k][2] - medX0) <= 14 && Math.Abs(rawBars[k][3] - medX1) <= 18) {
                     alignedBars.Add(rawBars[k]);
                 }
             }
         }
+        det.RawBars = rawBars.Count;
+        det.AlignedButtons = alignedBars.Count;
         bool hasButtonStack = (alignedBars.Count >= 3);
 
-        // 2. Hover-proof & scale-proof SELL DROID? confirmation detector (widened ry=0.52..0.88 + pale-yellow hover!)
+        // 2. Row-aligned & scale-proof SELL DROID? confirmation detector (matches frameDetector.ts — zero false positives!)
         if (!hasButtonStack) {
             int sellOrange = countBox(0.14, 0.26, 0.84, 0.62, (r, g, b) => r > 180 && g > 90 && g < 232 && b < 98);
-            int sellBtnYellow = countBox(0.42, 0.52, 0.82, 0.88, (r, g, b) =>
-                (r > 188 && g > 145 && b < 170 && (r - b) > 48) ||
-                (r > 224 && g > 202 && b < 216 && (r - b) > 18)
-            );
-            int sellBtnGrayLeft = countBox(0.14, 0.52, 0.48, 0.88, (r, g, b) =>
-                Math.Abs(r - g) < 28 && Math.Abs(g - b) < 28 && r > 80 && r < 248
-            );
-            int sellTealPanel = countBox(0.10, 0.24, 0.86, 0.88, (r, g, b) =>
-                (b > r + 8 && b > 35 && r < 80 && g < 135) || (g > 145 && b > 170 && r < 98)
-            );
+            det.SellOrange = sellOrange;
             int topRightYellowStack = countBox(0.62, 0.12, 0.92, 0.26, (r, g, b) => r > 190 && g > 140 && b < 115 && (r - b) > 70);
 
-            if (topRightYellowStack < 28 &&
-                ((sellOrange >= 8 && sellBtnYellow >= 20 && sellBtnGrayLeft >= 18) ||
-                 (sellOrange >= 12 && sellTealPanel >= 50 && (sellBtnYellow >= 18 || sellBtnGrayLeft >= 18)))) {
+            int matchedBtnRows = 0;
+            if (topRightYellowStack < 28 && sellOrange >= 8) {
+                int yRowMin = (int)(PROBE_H * 0.53);
+                int yRowMax = (int)(PROBE_H * 0.91);
+                int leftX0 = (int)(PROBE_W * 0.14);
+                int leftX1 = (int)(PROBE_W * 0.48);
+                int rightX0 = (int)(PROBE_W * 0.50);
+                int rightX1 = (int)(PROBE_W * 0.84);
+
+                for (int y = yRowMin; y < yRowMax; y++) {
+                    int ro = y * rowBytes;
+                    int gCnt = 0;
+                    for (int x = leftX0; x < leftX1; x++) {
+                        int i = ro + x * 3;
+                        int b = probe[i], g = probe[i + 1], r = probe[i + 2];
+                        if (Math.Abs(r - g) < 26 && Math.Abs(g - b) < 26 && r >= 95 && r <= 232) gCnt++;
+                    }
+                    if (gCnt < 42) continue;
+
+                    int yCnt = 0;
+                    for (int x = rightX0; x < rightX1; x++) {
+                        int i = ro + x * 3;
+                        int b = probe[i], g = probe[i + 1], r = probe[i + 2];
+                        if ((r > 188 && g > 145 && b < 165 && (r - b) > 48) ||
+                            (r > 224 && g > 202 && b < 216 && (r - b) > 18)) {
+                            yCnt++;
+                        }
+                    }
+                    if (yCnt >= 42) matchedBtnRows++;
+                }
+            }
+            det.SellMatchedRows = matchedBtnRows;
+
+            if (matchedBtnRows >= 6) {
                 det.ScreenKind = "sell_modal";
                 det.Confidence = 0.96;
                 det.FrameHash = "5E11000000000001";
@@ -727,8 +758,9 @@ public static class FastOcrHelper {
             }
         }
 
-        // 3. Droid Card (Verified Button-Stack + Dark Interior OR Calibrated Template)
-        int cardDark = countBox(0.09, 0.12, 0.88, 0.88, (r, g, b) => r < 30 && g < 30 && b < 30);
+        // 3. Droid Card (Verified Button-Stack + HDR-safe Dark Interior OR Calibrated Template)
+        int cardDark = countBox(0.09, 0.12, 0.88, 0.88, (r, g, b) => r < 52 && g < 54 && b < 60);
+        det.CardDark = cardDark;
         bool tplCardHit = false;
         double tplCardScore = 0.0;
         if (tplDroidCard != null) {
@@ -736,7 +768,8 @@ public static class FastOcrHelper {
             if (tplCardScore >= tplDroidCard.Threshold) tplCardHit = true;
         }
 
-        if (hasButtonStack && cardDark >= 42) {
+        int minDarkReq = (alignedBars.Count >= 4) ? 16 : 32;
+        if (hasButtonStack && cardDark >= minDarkReq) {
             det.ScreenKind = "droid_card";
             det.UsedTemplate = tplCardHit;
             det.Confidence = tplCardHit ? Math.Max(0.95, tplCardScore) : 0.96;
@@ -2709,6 +2742,65 @@ try {
                     $out = Analyze-StaticBitmap -Bitmap $bmp -ForceCardCheck $forceCard
                     if ($rid -ge 0) { $out['_rid'] = $rid }
                     [NativeStreamWatcher]::EmitLine(($out | ConvertTo-Json -Compress -Depth 6))
+                } finally {
+                    $bmp.Dispose()
+                }
+            }
+            elseif ($req.cmd -eq 'capture_debug_snapshot') {
+                $monIdx = if ($null -ne $req.monitorIndex) { [int]$req.monitorIndex } else { 0 }
+                $b = Resolve-MonitorBounds -MonitorIndex $monIdx -Bounds $req.bounds
+                $bmp = [FastOcrHelper]::CaptureRegionBitBlt($b.x, $b.y, $b.w, $b.h)
+                try {
+                    $safeRect = [FastOcrHelper]::GetModalSafeRect($bmp.Width, $bmp.Height)
+                    $probe = [FastOcrHelper]::DownsampleBitmapToProbe($bmp, $safeRect)
+                    $det = [FastOcrHelper]::DetectScreenFromProbe(
+                        $probe,
+                        [NativeStreamWatcher]::GetTemplate('droid_card'),
+                        [NativeStreamWatcher]::GetTemplate('sell_modal'),
+                        [NativeStreamWatcher]::GetTemplate('droid_sold'),
+                        'hud',
+                        1.0
+                    )
+                    $ms = New-Object System.IO.MemoryStream
+                    try {
+                        $snapW = [Math]::Min(960, $bmp.Width)
+                        $snapH = [Math]::Max(120, [int][Math]::Round($bmp.Height * ($snapW / [double]$bmp.Width)))
+                        $scaled = New-Object System.Drawing.Bitmap($snapW, $snapH)
+                        try {
+                            $g = [System.Drawing.Graphics]::FromImage($scaled)
+                            try {
+                                $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::Bilinear
+                                $g.DrawImage($bmp, 0, 0, $snapW, $snapH)
+                            } finally { $g.Dispose() }
+                            $scaled.Save($ms, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+                        } finally { $scaled.Dispose() }
+                        $jpgB64 = [Convert]::ToBase64String($ms.ToArray())
+                    } finally { $ms.Dispose() }
+
+                    $reply = @{
+                        ok = $true
+                        ts = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+                        screenKind = $det.ScreenKind
+                        confidence = [Math]::Round($det.Confidence, 3)
+                        hudScale = [Math]::Round($det.HudScale, 2)
+                        usedTemplate = $det.UsedTemplate
+                        visualVariant = $det.VisualVariant
+                        width = $bmp.Width
+                        height = $bmp.Height
+                        diagnostics = @{
+                            rawBars = $det.RawBars
+                            alignedButtons = $det.AlignedButtons
+                            cardDark = $det.CardDark
+                            sellOrange = $det.SellOrange
+                            sellMatchedRows = $det.SellMatchedRows
+                            tplCardScore = 0
+                            tplSellScore = 0
+                            rejectReason = $(if ($det.RejectReason) { $det.RejectReason } else { '' })
+                        }
+                        rawFramePngDataUrl = "data:image/jpeg;base64,$jpgB64"
+                    }
+                    if ($rid -ge 0) { $reply['_rid'] = $rid }
+                    [NativeStreamWatcher]::EmitLine(($reply | ConvertTo-Json -Compress -Depth 6))
                 } finally {
                     $bmp.Dispose()
                 }

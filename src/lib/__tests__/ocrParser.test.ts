@@ -617,6 +617,73 @@ describe('ocrParser', () => {
     expect(res100.hud.rebirthLevel).toBe(19);
     expect(res100.hud.kyberCrystalsText).toBe('14');
   });
+
+  it('reports exact cardDiagnostic failure reasons and handles OCR digit-letter swaps in owner controls', () => {
+    // 1. Missing owner controls -> explicit cardDiagnostic
+    const noControls = parseScannerFrame({
+      ok: true,
+      screenKind: 'droid_card',
+      rois: {
+        droid_card_name: ['MOUSE'],
+        droid_card_meta: ['DEFAULT COMMON'],
+        droid_card_actions: ['GARBAGE'],
+      },
+    });
+    expect(noControls.modal).toBeNull();
+    expect(noControls.cardDiagnostic).toContain('no_owner_controls');
+
+    // 2. Owner controls present but unrecognized droid name -> explicit cardDiagnostic
+    const badName = parseScannerFrame({
+      ok: true,
+      screenKind: 'droid_card',
+      rois: {
+        droid_card_name: ['XYZ-UNKNOWN'],
+        droid_card_meta: ['COMMON'],
+        droid_card_actions: ['WORK 10/33', 'SELL', 'CLOSE'],
+      },
+    });
+    expect(badName.modal).toBeNull();
+    expect(badName.cardDiagnostic).toContain('no_droid_name_match');
+
+    // 3. Digit-letter swapped owner buttons (W0RK / 5ELL / CL0SE) still pass owner control check!
+    const ocrTypoControls = parseScannerFrame({
+      ok: true,
+      screenKind: 'droid_card',
+      rois: {
+        droid_card_name: ['MOUSE'],
+        droid_card_tier_raw: ['DEFAULT COMMON'],
+        droid_card_actions: ['C W0RK 29/33', '5ELL', 'CL0SE'],
+        droid_card_sell_btn: ['665'],
+      },
+    });
+    expect(ocrTypoControls.modal?.kind).toBe('droid_card');
+    if (ocrTypoControls.modal?.kind === 'droid_card') {
+      expect(ocrTypoControls.modal.droidId).toBe('MOUSE');
+      expect(ocrTypoControls.modal.variant).toBe('BASE');
+      expect(ocrTypoControls.modal.hasOwnerControls).toBe(true);
+    }
+    expect(ocrTypoControls.cardDiagnostic ?? null).toBeNull();
+  });
+
+  it('uses dual-pass hud_row_top_inv / hud_row_bot_inv and prevents Credits from bleeding into Chips', () => {
+    const res = parseScannerFrame({
+      ok: true,
+      screenKind: 'hud',
+      rois: {
+        hud_credits: ['42.88B'],
+        // Bright background caused raw pass to miss chips, but inverted pass caught it AND clipped Credits prefix
+        hud_row_top: [],
+        hud_row_top_inv: ['42.8B', '160.39K', '915'],
+        hud_row_bot: [],
+        hud_row_bot_inv: ['28', '57'],
+      },
+    });
+    expect(res.hud.creditsText).toBe('42.88B');
+    expect(res.hud.upgradeChipsText).toBe('160.39K');
+    expect(res.hud.novaCrystalsText).toBe('915');
+    expect(res.hud.rebirthLevel).toBe(28);
+    expect(res.hud.kyberCrystalsText).toBe('57');
+  });
 });
 
 

@@ -1,5 +1,12 @@
 /// <reference types="vite/client" />
 import type { OcrScanOutput } from '../lib/ocrParser';
+import type { ProbeDiagnostics } from '../lib/frameDetector';
+import type {
+  BugReportBundle,
+  DiagCategory,
+  DiagLevel,
+  LiveProbeSnapshot,
+} from '../lib/diagnostics';
 
 export interface MonitorOption {
   index: number;
@@ -18,6 +25,7 @@ export interface StreamMetricsEvent {
   monitorLabel: string;
   calibratedAnchors?: string[];
   engine?: string;
+  diagnostics?: ProbeDiagnostics;
 }
 
 export interface ModalTransitionEvent {
@@ -33,6 +41,7 @@ export interface ModalTransitionEvent {
   monitorLabel?: string;
   width?: number;
   height?: number;
+  diagnostics?: ProbeDiagnostics;
   ts: number;
 }
 
@@ -59,6 +68,8 @@ export interface RawInputEvent {
 export interface OcrResultEvent extends OcrScanOutput {
   push: true;
   event: 'ocr_result';
+  ocrMode?: 'raw_gray8' | 'png' | 'native';
+  ocrStage?: 'fast' | 'deep' | 'hud' | 'manual';
 }
 
 export interface WorkerErrorEvent {
@@ -82,6 +93,21 @@ export interface UpdateStatusEvent {
   version?: string;
   progress?: number;
   message?: string;
+}
+
+export interface DiagSystemInfo {
+  version: string;
+  platform: string;
+  isElectron: boolean;
+  electronVersion?: string;
+  displays: Array<{
+    id: number;
+    bounds: { x: number; y: number; width: number; height: number };
+    scaleFactor: number;
+    primary: boolean;
+  }>;
+  logPath: string;
+  workerStderrTail?: string;
 }
 
 export interface SerializedTemplate {
@@ -176,6 +202,24 @@ export interface DroidHudBridge {
   checkForUpdates?: () => Promise<{ ok: boolean; version?: string; error?: string }>;
   installUpdate?: () => Promise<void>;
   onUpdaterStatus?: (cb: (ev: UpdateStatusEvent) => void) => () => void;
+  writeDiagLog?: (entry: {
+    ts: number;
+    level: DiagLevel;
+    category: DiagCategory;
+    message: string;
+    data?: Record<string, unknown>;
+  }) => Promise<boolean>;
+  getDiagInfo?: () => Promise<DiagSystemInfo>;
+  exportBugReport?: (bundle: BugReportBundle) => Promise<{
+    ok: boolean;
+    filePath?: string;
+    dirPath?: string;
+    error?: string;
+  }>;
+  openLogsFolder?: () => Promise<{ ok: boolean; dirPath?: string; error?: string }>;
+  captureNativeDebugSnapshot?: (
+    monitorIndex?: number
+  ) => Promise<{ ok: boolean; error?: string } & Partial<LiveProbeSnapshot>>;
 }
 
 declare global {

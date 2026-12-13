@@ -20,6 +20,7 @@ import type {
   VariantId,
 } from '../types/game';
 import type { CalibrationSummary, MonitorOption, StreamMetricsEvent, UpdateStatusEvent } from '../types/global';
+import type { LastOcrDebugSnapshot } from '../lib/diagnostics';
 import { CycleFinderModal } from './deck/CycleFinderModal';
 import { DeckSidebar, type DeckTab } from './deck/DeckSidebar';
 import { DroidexView } from './deck/DroidexView';
@@ -72,6 +73,13 @@ interface CommandDeckProps {
   onResetHudLayout?: () => void;
   onCheckUpdates?: () => void;
   onInstallUpdate?: () => void;
+  lastCardOcrDebug?: LastOcrDebugSnapshot | null;
+  lastHudOcrDebug?: LastOcrDebugSnapshot | null;
+  exportingBugReport?: boolean;
+  bugReportNotice?: string | null;
+  onExportBugReport?: () => void;
+  onCopyDebugLog?: () => void;
+  onOpenLogsFolder?: () => void;
   onToggleAutoScan: () => void;
   onToggleVisitingMode: () => void;
   onSetScannerConfig: (
@@ -151,6 +159,13 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
   onResetHudLayout,
   onCheckUpdates,
   onInstallUpdate,
+  lastCardOcrDebug,
+  lastHudOcrDebug,
+  exportingBugReport,
+  bugReportNotice,
+  onExportBugReport,
+  onCopyDebugLog,
+  onOpenLogsFolder,
   onToggleAutoScan,
   onToggleVisitingMode,
   onSetScannerConfig,
@@ -431,6 +446,13 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
                 onResetHudLayout={onResetHudLayout}
                 onCheckUpdates={onCheckUpdates}
                 onInstallUpdate={onInstallUpdate}
+                lastCardOcrDebug={lastCardOcrDebug}
+                lastHudOcrDebug={lastHudOcrDebug}
+                exportingBugReport={exportingBugReport}
+                bugReportNotice={bugReportNotice}
+                onExportBugReport={onExportBugReport}
+                onCopyDebugLog={onCopyDebugLog}
+                onOpenLogsFolder={onOpenLogsFolder}
                 onSetScannerConfig={onSetScannerConfig}
               />
             )}

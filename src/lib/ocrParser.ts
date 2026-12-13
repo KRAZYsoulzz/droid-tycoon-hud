@@ -91,6 +91,7 @@ export interface ParsedFrameResult {
   hud: ParsedHudUpdate;
   sandcrawlerSpawns: ParsedSandcrawlerSpawn[];
   rawSummary: string[];
+  cardDiagnostic?: string | null;
 }
 
 const ALL_DROID_IDS = Object.keys(GAME_DATA.droids).sort((a, b) => b.length - a.length);
@@ -713,25 +714,43 @@ function hasOwnedCardControls(actionsUpper: string, fullCardUpper: string): bool
     withoutPerkCrafting.includes('NEXT BLUEPRINT');
 
   const hasExplicitOwnerBtn =
-    /\bWORK\b/.test(actionsUpper) ||
-    /\bLOUNGE\b/.test(actionsUpper) ||
-    /\bSWAP\b/.test(actionsUpper) ||
-    /\bCUSTOMIZE\b/.test(actionsUpper) ||
+    /\bW[O0Q]RK\b/.test(actionsUpper) ||
+    /\bL[O0]UNGE\b/.test(actionsUpper) ||
+    /\bSW[A4]P\b/.test(actionsUpper) ||
+    /\bCUST[O0]M[I1]ZE\b/.test(actionsUpper) ||
     /\bRETURN\b/.test(actionsUpper);
 
   const hasSellWithCardContext =
-    /\bSELL\b/.test(actionsUpper) &&
-    (/\bCLOSE\b/.test(actionsUpper) ||
-      /\bFUSION\b/.test(actionsUpper) ||
+    /\bS[E3]LL\b/.test(actionsUpper) &&
+    (/\bCL[O0]SE\b/.test(actionsUpper) ||
+      /\bFUSI[O0]N\b/.test(actionsUpper) ||
       /\d{1,2}\s*[/\\]\s*\d{1,2}/.test(actionsUpper));
 
   if (hasCraftingOrWorldNoise && !hasExplicitOwnerBtn) return false;
   return hasExplicitOwnerBtn || hasSellWithCardContext;
 }
 
+function isLikelySameMetricToken(a: string, b: string): boolean {
+  const na = a.trim().toLowerCase();
+  const nb = b.trim().toLowerCase();
+  if (!na || !nb) return false;
+  if (na === nb || na.endsWith(nb) || nb.endsWith(na)) return true;
+  const ma = na.match(/^(\d+(?:\.\d+)?)(qi|qa|t|b|m|k)$/);
+  const mb = nb.match(/^(\d+(?:\.\d+)?)(qi|qa|t|b|m|k)$/);
+  if (ma && mb && ma[2] === mb[2]) {
+    const va = Number(ma[1]);
+    const vb = Number(mb[1]);
+    if (va > 0 && vb > 0 && Math.abs(va - vb) / Math.max(va, vb) <= 0.12) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
   const rois = scan.rois ?? {};
   const rawSummary: string[] = [];
+  let cardDiagnostic: string | null = null;
 
   const upgradeHeader = rois.upgrade_header ?? [];
   const upgradeLeft = rois.upgrade_left ?? [];
@@ -1014,8 +1033,15 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
           loungeUsed: loungeFrac?.[0],
           loungeMax: loungeFrac?.[1],
         };
+        if (variant === null) {
+          cardDiagnostic = `variant_unclear(droid=${resolved.droidId}, tier=[${cardTierRaw.join(' ')}], sell=[${cardSellBtn.join(' ')}], visual=${scan.visualVariant || 'none'})`;
+        }
         rawSummary.push(`Droid Card: ${resolved.droidId} [${variant ?? 'TIER_UNCLEAR'}]`);
+      } else if (scan.screenKind === 'droid_card') {
+        cardDiagnostic = `no_droid_name_match(name=[${cardName.join(' ')}], meta=[${cardAllMeta.slice(0, 4).join(' ')}], sell=[${cardSellBtn.join(' ')}])`;
       }
+    } else if (scan.screenKind === 'droid_card') {
+      cardDiagnostic = `no_owner_controls(actions=[${cardActions.join(' ')}], sell=[${cardSellBtn.join(' ')}], name=[${cardName.join(' ')}])`;
     }
   }
 
@@ -1027,17 +1053,29 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
       rois.hud_nova ||
       rois.hud_kyber ||
       rois.hud_row_top ||
+      rois.hud_row_top_inv ||
       rois.hud_row_bot ||
+      rois.hud_row_bot_inv ||
       rois.hud_s100_credits ||
       rois.hud_s100_row_top ||
       rois.hud_s100_row_bot
   );
 
   if (hasDedicatedHudRois) {
+    const pickBestHudRowTokens = (rawLines: string[], invLines: string[] = []): string[] => {
+      const a = extractHudRowTokens(rawLines);
+      if (invLines.length === 0) return a;
+      const b = extractHudRowTokens(invLines);
+      if (b.length > a.length) return b;
+      return a.length > 0 ? a : b;
+    };
+
     const resolveBandPair = (
       credLines: string[],
       topLines: string[],
-      botLines: string[]
+      botLines: string[],
+      topInvLines: string[] = [],
+      botInvLines: string[] = []
     ) => {
       let c = extractFormattedMetric(credLines);
       let ch: string | undefined;
@@ -1045,41 +1083,46 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
       let ky: string | undefined;
       let rb: number | undefined;
 
-      const rowTopTokens = extractHudRowTokens(topLines);
+      const rowTopTokens = pickBestHudRowTokens(topLines, topInvLines);
       if (rowTopTokens.length >= 3) {
         const tail = rowTopTokens.slice(-3);
         if (!c) c = tail[0];
         ch = tail[1];
         nv = tail[2];
       } else if (rowTopTokens.length === 2) {
-        const firstIsCredits = Boolean(
-          c &&
-            (rowTopTokens[0].toLowerCase() === c.toLowerCase() ||
-              c.toLowerCase().endsWith(rowTopTokens[0].toLowerCase()))
-        );
+        const firstIsCredits = Boolean(c && isLikelySameMetricToken(rowTopTokens[0], c));
         if (firstIsCredits) {
-          nv = rowTopTokens[1];
+          if (/[A-Za-z]$/.test(rowTopTokens[1])) {
+            ch = rowTopTokens[1];
+          } else {
+            nv = rowTopTokens[1];
+          }
         } else {
           ch = rowTopTokens[0];
           nv = rowTopTokens[1];
         }
       } else if (rowTopTokens.length === 1) {
         const only = rowTopTokens[0];
-        const isCreditMatch = Boolean(
-          c &&
-            (only.toLowerCase() === c.toLowerCase() ||
-              c.toLowerCase().endsWith(only.toLowerCase()))
-        );
-        if (!isCreditMatch && /^\d{1,4}$/.test(only)) {
-          nv = only;
+        const isCreditMatch = Boolean(c && isLikelySameMetricToken(only, c));
+        if (!isCreditMatch) {
+          if (/[A-Za-z]$/.test(only)) {
+            ch = only;
+          } else if (/^\d{1,4}$/.test(only)) {
+            nv = only;
+          }
         }
       }
 
-      const rowBotTokens = extractHudRowTokens(botLines).filter((t) => /^\d{1,4}$/.test(t));
+      const rawBotInts = extractHudRowTokens(botLines).filter((t) => /^\d{1,4}$/.test(t));
+      const invBotInts = extractHudRowTokens(botInvLines).filter((t) => /^\d{1,4}$/.test(t));
+      const rowBotTokens = invBotInts.length > rawBotInts.length ? invBotInts : rawBotInts;
       if (rowBotTokens.length >= 2) {
         const firstRb = Number(rowBotTokens[0]);
         if (firstRb >= 1 && firstRb <= 50) rb = firstRb;
         ky = rowBotTokens[rowBotTokens.length - 1];
+      } else if (rowBotTokens.length === 1) {
+        const onlyNum = Number(rowBotTokens[0]);
+        if (onlyNum >= 1 && onlyNum <= 50) rb = onlyNum;
       }
       return { c, ch, nv, ky, rb };
     };
@@ -1087,7 +1130,9 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
     const primary = resolveBandPair(
       rois.hud_credits ?? [],
       rois.hud_row_top ?? [],
-      rois.hud_row_bot ?? []
+      rois.hud_row_bot ?? [],
+      rois.hud_row_top_inv ?? [],
+      rois.hud_row_bot_inv ?? []
     );
     const hasPrimaryTop = Boolean(primary.c || primary.ch || primary.nv);
     const fallback = hasPrimaryTop
@@ -1169,5 +1214,5 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
     }
   }
 
-  return { modal, hud, sandcrawlerSpawns, rawSummary };
+  return { modal, hud, sandcrawlerSpawns, rawSummary, ...(cardDiagnostic ? { cardDiagnostic } : {}) };
 }

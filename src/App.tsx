@@ -13,6 +13,14 @@ import {
   type SellMachineState,
 } from './lib/sellStateMachine';
 import { WgcLiveWatcher } from './lib/wgcWatcher';
+import {
+  diagLogger,
+  formatDiagnosticSummaryText,
+  recordDiag,
+  type BugReportBundle,
+  type LastOcrDebugSnapshot,
+  type LiveProbeSnapshot,
+} from './lib/diagnostics';
 import { useTrackerStore } from './store/useTrackerStore';
 import type { CycleId, DroidLocation, KyberColor, OwnedDroid, UndoableNotice, VariantId } from './types/game';
 import type { CalibrationSummary, ScannerPushEvent, StreamMetricsEvent, UpdateStatusEvent } from './types/global';
@@ -74,6 +82,10 @@ export function App() {
   const [syncingHudLayout, setSyncingHudLayout] = useState(false);
   const [updateStatus, setUpdateStatus] = useState<UpdateStatusEvent | null>(null);
   const [undoNotice, setUndoNotice] = useState<UndoableNotice | null>(null);
+  const [lastCardOcrDebug, setLastCardOcrDebug] = useState<LastOcrDebugSnapshot | null>(null);
+  const [lastHudOcrDebug, setLastHudOcrDebug] = useState<LastOcrDebugSnapshot | null>(null);
+  const [exportingBugReport, setExportingBugReport] = useState(false);
+  const [bugReportNotice, setBugReportNotice] = useState<string | null>(null);
 
   const sellMachineRef = useRef<SellMachineState>(createInitialSellMachineState());
   const wgcWatcherRef = useRef<WgcLiveWatcher | null>(null);
@@ -87,6 +99,36 @@ export function App() {
   const lastDecisionHashRef = useRef<string | null>(null);
   const lastNativeDeepHashRef = useRef<string | null>(null);
   const loggedFirstHudLockRef = useRef(false);
+  const lastOcrDebugRef = useRef<LastOcrDebugSnapshot | null>(null);
+  const lastCardFailNoticeAtRef = useRef(0);
+
+  // Capture uncaught renderer errors & unhandled promise rejections into the diagnostic trace
+  useEffect(() => {
+    const onErr = (ev: ErrorEvent) => {
+      recordDiag('error', 'runtime', ev.message || 'Uncaught window error', {
+        source: ev.filename,
+        line: ev.lineno,
+        col: ev.colno,
+      });
+    };
+    const onRej = (ev: PromiseRejectionEvent) => {
+      const reason = ev.reason instanceof Error ? ev.reason.message : String(ev.reason ?? 'Unknown rejection');
+      recordDiag('error', 'runtime', `Unhandled rejection: ${reason}`);
+    };
+    window.addEventListener('error', onErr);
+    window.addEventListener('unhandledrejection', onRej);
+    return () => {
+      window.removeEventListener('error', onErr);
+      window.removeEventListener('unhandledrejection', onRej);
+    };
+  }, []);
+
+  // Auto-dismiss bug report status notice
+  useEffect(() => {
+    if (!bugReportNotice) return;
+    const timer = setTimeout(() => setBugReportNotice(null), 6500);
+    return () => clearTimeout(timer);
+  }, [bugReportNotice]);
 
   // Auto-dismiss undo notice after 14 seconds
   useEffect(() => {
@@ -466,13 +508,18 @@ export function App() {
     (
       res: OcrScanOutput,
       isManual: boolean,
-      fromPushStream = false
-    ): { needsDecisionFallback: boolean; cardResolved: boolean } => {
+      fromPushStream = false,
+      ocrMeta?: { mode?: 'raw_gray8' | 'png' | 'native'; stage?: 'fast' | 'deep' | 'hud' | 'manual' }
+    ): { needsDecisionFallback: boolean; cardResolved: boolean; cardDiagnostic: string | null } => {
       if (!res.ok) {
+        recordDiag('error', 'ocr', res.error || 'OCR scan failed', {
+          screenKind: res.screenKind,
+          isManual,
+        });
         if (isManual && res.error) {
           pushDetection({ type: 'error', summary: `Scan failed: ${res.error}` });
         }
-        return { needsDecisionFallback: false, cardResolved: false };
+        return { needsDecisionFallback: false, cardResolved: false, cardDiagnostic: res.error || null };
       }
 
       setLastScanInfo({
@@ -483,6 +530,46 @@ export function App() {
       });
 
       const parsed = parseScannerFrame(res);
+      const ocrSnap: LastOcrDebugSnapshot = {
+        ts: Date.now(),
+        screenKind: res.screenKind || 'hud',
+        elapsedMs: res.elapsedMs ?? 0,
+        mode: ocrMeta?.mode ?? (fromPushStream ? 'native' : 'native'),
+        stage: ocrMeta?.stage ?? (isManual ? 'manual' : 'fast'),
+        frameHash: res.frameHash,
+        rois: res.rois ?? {},
+        cardDiagnostic: parsed.cardDiagnostic ?? null,
+        parsedSummary: parsed.rawSummary,
+      };
+      lastOcrDebugRef.current = ocrSnap;
+
+      if (res.screenKind === 'droid_card' || parsed.modal?.kind === 'droid_card') {
+        setLastCardOcrDebug(ocrSnap);
+        const resolvedOk =
+          parsed.modal?.kind === 'droid_card' &&
+          parsed.modal.variant !== null &&
+          Boolean(parsed.modal.hasOwnerControls);
+        recordDiag(
+          resolvedOk ? 'info' : 'warn',
+          'parser',
+          resolvedOk && parsed.modal?.kind === 'droid_card'
+            ? `Card parsed: ${parsed.modal.droidId} [${parsed.modal.variant}] (${res.elapsedMs ?? 0}ms)`
+            : `Card unresolved (${ocrSnap.stage}/${ocrSnap.mode}): ${parsed.cardDiagnostic || 'no match'}`,
+          {
+            elapsedMs: res.elapsedMs ?? 0,
+            rois: res.rois,
+            visualVariant: res.visualVariant,
+          }
+        );
+      } else if (
+        parsed.hud.creditsText ||
+        parsed.hud.upgradeChipsText ||
+        parsed.hud.novaCrystalsText ||
+        parsed.hud.kyberCrystalsText ||
+        typeof parsed.hud.rebirthLevel === 'number'
+      ) {
+        setLastHudOcrDebug(ocrSnap);
+      }
 
       // Update live HUD numbers immediately
       if (
@@ -712,7 +799,11 @@ export function App() {
               rawLines: parsed.rawSummary,
             });
           }
-          return { needsDecisionFallback: true, cardResolved: false };
+          return {
+            needsDecisionFallback: true,
+            cardResolved: false,
+            cardDiagnostic: parsed.cardDiagnostic ?? 'variant_unclear',
+          };
         }
 
         commitDetectedCard(
@@ -726,11 +817,26 @@ export function App() {
           card.detectedLocation ?? 'work',
           res.frameHash
         );
-        return { needsDecisionFallback: false, cardResolved: Boolean(card.hasOwnerControls) };
+        return {
+          needsDecisionFallback: false,
+          cardResolved: Boolean(card.hasOwnerControls),
+          cardDiagnostic: parsed.cardDiagnostic ?? null,
+        };
       } else {
         lastCardKeyRef.current = null;
         if (res.screenKind === 'droid_card') {
-          return { needsDecisionFallback: true, cardResolved: false };
+          if (isManual && parsed.cardDiagnostic) {
+            pushDetection({
+              type: 'error',
+              summary: `Card scan unresolved: ${parsed.cardDiagnostic}`,
+              rawLines: parsed.rawSummary,
+            });
+          }
+          return {
+            needsDecisionFallback: true,
+            cardResolved: false,
+            cardDiagnostic: parsed.cardDiagnostic ?? 'card_not_parsed',
+          };
         }
         if (isManual && parsed.rawSummary.length === 0) {
           const nonEmptyRois = Object.entries(res.rois ?? {})
@@ -750,7 +856,7 @@ export function App() {
         }
       }
 
-      return { needsDecisionFallback: false, cardResolved: false };
+      return { needsDecisionFallback: false, cardResolved: false, cardDiagnostic: parsed.cardDiagnostic ?? null };
     },
     [
       addDroidFromScan,
@@ -783,6 +889,7 @@ export function App() {
       }
 
       if (ev.event === 'worker_error') {
+        recordDiag('error', 'worker', ev.error);
         pushDetection({ type: 'error', summary: `Stream worker: ${ev.error}` });
         return;
       }
@@ -793,6 +900,11 @@ export function App() {
       }
 
       if (ev.event === 'input_signal') {
+        recordDiag('info', 'sell', `Input trigger: ${ev.action} (${ev.source})`, {
+          screenKind: ev.screenKind,
+          nx: ev.nx,
+          ny: ev.ny,
+        });
         const { next, action } = onInputSignal(
           sellMachineRef.current,
           { action: ev.action, source: ev.source },
@@ -804,6 +916,12 @@ export function App() {
       }
 
       if (ev.event === 'modal_transition') {
+        recordDiag('info', 'probe', `${ev.prevKind} -> ${ev.screenKind}`, {
+          conf: ev.confidence,
+          scale: ev.hudScale,
+          tpl: ev.usedTemplate,
+          ...(ev.diagnostics ? { diag: ev.diagnostics } : {}),
+        });
         if (ev.screenKind === 'hud') {
           lastCardKeyRef.current = null;
           lastNativeDeepHashRef.current = null;
@@ -848,13 +966,27 @@ export function App() {
       }
 
       if (ev.event === 'ocr_result') {
-        const { needsDecisionFallback, cardResolved } = processScanResult(ev, false, true);
+        const { needsDecisionFallback, cardResolved, cardDiagnostic } = processScanResult(ev, false, true, {
+          mode: ev.ocrMode,
+          stage: ev.ocrStage,
+        });
         if (ev.screenKind === 'droid_card') {
           if (wgcWatcherRef.current?.isRunning()) {
             wgcWatcherRef.current.markCardOcrOutcome(ev.frameHash, cardResolved);
           } else if (!cardResolved && ev.frameHash && ev.frameHash !== lastNativeDeepHashRef.current) {
             lastNativeDeepHashRef.current = ev.frameHash;
             void window.droidHud?.retryCardDeep?.();
+          }
+          // Surface a clear throttled diagnostic notice if Stage 2 Deep Pass still could not read the card
+          if (!cardResolved && ev.ocrStage === 'deep' && cardDiagnostic) {
+            const now = Date.now();
+            if (now - lastCardFailNoticeAtRef.current > 4000) {
+              lastCardFailNoticeAtRef.current = now;
+              pushDetection({
+                type: 'error',
+                summary: `Card detected but OCR unresolved: ${cardDiagnostic}`,
+              });
+            }
           }
         }
         if (needsDecisionFallback) {
@@ -1036,6 +1168,168 @@ export function App() {
 
   const handleInstallUpdate = useCallback(async () => {
     await window.droidHud?.installUpdate?.();
+  }, []);
+
+  const buildBugReportBundle = useCallback(async (): Promise<BugReportBundle> => {
+    let appInfo: BugReportBundle['appInfo'] = {
+      version: 'web-preview',
+      platform: typeof navigator !== 'undefined' ? navigator.platform : 'unknown',
+      isElectron: Boolean(window.droidHud?.isElectron),
+    };
+    if (window.droidHud?.getDiagInfo) {
+      try {
+        const info = await window.droidHud.getDiagInfo();
+        if (info) appInfo = info;
+      } catch {
+        // fallback to defaults
+      }
+    }
+
+    let lastProbe: LiveProbeSnapshot | null = null;
+    if (wgcWatcherRef.current?.isRunning()) {
+      lastProbe = wgcWatcherRef.current.captureDebugSnapshot();
+    } else if (window.droidHud?.captureNativeDebugSnapshot) {
+      try {
+        const snap = await window.droidHud.captureNativeDebugSnapshot(state.selectedMonitor);
+        if (snap?.ok && snap.diagnostics) {
+          lastProbe = {
+            ts: snap.ts ?? Date.now(),
+            screenKind: snap.screenKind ?? 'hud',
+            confidence: snap.confidence ?? 0,
+            hudScale: snap.hudScale ?? 1,
+            usedTemplate: Boolean(snap.usedTemplate),
+            visualVariant: snap.visualVariant ?? 'UNKNOWN',
+            width: snap.width ?? 0,
+            height: snap.height ?? 0,
+            diagnostics: snap.diagnostics,
+            rawFramePngDataUrl: snap.rawFramePngDataUrl,
+          };
+        }
+      } catch {
+        // ignore native snapshot timeout
+      }
+    }
+
+    return {
+      schemaVersion: 1,
+      generatedAt: new Date().toISOString(),
+      appInfo,
+      settings: {
+        captureEngine: state.captureEngine,
+        selectedMonitor: state.selectedMonitor,
+        streamFps: state.streamFps,
+        autoScanEnabled: state.autoScanEnabled,
+        inputTriggersEnabled: state.inputTriggersEnabled,
+        autoApplyCardAdds: state.autoApplyCardAdds,
+        autoApplyUpgrades: state.autoApplyUpgrades,
+        autoRemoveSold: state.autoRemoveSold,
+        visitingMode: state.visitingMode,
+        hideFromCapture: Boolean(state.hideFromCapture),
+        hudLayout: state.hudLayout ?? null,
+        calibration: calibrationSummary,
+      },
+      streamMetrics,
+      lastProbe,
+      lastOcr: lastOcrDebugRef.current,
+      lastCardOcr: lastCardOcrDebug,
+      lastHudOcr: lastHudOcrDebug,
+      recentFeed: state.detectionLog.slice(0, 40),
+      diagnostics: diagLogger.getAll(),
+    };
+  }, [
+    calibrationSummary,
+    lastCardOcrDebug,
+    lastHudOcrDebug,
+    state.autoApplyCardAdds,
+    state.autoApplyUpgrades,
+    state.autoRemoveSold,
+    state.autoScanEnabled,
+    state.captureEngine,
+    state.detectionLog,
+    state.hideFromCapture,
+    state.hudLayout,
+    state.inputTriggersEnabled,
+    state.selectedMonitor,
+    state.streamFps,
+    state.visitingMode,
+    streamMetrics,
+  ]);
+
+  const handleExportBugReport = useCallback(async () => {
+    setExportingBugReport(true);
+    try {
+      const bundle = await buildBugReportBundle();
+      if (window.droidHud?.exportBugReport) {
+        const res = await window.droidHud.exportBugReport(bundle);
+        if (res.ok) {
+          setBugReportNotice('Saved bug report bundle + frame snapshot & opened folder.');
+          pushDetection({
+            type: 'hud',
+            summary: `Bug report saved (${res.filePath?.split(/[\\/]/).pop() ?? 'bundle.json'})`,
+          });
+        } else {
+          setBugReportNotice(`Export failed: ${res.error || 'unknown error'}`);
+        }
+      } else {
+        const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `droid-tycoon-bug-report-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
+        a.click();
+        URL.revokeObjectURL(url);
+        setBugReportNotice('Downloaded bug report JSON.');
+      }
+    } finally {
+      setExportingBugReport(false);
+    }
+  }, [buildBugReportBundle, pushDetection]);
+
+  const handleCopyDebugLog = useCallback(async () => {
+    setExportingBugReport(true);
+    try {
+      const bundle = await buildBugReportBundle();
+      const text = formatDiagnosticSummaryText(bundle);
+      let copied = false;
+      if (navigator.clipboard?.writeText) {
+        try {
+          await navigator.clipboard.writeText(text);
+          copied = true;
+        } catch {
+          copied = false;
+        }
+      }
+      if (!copied) {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        copied = document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      setBugReportNotice(
+        copied
+          ? 'Copied diagnostic summary to clipboard — paste into Discord.'
+          : 'Could not copy to clipboard — try Save Bug Report instead.'
+      );
+    } catch {
+      setBugReportNotice('Could not copy to clipboard — try Save Bug Report instead.');
+    } finally {
+      setExportingBugReport(false);
+    }
+  }, [buildBugReportBundle]);
+
+  const handleOpenLogsFolder = useCallback(async () => {
+    if (!window.droidHud?.openLogsFolder) {
+      setBugReportNotice('Disk logs folder is only available in the desktop app.');
+      return;
+    }
+    const res = await window.droidHud.openLogsFolder();
+    if (!res.ok) {
+      setBugReportNotice(`Could not open logs folder: ${res.error || 'unknown error'}`);
+    }
   }, []);
 
   // Electron IPC listeners, monitor list, calibration status, & server-side Gemini env check
@@ -1271,6 +1565,13 @@ export function App() {
           onResetHudLayout={handleResetHudLayout}
           onCheckUpdates={handleCheckUpdates}
           onInstallUpdate={handleInstallUpdate}
+          lastCardOcrDebug={lastCardOcrDebug}
+          lastHudOcrDebug={lastHudOcrDebug}
+          exportingBugReport={exportingBugReport}
+          bugReportNotice={bugReportNotice}
+          onExportBugReport={handleExportBugReport}
+          onCopyDebugLog={handleCopyDebugLog}
+          onOpenLogsFolder={handleOpenLogsFolder}
           onToggleAutoScan={() =>
             setScannerConfig({ autoScanEnabled: !state.autoScanEnabled })
           }

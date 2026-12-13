@@ -56,4 +56,10 @@ contextBridge.exposeInMainWorld('droidHud', {
     ipcRenderer.on('updater:status', handler);
     return () => ipcRenderer.removeListener('updater:status', handler);
   },
+  writeDiagLog: (entry) => ipcRenderer.invoke('diag:log', entry),
+  getDiagInfo: () => ipcRenderer.invoke('diag:get-info'),
+  exportBugReport: (bundle) => ipcRenderer.invoke('diag:export-bundle', bundle),
+  openLogsFolder: () => ipcRenderer.invoke('diag:open-logs-folder'),
+  captureNativeDebugSnapshot: (monitorIndex = -1) =>
+    ipcRenderer.invoke('diag:capture-native-snapshot', monitorIndex),
 });

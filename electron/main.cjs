@@ -1,6 +1,7 @@
-const { app, BrowserWindow, desktopCapturer, globalShortcut, ipcMain, dialog, screen } = require('electron');
+const { app, BrowserWindow, desktopCapturer, globalShortcut, ipcMain, dialog, screen, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const os = require('os');
 const { spawn } = require('child_process');
 let autoUpdater = null;
 try {
@@ -17,6 +18,7 @@ let scannerReqSeq = 1;
 const pendingScannerMap = new Map();
 let scannerFallbackQueue = [];
 let scannerBuffer = '';
+let lastWorkerStderrTail = '';
 
 // Coalesced async state persistence so disk writes never stall IPC during rapid scanning
 let pendingStateWrite = null;
@@ -25,6 +27,57 @@ let stateWriteInFlight = false;
 const STATE_FILE = path.join(app.getPath('userData'), 'droid-tycoon-state.json');
 const BOUNDS_FILE = path.join(app.getPath('userData'), 'window-bounds.json');
 const ANCHOR_TEMPLATES_FILE = path.join(app.getPath('userData'), 'anchor-templates.json');
+const LOG_DIR = path.join(app.getPath('userData'), 'logs');
+const DIAG_LOG_FILE = path.join(LOG_DIR, 'diagnostic.log');
+const BUG_REPORTS_DIR = path.join(app.getPath('userData'), 'bug-reports');
+const MAX_DIAG_LOG_BYTES = 2 * 1024 * 1024;
+
+let diagLogQueue = [];
+let diagLogFlushing = false;
+
+async function flushDiagLogQueue() {
+  if (diagLogFlushing || diagLogQueue.length === 0) return;
+  diagLogFlushing = true;
+  try {
+    await fs.promises.mkdir(LOG_DIR, { recursive: true });
+    while (diagLogQueue.length > 0) {
+      const batch = diagLogQueue.splice(0, 64).join('');
+      try {
+        const st = await fs.promises.stat(DIAG_LOG_FILE).catch(() => null);
+        if (st && st.size > MAX_DIAG_LOG_BYTES) {
+          const rotated = `${DIAG_LOG_FILE}.1`;
+          await fs.promises.unlink(rotated).catch(() => {});
+          await fs.promises.rename(DIAG_LOG_FILE, rotated).catch(() => {});
+        }
+        await fs.promises.appendFile(DIAG_LOG_FILE, batch, 'utf8');
+      } catch {
+        // never crash app if log file is locked
+      }
+    }
+  } finally {
+    diagLogFlushing = false;
+  }
+}
+
+function appendDiagLog(level, category, message, data, ts = Date.now()) {
+  const iso = new Date(ts).toISOString();
+  const lvl = String(level || 'info').toUpperCase();
+  const cat = String(category || 'runtime');
+  let suffix = '';
+  if (data && typeof data === 'object') {
+    try {
+      suffix = ' ' + JSON.stringify(data);
+    } catch {
+      suffix = '';
+    }
+  }
+  const line = `[${iso}] [${lvl}] [${cat}] ${String(message || '')}${suffix}\n`;
+  diagLogQueue.push(line);
+  if (diagLogQueue.length > 500) {
+    diagLogQueue.splice(0, diagLogQueue.length - 500);
+  }
+  void flushDiagLogQueue();
+}
 
 function readJsonSafe(filePath, fallback) {
   try {
@@ -149,6 +202,7 @@ function ensureScannerWorker() {
     .replace(/app\.asar([\\/]?)$/i, 'app.asar.unpacked$1')
     .replace(/app\.asar([\\/])/i, 'app.asar.unpacked$1');
   const workerScript = path.join(workerDir, 'scanner-worker.ps1');
+  appendDiagLog('info', 'worker', 'Spawning scanner-worker.ps1', { workerScript });
   scannerProc = spawn('powershell.exe', [
     '-NoProfile',
     '-ExecutionPolicy',
@@ -172,6 +226,9 @@ function ensureScannerWorker() {
       try {
         parsed = JSON.parse(trimmed.replace(/[\u0000-\u001f\u007f]/g, ' '));
       } catch (err) {
+        appendDiagLog('error', 'worker', `Invalid worker JSON: ${err.message}`, {
+          rawSnippet: trimmed.slice(0, 260),
+        });
         resolvePendingByRidOrFifo(null, { ok: false, error: `Invalid worker JSON: ${err.message}`, raw: trimmed });
         continue;
       }
@@ -195,10 +252,15 @@ function ensureScannerWorker() {
     if (clean) {
       console.error('[scanner-worker]', clean);
       workerErrTail = clean.slice(0, 240);
+      lastWorkerStderrTail = workerErrTail;
+      appendDiagLog('warn', 'worker', 'Worker stderr', { stderr: clean.slice(0, 400) });
     }
   });
 
   scannerProc.on('exit', (code) => {
+    appendDiagLog(code === 0 ? 'info' : 'error', 'worker', `Scanner worker exited with code ${code}`, {
+      workerErrTail,
+    });
     if (mainWindow && !mainWindow.isDestroyed() && (code !== 0 || workerErrTail)) {
       mainWindow.webContents.send('scanner:event', {
         push: true,
@@ -789,7 +851,119 @@ ipcMain.handle('updater:install', () => {
   }
 });
 
+ipcMain.handle('diag:log', (_, entry) => {
+  if (!entry || typeof entry !== 'object') return false;
+  appendDiagLog(entry.level, entry.category, entry.message, entry.data, entry.ts);
+  return true;
+});
+
+ipcMain.handle('diag:get-info', () => {
+  const primaryId = screen.getPrimaryDisplay().id;
+  const displays = screen.getAllDisplays().map((d) => ({
+    id: d.id,
+    bounds: d.bounds,
+    scaleFactor: d.scaleFactor || 1,
+    primary: d.id === primaryId,
+  }));
+  return {
+    version: app.getVersion(),
+    platform: `${os.platform()} ${os.release()} (${os.arch()})`,
+    isElectron: true,
+    electronVersion: process.versions.electron,
+    displays,
+    logPath: DIAG_LOG_FILE,
+    workerStderrTail: lastWorkerStderrTail || undefined,
+  };
+});
+
+ipcMain.handle('diag:capture-native-snapshot', async (_, monitorIndex = -1) => {
+  const { resolvedIdx, bounds } = resolveMonitorTarget(monitorIndex);
+  return sendScannerCommand(
+    {
+      cmd: 'capture_debug_snapshot',
+      monitorIndex: resolvedIdx,
+      bounds,
+    },
+    6000
+  );
+});
+
+ipcMain.handle('diag:export-bundle', async (_, bundle) => {
+  try {
+    await fs.promises.mkdir(BUG_REPORTS_DIR, { recursive: true });
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const baseName = `droid-tycoon-bug-report-${stamp}`;
+    const jsonPath = path.join(BUG_REPORTS_DIR, `${baseName}.json`);
+
+    // Extract embedded probe/frame images into sibling files so the JSON stays crisp and readable
+    const cleanBundle = JSON.parse(JSON.stringify(bundle || {}));
+    const savedAttachments = [];
+    if (cleanBundle.lastProbe && typeof cleanBundle.lastProbe === 'object') {
+      const probeUrl = cleanBundle.lastProbe.annotatedProbePngDataUrl;
+      if (typeof probeUrl === 'string' && probeUrl.startsWith('data:image/')) {
+        const b64 = probeUrl.split(',')[1] || '';
+        if (b64) {
+          const probeFile = `${baseName}-probe.png`;
+          await fs.promises.writeFile(path.join(BUG_REPORTS_DIR, probeFile), Buffer.from(b64, 'base64'));
+          cleanBundle.lastProbe.annotatedProbePngDataUrl = `[saved as ${probeFile}]`;
+          savedAttachments.push(probeFile);
+        }
+      }
+      const frameUrl = cleanBundle.lastProbe.rawFramePngDataUrl;
+      if (typeof frameUrl === 'string' && frameUrl.startsWith('data:image/')) {
+        const ext = frameUrl.startsWith('data:image/png') ? 'png' : 'jpg';
+        const b64 = frameUrl.split(',')[1] || '';
+        if (b64) {
+          const frameFile = `${baseName}-frame.${ext}`;
+          await fs.promises.writeFile(path.join(BUG_REPORTS_DIR, frameFile), Buffer.from(b64, 'base64'));
+          cleanBundle.lastProbe.rawFramePngDataUrl = `[saved as ${frameFile}]`;
+          savedAttachments.push(frameFile);
+        }
+      }
+    }
+    if (savedAttachments.length > 0) {
+      cleanBundle.attachments = savedAttachments;
+    }
+
+    // Attach tail of persistent diagnostic.log if present
+    try {
+      if (fs.existsSync(DIAG_LOG_FILE)) {
+        const rawLog = await fs.promises.readFile(DIAG_LOG_FILE, 'utf8');
+        cleanBundle.diskLogTail = rawLog.split(/\r?\n/).filter(Boolean).slice(-250);
+      }
+    } catch {
+      // ignore disk log read failures
+    }
+
+    await fs.promises.writeFile(jsonPath, JSON.stringify(cleanBundle, null, 2), 'utf8');
+    appendDiagLog('info', 'runtime', 'Exported bug report bundle', {
+      filePath: jsonPath,
+      attachments: savedAttachments,
+    });
+    shell.showItemInFolder(jsonPath);
+    return { ok: true, filePath: jsonPath, dirPath: BUG_REPORTS_DIR };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Failed to export bug report' };
+  }
+});
+
+ipcMain.handle('diag:open-logs-folder', async () => {
+  try {
+    await fs.promises.mkdir(LOG_DIR, { recursive: true });
+    const errMsg = await shell.openPath(LOG_DIR);
+    if (errMsg) return { ok: false, error: errMsg };
+    return { ok: true, dirPath: LOG_DIR };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Failed to open logs folder' };
+  }
+});
+
 app.whenReady().then(() => {
+  const displays = screen.getAllDisplays().map((d) => `${d.bounds.width}x${d.bounds.height}@${d.scaleFactor}x`);
+  appendDiagLog('info', 'runtime', `App ready v${app.getVersion()}`, {
+    platform: `${os.platform()} ${os.release()}`,
+    displays,
+  });
   createWindow();
   registerShortcuts();
   // Immediately pre-warm PowerShell + C# Add-Type + WinRT OcrEngine in the background (0ms first-card cold start!)

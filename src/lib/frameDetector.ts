@@ -17,6 +17,17 @@ export interface RectNorm {
   y1: number;
 }
 
+export interface ProbeDiagnostics {
+  rawBars: number;
+  alignedButtons: number;
+  cardDark: number;
+  sellOrange: number;
+  sellMatchedRows: number;
+  tplCardScore: number;
+  tplSellScore: number;
+  rejectReason: string;
+}
+
 export interface ProbeDetection {
   screenKind:
     | 'hud'
@@ -38,6 +49,7 @@ export interface ProbeDetection {
   sellConfirmRect: RectNorm;
   sellCloseRect: RectNorm;
   alignedButtons: number;
+  diagnostics: ProbeDiagnostics;
 }
 
 export interface RawInputEventData {
@@ -414,6 +426,7 @@ const _rowX1 = new Int32Array(PROBE_H);
  */
 function locateDroidCardByButtonStack(probe: Uint8ClampedArray | Uint8Array): {
   found: boolean;
+  rawBarCount: number;
   alignedCount: number;
   cardRect: RectNorm;
   topBtnRect: RectNorm;
@@ -423,8 +436,8 @@ function locateDroidCardByButtonStack(probe: Uint8ClampedArray | Uint8Array): {
 } | null {
   const xMin = Math.floor(PROBE_W * 0.35);
   const xMax = Math.floor(PROBE_W * 0.97);
-  const yMin = Math.floor(PROBE_H * 0.05);
-  const yMax = Math.floor(PROBE_H * 0.94);
+  const yMin = Math.floor(PROBE_H * 0.04);
+  const yMax = Math.floor(PROBE_H * 0.95);
 
   _rowYel.fill(0, yMin, yMax);
   _rowX0.fill(PROBE_W, yMin, yMax);
@@ -440,8 +453,11 @@ function locateDroidCardByButtonStack(probe: Uint8ClampedArray | Uint8Array): {
       const r = probe[i];
       const g = probe[i + 1];
       const b = probe[i + 2];
-      // Matches both normal gold-yellow [234,178,0] and hovered brighter yellow
-      if (r > 185 && g > 135 && b < 130 && r - b > 70) {
+      // Matches standard gold-yellow [234,178,0], HDR-tonemapped gold, AND bright hovered pale-yellow
+      if (
+        (r > 170 && g > 125 && b < 155 && r - b > 50) ||
+        (r > 218 && g > 192 && b < 208 && r - b > 18)
+      ) {
         rowYel[y]++;
         if (x < rowX0[y]) rowX0[y] = x;
         if (x > rowX1[y]) rowX1[y] = x;
@@ -453,21 +469,21 @@ function locateDroidCardByButtonStack(probe: Uint8ClampedArray | Uint8Array): {
   let inBar = false;
   let byStart = 0;
   for (let y = yMin; y <= yMax; y++) {
-    const isHit = y < yMax && rowYel[y] >= 22;
+    const isHit = y < yMax && rowYel[y] >= 16;
     if (isHit && !inBar) {
       inBar = true;
       byStart = y;
     } else if (!isHit && inBar) {
       inBar = false;
       const bh = y - byStart;
-      if (bh >= 4 && bh <= 34) {
+      if (bh >= 3 && bh <= 38) {
         let bxL = PROBE_W;
         let bxR = 0;
         for (let k = byStart; k < y; k++) {
           if (rowX0[k] < bxL) bxL = rowX0[k];
           if (rowX1[k] > bxR) bxR = rowX1[k];
         }
-        if (bxR - bxL >= 36) {
+        if (bxR - bxL >= 28) {
           bars.push({ y0: byStart, y1: y - 1, x0: bxL, x1: bxR });
         }
       }
@@ -481,7 +497,7 @@ function locateDroidCardByButtonStack(probe: Uint8ClampedArray | Uint8Array): {
   const medX0 = xs[Math.floor(xs.length / 2)];
   const medX1 = x1s[Math.floor(x1s.length / 2)];
   const aligned = bars.filter(
-    (b) => Math.abs(b.x0 - medX0) <= 12 && Math.abs(b.x1 - medX1) <= 16
+    (b) => Math.abs(b.x0 - medX0) <= 14 && Math.abs(b.x1 - medX1) <= 18
   );
 
   if (aligned.length < 3) return null;
@@ -560,6 +576,7 @@ function locateDroidCardByButtonStack(probe: Uint8ClampedArray | Uint8Array): {
 
   return {
     found: true,
+    rawBarCount: bars.length,
     alignedCount: aligned.length,
     cardRect: { x0: estCardX0, y0: estCardY0, x1: estCardX1, y1: estCardY1 },
     topBtnRect,
@@ -602,6 +619,16 @@ export function detectScreenFromProbeRgba(
     sellConfirmRect: { x0: 0.44, y0: 0.56, x1: 0.76, y1: 0.82 },
     sellCloseRect: { x0: 0.16, y0: 0.56, x1: 0.46, y1: 0.82 },
     alignedButtons: 0,
+    diagnostics: {
+      rawBars: 0,
+      alignedButtons: 0,
+      cardDark: 0,
+      sellOrange: 0,
+      sellMatchedRows: 0,
+      tplCardScore: 0,
+      tplSellScore: 0,
+      rejectReason: '',
+    },
   };
 
   const countBox = (
@@ -631,6 +658,7 @@ export function detectScreenFromProbeRgba(
   // 0. Check calibrated SELL DROID? masked NCC template first
   if (templates.sell_modal) {
     const sScore = matchCalibratedAnchorRgba(probe, templates.sell_modal, det.hudScale);
+    det.diagnostics.tplSellScore = Number(sScore.toFixed(3));
     if (sScore >= templates.sell_modal.threshold) {
       det.screenKind = 'sell_modal';
       det.confidence = sScore;
@@ -640,8 +668,12 @@ export function detectScreenFromProbeRgba(
     }
   }
 
-  // 1. Check Droid Card button stack first so a tall 4-6 yellow button stack is NEVER confused with sell_modal
+  // 1. Check Droid Card button stack first so a tall 3-6 yellow button stack is NEVER confused with sell_modal
   const stackLoc = locateDroidCardByButtonStack(probe);
+  if (stackLoc) {
+    det.diagnostics.rawBars = stackLoc.rawBarCount;
+    det.diagnostics.alignedButtons = stackLoc.alignedCount;
+  }
 
   // 2. Row-aligned & scale-proof SELL DROID? confirmation modal detector
   // Requires left gray CLOSE button + right yellow SELL button aligned on the exact same horizontal rows
@@ -654,6 +686,7 @@ export function detectScreenFromProbeRgba(
       0.62,
       (r, g, b) => r > 180 && g > 90 && g < 232 && b < 98
     );
+    det.diagnostics.sellOrange = sellOrange;
     const topRightYellowStack = countBox(
       0.62,
       0.12,
@@ -703,6 +736,7 @@ export function detectScreenFromProbeRgba(
         }
       }
     }
+    det.diagnostics.sellMatchedRows = matchedBtnRows;
 
     if (matchedBtnRows >= 6) {
       det.screenKind = 'sell_modal';
@@ -764,16 +798,21 @@ export function detectScreenFromProbeRgba(
     }
   }
 
-  // 3. Droid Card (Button-Stack Locator OR Calibrated Template + dark interior check)
-  const cardDark = countBox(0.09, 0.12, 0.88, 0.88, (r, g, b) => r < 30 && g < 30 && b < 30);
+  // 3. Droid Card (Button-Stack Locator OR Calibrated Template + HDR-safe dark interior check)
+  const cardDark = countBox(0.09, 0.12, 0.88, 0.88, (r, g, b) => r < 52 && g < 54 && b < 60);
+  det.diagnostics.cardDark = cardDark;
   let tplCardHit = false;
   let tplCardScore = 0;
   if (templates.droid_card) {
     tplCardScore = matchCalibratedAnchorRgba(probe, templates.droid_card, det.hudScale);
+    det.diagnostics.tplCardScore = Number(tplCardScore.toFixed(3));
     if (tplCardScore >= templates.droid_card.threshold) tplCardHit = true;
   }
 
-  if (stackLoc && cardDark >= 42) {
+  // A 4-6 button aligned stack is unmistakably a Droid Card even on lifted-gamma/HDR displays!
+  const minDarkRequired = stackLoc && stackLoc.alignedCount >= 4 ? 16 : 32;
+
+  if (stackLoc && cardDark >= minDarkRequired) {
     det.screenKind = 'droid_card';
     det.alignedButtons = stackLoc.alignedCount;
     det.cardRect = stackLoc.cardRect;
@@ -790,6 +829,9 @@ export function detectScreenFromProbeRgba(
     det.confidence = tplCardScore;
     det.visualVariant = classifyVisualVariantRgba(probe, det.cardRect);
   } else {
+    if (stackLoc) {
+      det.diagnostics.rejectReason = `stack_found(${stackLoc.alignedCount})_but_cardDark_low(${cardDark}<${minDarkRequired})`;
+    }
     const modalDark = countBox(
       0.22,
       0.28,

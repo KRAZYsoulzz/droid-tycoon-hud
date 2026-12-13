@@ -17,6 +17,7 @@ import {
   type LiveInputContext,
 } from '../frameDetector';
 import { getCardRetryDelayMs, selectQueuedOcrJob } from '../wgcWatcher';
+import { DiagnosticRingBuffer, formatDiagnosticSummaryText, type BugReportBundle } from '../diagnostics';
 
 interface DecodedPng {
   width: number;
@@ -506,5 +507,111 @@ describe('frameDetector — real-screenshot ground truth & sell pipeline', () =>
     expect(cal100!.hudScalePercent).toBeGreaterThanOrEqual(95);
     expect(cal100!.creditsBand.ry).toBeLessThan(0.67);
     expect(cal100!.rowTopBand.rw).toBeGreaterThanOrEqual(0.32);
+  });
+
+  it('detects Droid Cards under HDR / lifted black levels and 60% small HUD scale and populates ProbeDiagnostics', () => {
+    // 1. 60% HUD scale on 1440p monitor (small button stack)
+    const { probe: smallProbe } = renderMonitorProbe(realShot, 2560, 1440, 0.6);
+    const smallDet = detectScreenFromProbeRgba(smallProbe);
+    expect(smallDet.screenKind).toBe('droid_card');
+    expect(smallDet.alignedButtons).toBeGreaterThanOrEqual(5);
+    expect(smallDet.diagnostics?.alignedButtons).toBeGreaterThanOrEqual(5);
+    expect(smallDet.diagnostics?.cardDark).toBeGreaterThanOrEqual(16);
+
+    // 2. Lifted-gamma / HDR tone-mapped card (interior ~RGB(44,46,50), hovered pale yellow button)
+    const hdrProbe = new Uint8Array(PROBE_W * PROBE_H * 4);
+    fillRectRgba(hdrProbe, 0, 0, 1, 1, 90, 110, 120);
+    // Lifted dark card backdrop
+    fillRectRgba(hdrProbe, 0.14, 0.12, 0.86, 0.88, 44, 46, 50);
+    // 5 aligned yellow buttons on the right pane (first one hovered/bright pale gold)
+    fillRectRgba(hdrProbe, 0.54, 0.22, 0.80, 0.28, 242, 224, 185);
+    fillRectRgba(hdrProbe, 0.54, 0.33, 0.80, 0.39, 224, 174, 24);
+    fillRectRgba(hdrProbe, 0.54, 0.44, 0.80, 0.50, 224, 174, 24);
+    fillRectRgba(hdrProbe, 0.54, 0.55, 0.80, 0.61, 224, 174, 24);
+    fillRectRgba(hdrProbe, 0.54, 0.66, 0.80, 0.72, 224, 174, 24);
+
+    const hdrDet = detectScreenFromProbeRgba(hdrProbe);
+    expect(hdrDet.screenKind).toBe('droid_card');
+    expect(hdrDet.alignedButtons).toBe(5);
+    expect(hdrDet.diagnostics?.rawBars).toBeGreaterThanOrEqual(5);
+    expect(hdrDet.diagnostics?.cardDark).toBeGreaterThanOrEqual(16);
+  });
+
+  it('bounds DiagnosticRingBuffer to 400 entries and formats compact Discord-ready bug summaries', () => {
+    const buf = new DiagnosticRingBuffer();
+    for (let i = 1; i <= 450; i++) {
+      buf.push('info', 'probe', `event-${i}`);
+    }
+    const all = buf.getAll();
+    expect(all).toHaveLength(400);
+    expect(all[0].message).toBe('event-51');
+    expect(all[all.length - 1].message).toBe('event-450');
+
+    const bundle: BugReportBundle = {
+      schemaVersion: 1,
+      generatedAt: '2026-12-12T00:00:00.000Z',
+      appInfo: {
+        version: '1.0.2',
+        platform: 'win32',
+        isElectron: true,
+        displays: [{ id: 1, bounds: { x: 0, y: 0, width: 2560, height: 1440 }, scaleFactor: 1, primary: true }],
+      },
+      settings: {
+        captureEngine: 'wgc',
+        selectedMonitor: -1,
+        streamFps: 30,
+        autoScanEnabled: true,
+        inputTriggersEnabled: true,
+        autoApplyCardAdds: true,
+        autoApplyUpgrades: true,
+        autoRemoveSold: true,
+        visitingMode: false,
+        hideFromCapture: false,
+        hudLayout: null,
+        calibration: {},
+      },
+      streamMetrics: null,
+      lastProbe: {
+        ts: 1,
+        screenKind: 'hud',
+        confidence: 0,
+        hudScale: 1,
+        usedTemplate: false,
+        visualVariant: 'UNKNOWN',
+        width: 2560,
+        height: 1440,
+        diagnostics: {
+          rawBars: 4,
+          alignedButtons: 4,
+          cardDark: 10,
+          sellOrange: 0,
+          sellMatchedRows: 0,
+          tplCardScore: 0,
+          tplSellScore: 0,
+          rejectReason: 'low_card_dark(10<16)',
+        },
+      },
+      lastOcr: null,
+      lastCardOcr: {
+        ts: 2,
+        screenKind: 'droid_card',
+        elapsedMs: 42,
+        mode: 'raw_gray8',
+        stage: 'deep',
+        rois: { droid_card_name: ['MOUSE'] },
+        cardDiagnostic: 'no_owner_controls(actions="EMPTY")',
+        parsedSummary: [],
+      },
+      lastHudOcr: null,
+      recentFeed: [],
+      diagnostics: buf.getRecent(5),
+    };
+
+    const summary = formatDiagnosticSummaryText(bundle);
+    expect(summary).toContain('v1.0.2');
+    expect(summary).toContain('2560x1440@1x');
+    expect(summary).toContain('reject=low_card_dark(10<16)');
+    expect(summary).toContain('no_owner_controls');
+    expect(summary).toContain('event-450');
   });
 });

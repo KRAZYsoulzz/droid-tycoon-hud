@@ -21,6 +21,7 @@ import {
   type SafeRect,
 } from './frameDetector';
 import type { CalibratedTemplate } from './roiMatcher';
+import { recordDiag, type LiveProbeSnapshot } from './diagnostics';
 import type { ScannerPushEvent } from '../types/global';
 
 export interface WgcWatcherOptions {
@@ -37,6 +38,7 @@ export interface WgcWatcherOptions {
 interface QueuedOcrPayload {
   priority: number;
   mode: 'raw_gray8' | 'png';
+  stage: 'fast' | 'deep' | 'hud';
   width: number;
   height: number;
   grayBytes?: Uint8Array;
@@ -161,6 +163,7 @@ export class WgcLiveWatcher {
   private closeBtnRect: RectNorm = { x0: 0.54, y0: 0.76, x1: 0.82, y1: 0.86 };
   private sellConfirmRect: RectNorm = { x0: 0.44, y0: 0.56, x1: 0.76, y1: 0.82 };
   private sellCloseRect: RectNorm = { x0: 0.16, y0: 0.56, x1: 0.46, y1: 0.82 };
+  private lastDetection: ProbeDetection | null = null;
 
   // Metrics
   private metricsWindowStart = performance.now();
@@ -225,27 +228,45 @@ export class WgcLiveWatcher {
     if (!ctx) return { ok: false, error: '2D canvas unavailable' };
     ctx.drawImage(this.video, 0, sy, cw, ch, 0, 0, cw, ch);
     const rgba = ctx.getImageData(0, 0, cw, ch).data;
-    const gray = convertSheetRgbaToGray8(rgba, cw, ch, [{ x: 0, y: 0, w: cw, h: ch, filter: 'none' }]);
 
-    const res = await bridge.ocrRawBandSheet({
-      width: cw,
-      height: ch,
-      grayBytes: gray,
-      bands: [{ name: '__words__', yStart: 0, yEnd: ch }],
-    });
-    if (!res?.ok || !Array.isArray(res.words)) {
-      return { ok: false, error: res?.error || 'Could not read HUD words' };
+    let normWords: HudWordBox[] = [];
+    let layout: HudLayoutCalibration | null = null;
+    for (const filterMode of ['none', 'white_soft_inv'] as const) {
+      const gray = convertSheetRgbaToGray8(rgba, cw, ch, [{ x: 0, y: 0, w: cw, h: ch, filter: filterMode }]);
+      const res = await bridge.ocrRawBandSheet({
+        width: cw,
+        height: ch,
+        grayBytes: gray,
+        bands: [{ name: '__words__', yStart: 0, yEnd: ch }],
+      });
+      if (!res?.ok || !Array.isArray(res.words)) {
+        if (filterMode === 'white_soft_inv') {
+          recordDiag('error', 'hud_sync', `Auto-sync HUD OCR failed: ${res?.error || 'no words'}`);
+          return { ok: false, error: res?.error || 'Could not read HUD words' };
+        }
+        continue;
+      }
+      normWords = res.words.map((w) => ({
+        text: w.text,
+        rx: w.x / vw,
+        ry: (sy + w.y) / vh,
+        rw: w.w / vw,
+        rh: w.h / vh,
+      }));
+      layout = fitHudLayoutFromWords(normWords);
+      if (layout) {
+        recordDiag('info', 'hud_sync', `Synced HUD layout (${filterMode}, ${normWords.length} words)`, {
+          summary: layout.summary,
+          sampleWords: normWords.slice(0, 12).map((w) => `${w.text}@(${w.rx.toFixed(2)},${w.ry.toFixed(2)})`),
+        });
+        break;
+      }
     }
 
-    const normWords: HudWordBox[] = res.words.map((w) => ({
-      text: w.text,
-      rx: w.x / vw,
-      ry: (sy + w.y) / vh,
-      rw: w.w / vw,
-      rh: w.h / vh,
-    }));
-    const layout = fitHudLayoutFromWords(normWords);
     if (!layout) {
+      recordDiag('warn', 'hud_sync', `Auto-sync found ${normWords.length} words but no Credits/Chips row`, {
+        sampleWords: normWords.slice(0, 15).map((w) => `${w.text}@(${w.rx.toFixed(2)},${w.ry.toFixed(2)})`),
+      });
       return {
         ok: false,
         wordCount: normWords.length,
@@ -259,6 +280,94 @@ export class WgcLiveWatcher {
     this.lastHudOcrAtMs = 0; // trigger immediate re-read using calibrated bands!
     this.opts.onHudLayoutSynced?.(layout);
     return { ok: true, hudLayout: layout, wordCount: normWords.length };
+  }
+
+  /**
+   * Captures the current live probe frame with annotated ROI overlays + full ProbeDiagnostics
+   * so users/friends can export a 1-click bug snapshot while a Droid Card is open.
+   */
+  public captureDebugSnapshot(): LiveProbeSnapshot | null {
+    if (!this.running || !this.video || this.video.readyState < 2) return null;
+    const vw = this.video.videoWidth;
+    const vh = this.video.videoHeight;
+    if (vw < 64 || vh < 64) return null;
+    const safe = getModalSafeRect(vw, vh);
+
+    this.probeCtx.drawImage(this.video, safe.x, safe.y, safe.w, safe.h, 0, 0, PROBE_W, PROBE_H);
+    const probeData = this.probeCtx.getImageData(0, 0, PROBE_W, PROBE_H).data;
+    const det = detectScreenFromProbeRgba(probeData, this.templates, this.lastKind, this.lockedHudScale);
+    this.lastDetection = det;
+
+    // Draw annotated 384x216 probe overlay
+    const annCanvas = document.createElement('canvas');
+    annCanvas.width = PROBE_W;
+    annCanvas.height = PROBE_H;
+    const annCtx = annCanvas.getContext('2d');
+    let annotatedProbePngDataUrl: string | undefined;
+    if (annCtx) {
+      annCtx.drawImage(this.probeCanvas, 0, 0);
+      const drawRect = (r: RectNorm, color: string, label: string) => {
+        const x = Math.round(r.x0 * PROBE_W);
+        const y = Math.round(r.y0 * PROBE_H);
+        const w = Math.max(2, Math.round((r.x1 - r.x0) * PROBE_W));
+        const h = Math.max(2, Math.round((r.y1 - r.y0) * PROBE_H));
+        annCtx.strokeStyle = color;
+        annCtx.lineWidth = 1.5;
+        annCtx.strokeRect(x, y, w, h);
+        annCtx.fillStyle = color;
+        annCtx.font = 'bold 9px monospace';
+        annCtx.fillText(label, x + 2, Math.max(9, y + 9));
+      };
+      if (det.screenKind === 'droid_card') {
+        drawRect(det.cardRect, '#22d3ee', `CARD(${det.alignedButtons})`);
+        drawRect(det.topBtnRect, '#34d399', 'TOP');
+        drawRect(det.sellBtnRect, '#f59e0b', 'SELL');
+      } else if (det.screenKind === 'sell_modal') {
+        drawRect(det.sellCloseRect, '#94a3b8', 'CLOSE');
+        drawRect(det.sellConfirmRect, '#f59e0b', 'CONFIRM');
+      }
+      if (this.hudLayout) {
+        const b = this.hudLayout.creditsBand;
+        drawRect({ x0: b.rx, y0: b.ry, x1: b.rx + b.rw, y1: b.ry + b.rh }, '#e879f9', 'HUD_CR');
+      }
+      annCtx.fillStyle = 'rgba(0,0,0,0.72)';
+      annCtx.fillRect(0, 0, PROBE_W, 14);
+      annCtx.fillStyle = '#fde68a';
+      annCtx.font = 'bold 9px monospace';
+      annCtx.fillText(
+        `${det.screenKind} bars=${det.diagnostics.alignedButtons}/${det.diagnostics.rawBars} dark=${det.diagnostics.cardDark} sellR=${det.diagnostics.sellMatchedRows} ${vw}x${vh}`,
+        4,
+        10
+      );
+      annotatedProbePngDataUrl = annCanvas.toDataURL('image/png');
+    }
+
+    // Compact 960px-wide JPEG of full frame for visual ground-truth inspection
+    const snapW = Math.min(960, vw);
+    const snapH = Math.max(120, Math.round(vh * (snapW / vw)));
+    const snapCanvas = document.createElement('canvas');
+    snapCanvas.width = snapW;
+    snapCanvas.height = snapH;
+    const snapCtx = snapCanvas.getContext('2d');
+    let rawFramePngDataUrl: string | undefined;
+    if (snapCtx) {
+      snapCtx.drawImage(this.video, 0, 0, vw, vh, 0, 0, snapW, snapH);
+      rawFramePngDataUrl = snapCanvas.toDataURL('image/jpeg', 0.78);
+    }
+
+    return {
+      ts: Date.now(),
+      screenKind: det.screenKind,
+      confidence: det.confidence,
+      hudScale: det.hudScale,
+      usedTemplate: det.usedTemplate,
+      visualVariant: det.visualVariant,
+      width: vw,
+      height: vh,
+      diagnostics: det.diagnostics,
+      annotatedProbePngDataUrl,
+      rawFramePngDataUrl,
+    };
   }
 
   public isRunning(): boolean {
@@ -598,6 +707,7 @@ export class WgcLiveWatcher {
     }
 
     const det = detectScreenFromProbeRgba(probeData, this.templates, this.lastKind, this.lockedHudScale);
+    this.lastDetection = det;
     const nowMs = Date.now();
 
     if (det.screenKind === 'droid_card') {
@@ -653,6 +763,7 @@ export class WgcLiveWatcher {
         monitorLabel: this.monitorLabel,
         width: vw,
         height: vh,
+        diagnostics: det.diagnostics,
         ts: nowMs,
       });
 
@@ -710,7 +821,8 @@ export class WgcLiveWatcher {
         screenKind: this.lastKind,
         monitorLabel: this.monitorLabel,
         calibratedAnchors,
-        engine: 'WGC-GPU',
+        engine: this.disableRawGray ? 'WGC-GPU (PNG)' : 'WGC-GPU',
+        diagnostics: this.lastDetection?.diagnostics,
       });
 
       this.framesInWindow = 0;
@@ -929,11 +1041,14 @@ export class WgcLiveWatcher {
       };
 
       // Use calibrated HUD layout if synced, otherwise primary 80% + 100% fallback strips
+      // Includes a high-contrast white_soft_inv pass for top/bot rows so bright 3D scenes never wash out HUD digits!
       reqs = [
         { ...credBand, name: 'hud_credits', filter: 'white_on_black_inv' },
         { ...credBand, name: 'hud_credits', filter: 'none' },
-        { ...topBand, name: 'hud_row_top' },
-        { ...botBand, name: 'hud_row_bot' },
+        { ...topBand, name: 'hud_row_top', filter: 'none' },
+        { ...topBand, name: 'hud_row_top_inv', filter: 'white_soft_inv' },
+        { ...botBand, name: 'hud_row_bot', filter: 'none' },
+        { ...botBand, name: 'hud_row_bot_inv', filter: 'white_soft_inv' },
         ...(this.hudLayout
           ? []
           : [
@@ -951,14 +1066,29 @@ export class WgcLiveWatcher {
     const useRawGray = Boolean(bridge?.ocrRawBandSheet) && !this.disableRawGray;
     const { width, height, grayBytes, bands } = this.buildRawGrayBandSheet(video, safe, reqs);
 
+    let pngBase64: string | undefined;
+    if (!useRawGray) {
+      // Write filtered Gray8 pixels back onto sheetCanvas so PNG fallback preserves all thresholding filters!
+      const outImg = this.sheetCtx.createImageData(width, height);
+      const dst = outImg.data;
+      for (let i = 0, j = 0; i < grayBytes.length; i++, j += 4) {
+        const v = grayBytes[i];
+        dst[j] = v;
+        dst[j + 1] = v;
+        dst[j + 2] = v;
+        dst[j + 3] = 255;
+      }
+      this.sheetCtx.putImageData(outImg, 0, 0);
+      pngBase64 = this.sheetCanvas.toDataURL('image/png').split(',')[1];
+    }
+
     const payload: QueuedOcrPayload = {
       priority: isHighPriorityScreenKind(det.screenKind) ? 2 : 0,
       mode: useRawGray ? 'raw_gray8' : 'png',
+      stage: det.screenKind === 'hud' ? 'hud' : deepCardPass ? 'deep' : 'fast',
       width,
       height,
-      ...(useRawGray
-        ? { grayBytes }
-        : { pngBase64: this.sheetCanvas.toDataURL('image/png').split(',')[1] }),
+      ...(useRawGray ? { grayBytes } : { pngBase64 }),
       bands,
       screenKind: det.screenKind,
       frameHash: det.frameHash,
@@ -1030,13 +1160,22 @@ export class WgcLiveWatcher {
           hudScale: payload.hudScale,
           visualVariant: payload.visualVariant,
           elapsedMs: res.elapsedMs ?? 0,
+          ocrMode: payload.mode,
+          ocrStage: payload.stage,
           rois,
           badges: payload.rebirthBadges ? { rebirthNeed: payload.rebirthBadges } : {},
           ...(payload.cardImageBase64 ? { cardImageBase64: payload.cardImageBase64 } : {}),
         });
       } else if (this.running && res && !res.ok && res.error) {
-        if (payload.mode === 'raw_gray8') {
+        // Only disable raw Gray8 on actual binary/bitmap decode errors — never on transient JSON/timeout errors
+        if (
+          payload.mode === 'raw_gray8' &&
+          /Malformed RAWOCR|Gray8|SoftwareBitmap|Truncated/i.test(res.error)
+        ) {
           this.disableRawGray = true;
+          recordDiag('warn', 'worker', `Switching WGC OCR from Gray8 to filtered PNG fallback: ${res.error}`);
+        } else {
+          recordDiag('error', 'ocr', `OCR request failed (${payload.screenKind}/${payload.stage}): ${res.error}`);
         }
         const now = Date.now();
         if (now - this.lastOcrErrAtMs >= 10000) {
