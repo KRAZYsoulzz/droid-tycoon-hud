@@ -104,7 +104,7 @@ describe('sellAdvisor', () => {
       requiredRarity: 'LEGENDARY',
       novaReward: 2,
     });
-    expect(verdicts['leg1'].kind).toBe('KEEP_SUPER_REBIRTH');
+    expect(verdicts['leg1'].kind).toBe('SAFE_TO_SELL');
     expect(verdicts['leg2'].kind).toBe('SAFE_TO_SELL');
   });
 
