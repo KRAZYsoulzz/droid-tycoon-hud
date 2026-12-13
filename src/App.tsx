@@ -625,27 +625,6 @@ export function App() {
           if (typeof rb.targetRank === 'number' && rb.targetRank >= 1) {
             setCurrentRebirth(rb.targetRank - 1);
           }
-
-          if (!state.visitingMode) {
-            const cycle = GAME_DATA.cycles.find((c) => c.id === resolvedCycle);
-            const step = cycle?.steps.find((s) => s.to === resolvedTarget);
-            if (step) {
-              rb.slotStates.forEach((slotState, idx) => {
-                if (slotState !== 'met') return;
-                const req = step.reqs[idx];
-                if (!req) return;
-                const reqRank = VARIANT_RANK[req.tier] ?? 1;
-                const alreadyMet = state.inventory.some((item) => {
-                  if (item.droidId === req.droid && (VARIANT_RANK[item.variant] ?? 1) >= reqRank) return true;
-                  const covers = GAME_DATA.fusionShortcuts[item.droidId];
-                  return Boolean(covers?.includes(req.droid) && (VARIANT_RANK[item.variant] ?? 1) >= reqRank);
-                });
-                if (!alreadyMet) {
-                  addDroidFromScan(req.droid, req.tier, 'work', 'ocr-rebirth');
-                }
-              });
-            }
-          }
         }
 
         if (rbKey !== lastRebirthKeyRef.current || isManual) {
