@@ -4,8 +4,18 @@ import { CompactHud } from './components/CompactHud';
 import { GAME_DATA, VARIANT_RANK, VARIANT_STYLES, getNextVariant } from './data';
 import { parseScannerFrame, type OcrScanOutput } from './lib/ocrParser';
 import { evaluateInventory, getUpcomingNeeds } from './lib/sellAdvisor';
+import {
+  createInitialSellMachineState,
+  onDroidCardResolved,
+  onInputSignal,
+  onModalTransition,
+  type SellMachineAction,
+  type SellMachineState,
+} from './lib/sellStateMachine';
+import { WgcLiveWatcher } from './lib/wgcWatcher';
 import { useTrackerStore } from './store/useTrackerStore';
 import type { CycleId, DroidLocation, KyberColor, OwnedDroid, UndoableNotice, VariantId } from './types/game';
+import type { CalibrationSummary, ScannerPushEvent, StreamMetricsEvent } from './types/global';
 
 function getInitialMode(): 'hud' | 'deck' {
   if (typeof window !== 'undefined') {
@@ -58,20 +68,20 @@ export function App() {
   const [monitors, setMonitors] = useState<Array<{ index: number; label: string }>>([]);
   const [hasGeminiKey, setHasGeminiKey] = useState(false);
   const [lastScanInfo, setLastScanInfo] = useState<LastScanInfo | null>(null);
+  const [streamMetrics, setStreamMetrics] = useState<StreamMetricsEvent | null>(null);
+  const [calibrationSummary, setCalibrationSummary] = useState<CalibrationSummary>({});
+  const [calibratingAnchor, setCalibratingAnchor] = useState<string | null>(null);
   const [undoNotice, setUndoNotice] = useState<UndoableNotice | null>(null);
 
+  const sellMachineRef = useRef<SellMachineState>(createInitialSellMachineState());
+  const wgcWatcherRef = useRef<WgcLiveWatcher | null>(null);
   const lastCardKeyRef = useRef<string | null>(null);
-  const lastViewedCardRef = useRef<{ droidId: string; variant: VariantId | null; seenAt: number } | null>(null);
-  const leftCardAtRef = useRef<number | null>(null);
   const lastRebirthKeyRef = useRef<string | null>(null);
   const lastSuperKeyRef = useRef<string | null>(null);
   const pendingHudRbRef = useRef<{ value: number; count: number } | null>(null);
   const pendingUpgradeRef = useRef<{ droidId: string; fromVariant: VariantId; toVariant: VariantId } | null>(null);
-  const pendingSellRef = useRef<{ droidId: string | null; variant: VariantId | null; seenAt: number } | null>(null);
   const scanInFlightRef = useRef(false);
   const decisionInFlightRef = useRef(false);
-  const lastHudOcrAtRef = useRef(0);
-  const lastModalSeenAtRef = useRef(0);
   const lastDecisionHashRef = useRef<string | null>(null);
 
   // Auto-dismiss undo notice after 14 seconds
@@ -135,7 +145,6 @@ export function App() {
       }
       const sameDroid = state.inventory.filter((i) => i.droidId === droidId);
       if (sameDroid.length <= 1) return sameDroid[0];
-      // When variant is unclear and multiple copies exist, prefer SAFE_TO_SELL copies first, then lowest variant tier
       return [...sameDroid].sort((a, b) => {
         const aSafe = verdicts[a.uid]?.kind === 'SAFE_TO_SELL' ? 0 : 1;
         const bSafe = verdicts[b.uid]?.kind === 'SAFE_TO_SELL' ? 0 : 1;
@@ -144,6 +153,68 @@ export function App() {
       })[0];
     },
     [state.inventory, verdicts]
+  );
+
+  const executeSellAction = useCallback(
+    (action: SellMachineAction) => {
+      if (action.type === 'none') return;
+
+      if (action.type === 'armed') {
+        pushDetection({
+          type: 'sell_modal',
+          summary: action.droidId
+            ? `Sell armed (${action.source}): ${action.droidId}${action.variant ? ` [${action.variant}]` : ''}`
+            : `Sell armed (${action.source}) — resolving active droid`,
+        });
+        return;
+      }
+
+      if (action.type === 'cancelled') {
+        pushDetection({
+          type: 'sell_modal',
+          summary: action.droidId
+            ? `Sell cancelled (${action.source}): kept ${action.droidId}`
+            : `Sell cancelled (${action.source})`,
+        });
+        return;
+      }
+
+      if (action.type === 'awaiting_card_for_sell') {
+        pushDetection({
+          type: 'sell_modal',
+          summary: `Fast sell detected (${action.source}) — awaiting card OCR backfill`,
+        });
+        return;
+      }
+
+      if (action.type === 'commit_sell' || action.type === 'skip_add_and_commit_sell') {
+        if (!state.autoRemoveSold) return;
+        const match = findBestSellMatch(action.droidId, action.variant);
+        lastCardKeyRef.current = null;
+        if (match) {
+          removeDroid(match.uid);
+          setUndoNotice({
+            id: `${Date.now()}`,
+            kind: 'removed',
+            message: `Sold & removed ${match.droidId} (${VARIANT_STYLES[match.variant].label})`,
+            droidId: match.droidId,
+            variant: match.variant,
+            removedItem: match,
+            timestamp: Date.now(),
+          });
+          pushDetection({
+            type: 'sell_modal',
+            summary: `Sold & Removed (${action.source}): ${match.droidId} [${match.variant}]`,
+          });
+        } else {
+          pushDetection({
+            type: 'sell_modal',
+            summary: `Sold (${action.source}): ${action.droidId}${action.variant ? ` [${action.variant}]` : ''} (not in base log)`,
+          });
+        }
+      }
+    },
+    [findBestSellMatch, pushDetection, removeDroid, state.autoRemoveSold]
   );
 
   const handleUndoNotice = useCallback(() => {
@@ -189,21 +260,55 @@ export function App() {
 
   const handleFulfillRebirthReq = useCallback(
     (droidId: string, requiredTier: VariantId) => {
-      const owned = state.inventory
-        .filter((i) => i.droidId === droidId)
-        .sort((a, b) => (VARIANT_RANK[b.variant] ?? 1) - (VARIANT_RANK[a.variant] ?? 1))[0];
       const reqRank = VARIANT_RANK[requiredTier] ?? 1;
-      if (owned && (VARIANT_RANK[owned.variant] ?? 1) >= reqRank) return;
+      const ownedMatches = state.inventory
+        .filter((i) => i.droidId === droidId)
+        .sort((a, b) => (VARIANT_RANK[b.variant] ?? 1) - (VARIANT_RANK[a.variant] ?? 1));
+      const directMet = ownedMatches.find((i) => (VARIANT_RANK[i.variant] ?? 1) >= reqRank);
 
+      if (directMet) {
+        removeDroid(directMet.uid);
+        setUndoNotice({
+          id: `${Date.now()}`,
+          kind: 'removed',
+          message: `Unmarked ${directMet.droidId} (${VARIANT_STYLES[directMet.variant].label})`,
+          droidId: directMet.droidId,
+          variant: directMet.variant,
+          removedItem: directMet,
+          timestamp: Date.now(),
+        });
+        return;
+      }
+
+      // Check fusion shortcut (e.g., RIV-3T covering RIC / IG / KX)
+      const shortcutMet = state.inventory.find((i) => {
+        const covers = GAME_DATA.fusionShortcuts[i.droidId];
+        return Boolean(covers?.includes(droidId) && (VARIANT_RANK[i.variant] ?? 1) >= reqRank);
+      });
+      if (shortcutMet) {
+        removeDroid(shortcutMet.uid);
+        setUndoNotice({
+          id: `${Date.now()}`,
+          kind: 'removed',
+          message: `Unmarked ${shortcutMet.droidId} (${VARIANT_STYLES[shortcutMet.variant].label})`,
+          droidId: shortcutMet.droidId,
+          variant: shortcutMet.variant,
+          removedItem: shortcutMet,
+          timestamp: Date.now(),
+        });
+        return;
+      }
+
+      const ownedLower = ownedMatches[0];
       fulfillRebirthReq(droidId, requiredTier);
-      if (owned) {
+      if (ownedLower) {
         setUndoNotice({
           id: `${Date.now()}`,
           kind: 'upgraded',
-          message: `Upgraded ${droidId} (${VARIANT_STYLES[owned.variant].label} → ${VARIANT_STYLES[requiredTier].label})`,
+          message: `Upgraded ${droidId} (${VARIANT_STYLES[ownedLower.variant].label} → ${VARIANT_STYLES[requiredTier].label})`,
           droidId,
           variant: requiredTier,
-          prevVariant: owned.variant,
+          prevVariant: ownedLower.variant,
           timestamp: Date.now(),
         });
       } else {
@@ -217,7 +322,7 @@ export function App() {
         });
       }
     },
-    [fulfillRebirthReq, state.inventory]
+    [fulfillRebirthReq, removeDroid, state.inventory]
   );
 
   const commitDetectedCard = useCallback(
@@ -229,14 +334,24 @@ export function App() {
       sourceLabel: string,
       rawSummary?: string[],
       kyberColor?: KyberColor,
-      detectedLocation: DroidLocation = 'work'
+      detectedLocation: DroidLocation = 'work',
+      frameHash?: string
     ) => {
-      leftCardAtRef.current = null;
-      lastViewedCardRef.current = {
-        droidId,
-        variant,
-        seenAt: Date.now(),
-      };
+      const { next, action } = onDroidCardResolved(
+        sellMachineRef.current,
+        { droidId, variant, frameHash },
+        Date.now()
+      );
+      sellMachineRef.current = next;
+
+      // If user already confirmed a rapid sell while OCR was in flight, remove instead of re-adding!
+      if (action.type === 'skip_add_and_commit_sell') {
+        executeSellAction(action);
+        return;
+      }
+      if (action.type !== 'none') {
+        executeSellAction(action);
+      }
 
       const cardKey = `${droidId}:${variant}`;
       if (cardKey === lastCardKeyRef.current && !isManual) return;
@@ -282,11 +397,69 @@ export function App() {
         });
       }
     },
-    [addDroidFromScan, pushDetection, state.autoApplyCardAdds, state.inventory, state.visitingMode]
+    [
+      addDroidFromScan,
+      executeSellAction,
+      pushDetection,
+      state.autoApplyCardAdds,
+      state.inventory,
+      state.visitingMode,
+    ]
+  );
+
+  const triggerDecisionFallback = useCallback(
+    (res: OcrScanOutput, isManual: boolean) => {
+      const wantFallbackImage = Boolean(state.geminiDecisionEnabled && hasGeminiKey);
+      if (
+        !wantFallbackImage ||
+        decisionInFlightRef.current ||
+        !res.ok ||
+        res.screenKind !== 'droid_card' ||
+        !res.cardImageBase64 ||
+        !window.droidHud?.decideCard
+      ) {
+        return;
+      }
+      if (!isManual && res.frameHash && res.frameHash === lastDecisionHashRef.current) {
+        return;
+      }
+      lastDecisionHashRef.current = res.frameHash ?? null;
+      decisionInFlightRef.current = true;
+      const imgB64 = res.cardImageBase64;
+      void window.droidHud
+        .decideCard({
+          imageBase64: imgB64,
+          droidIds: Object.keys(GAME_DATA.droids),
+        })
+        .then((dec) => {
+          if (dec.ok && dec.isOwnedCard !== false && dec.droidId && dec.variant) {
+            commitDetectedCard(
+              dec.droidId,
+              dec.variant as VariantId,
+              true,
+              isManual,
+              `Gemini Decision (${Math.round((dec.variantConfidence ?? 0) * 100)}%)`,
+              undefined,
+              dec.kyberColor as KyberColor | undefined,
+              'work',
+              res.frameHash
+            );
+          } else if (!dec.ok && dec.error) {
+            pushDetection({
+              type: 'error',
+              summary: `Gemini Decision fallback failed: ${dec.error}`,
+            });
+          }
+        })
+        .finally(() => {
+          decisionInFlightRef.current = false;
+        });
+    },
+    [commitDetectedCard, hasGeminiKey, pushDetection, state.geminiDecisionEnabled]
   );
 
   const processScanResult = useCallback(
-    (res: OcrScanOutput, isManual: boolean): { needsDecisionFallback: boolean } => {
+    (res: OcrScanOutput, isManual: boolean, fromPushStream = false): { needsDecisionFallback: boolean } => {
       if (!res.ok) {
         if (isManual && res.error) {
           pushDetection({ type: 'error', summary: `Scan failed: ${res.error}` });
@@ -301,19 +474,9 @@ export function App() {
         at: Date.now(),
       });
 
-      // Fast-path: modal frame is unchanged (~18ms) — keep active modal refs alive without re-running OCR!
-      if (res.unchanged && !isManual) {
-        if (res.screenKind === 'droid_card' && lastViewedCardRef.current) {
-          lastViewedCardRef.current.seenAt = Date.now();
-        } else if (res.screenKind === 'sell_modal' && pendingSellRef.current) {
-          pendingSellRef.current.seenAt = Date.now();
-        }
-        return { needsDecisionFallback: false };
-      }
-
       const parsed = parseScannerFrame(res);
 
-      // Update live HUD numbers immediately (Credits tick continuously every second, so never require 2 identical values!)
+      // Update live HUD numbers immediately
       if (
         parsed.hud.creditsText ||
         parsed.hud.upgradeChipsText ||
@@ -330,7 +493,7 @@ export function App() {
         });
       }
 
-      // Keep 2-frame debounce ONLY on HUD rebirth rank so a single OCR glitch can't jump RB level
+      // 2-frame debounce on HUD rebirth rank
       if (typeof parsed.hud.rebirthLevel === 'number') {
         const detectedRb = parsed.hud.rebirthLevel;
         if (isManual) {
@@ -368,47 +531,6 @@ export function App() {
         });
       }
 
-      // Commit or cancel a pending Sell Confirmation when the modal closes
-      if (pendingSellRef.current && parsed.modal?.kind !== 'sell_modal') {
-        const pendingSell = pendingSellRef.current;
-        pendingSellRef.current = null;
-
-        const returnedToSameCard =
-          parsed.modal?.kind === 'droid_card' &&
-          pendingSell.droidId &&
-          parsed.modal.droidId === pendingSell.droidId &&
-          (!pendingSell.variant || !parsed.modal.variant || parsed.modal.variant === pendingSell.variant);
-
-        if (returnedToSameCard) {
-          pushDetection({
-            type: 'sell_modal',
-            summary: `Sell cancelled: kept ${pendingSell.droidId}`,
-          });
-        } else if (state.autoRemoveSold && pendingSell.droidId) {
-          const match = findBestSellMatch(pendingSell.droidId, pendingSell.variant);
-
-          if (match) {
-            removeDroid(match.uid);
-            lastViewedCardRef.current = null;
-            leftCardAtRef.current = null;
-            lastCardKeyRef.current = null;
-            setUndoNotice({
-              id: `${Date.now()}`,
-              kind: 'removed',
-              message: `Sold & removed ${match.droidId} (${VARIANT_STYLES[match.variant].label})`,
-              droidId: match.droidId,
-              variant: match.variant,
-              removedItem: match,
-              timestamp: Date.now(),
-            });
-            pushDetection({
-              type: 'sell_modal',
-              summary: `Sold & Removed: ${match.droidId} [${match.variant}]`,
-            });
-          }
-        }
-      }
-
       // Commit or cancel a pending Upgrade when the modal closes
       if (pendingUpgradeRef.current && parsed.modal?.kind !== 'upgrade_modal') {
         const pending = pendingUpgradeRef.current;
@@ -437,11 +559,37 @@ export function App() {
         }
       }
 
+      // For manual / non-stream scans, also drive the sell state machine with the parsed modal kind
+      if (!fromPushStream) {
+        const kind = parsed.modal?.kind ?? res.screenKind ?? 'hud';
+        const sellInfo =
+          parsed.modal?.kind === 'sell_modal'
+            ? { droidId: parsed.modal.droidId, variant: parsed.modal.variant }
+            : undefined;
+        const { next, action } = onModalTransition(sellMachineRef.current, kind, Date.now(), sellInfo);
+        sellMachineRef.current = next;
+        if (isManual && parsed.modal?.kind === 'sell_modal' && state.autoRemoveSold) {
+          const targetId = next.pendingSell?.droidId ?? parsed.modal.droidId;
+          const targetVar = next.pendingSell?.variant ?? parsed.modal.variant;
+          if (targetId) {
+            sellMachineRef.current = { ...next, pendingSell: null, activeCard: null, lastCommittedSaleAt: Date.now() };
+            executeSellAction({
+              type: 'commit_sell',
+              droidId: targetId,
+              variant: targetVar,
+              source: 'manual_f9',
+            });
+          } else {
+            executeSellAction(action);
+          }
+        } else {
+          executeSellAction(action);
+        }
+      }
+
       // Modal handling
       if (parsed.modal?.kind === 'super_rebirth_modal') {
         lastCardKeyRef.current = null;
-        lastViewedCardRef.current = null;
-        leftCardAtRef.current = null;
         lastRebirthKeyRef.current = null;
         const srb = parsed.modal;
         const superKey = `${srb.superRebirthRank ?? '?'}:${srb.requiredRebirthRank ?? '?'}:${srb.requiredVariant ?? '?'}:${srb.requiredRarity ?? '?'}`;
@@ -466,8 +614,6 @@ export function App() {
         }
       } else if (parsed.modal?.kind === 'rebirth_modal') {
         lastCardKeyRef.current = null;
-        lastViewedCardRef.current = null;
-        leftCardAtRef.current = null;
         lastSuperKeyRef.current = null;
         const rb = parsed.modal;
         const resolvedCycle = rb.cycleId ?? state.cycleId;
@@ -514,65 +660,15 @@ export function App() {
         lastCardKeyRef.current = null;
         lastRebirthKeyRef.current = null;
         lastSuperKeyRef.current = null;
-
-        const sold = parsed.modal;
-        const recentCard =
-          lastViewedCardRef.current && Date.now() - lastViewedCardRef.current.seenAt < 45_000
-            ? lastViewedCardRef.current
-            : null;
-        const targetDroidId = recentCard?.droidId ?? sold.droidId ?? null;
-        const targetVariant = recentCard?.variant ?? sold.variant ?? null;
-
-        if (isManual && targetDroidId && state.autoRemoveSold) {
-          const match = findBestSellMatch(targetDroidId, targetVariant);
-          if (match) {
-            removeDroid(match.uid);
-            lastViewedCardRef.current = null;
-            leftCardAtRef.current = null;
-            setUndoNotice({
-              id: `${Date.now()}`,
-              kind: 'removed',
-              message: `Sold & removed ${match.droidId} (${VARIANT_STYLES[match.variant].label})`,
-              droidId: match.droidId,
-              variant: match.variant,
-              removedItem: match,
-              timestamp: Date.now(),
-            });
-            pushDetection({
-              type: 'sell_modal',
-              summary: `Sold & Removed: ${match.droidId} [${match.variant}]`,
-              rawLines: parsed.rawSummary,
-            });
-          } else {
-            pushDetection({
-              type: 'sell_modal',
-              summary: `Sell Screen detected (${targetDroidId} not in base log)`,
-              rawLines: parsed.rawSummary,
-            });
-          }
-        } else {
-          if (!pendingSellRef.current) {
-            pushDetection({
-              type: 'sell_modal',
-              summary: targetDroidId
-                ? `Sell armed: ${targetDroidId}${targetVariant ? ` [${targetVariant}]` : ''}`
-                : 'Sell Confirmation detected — awaiting confirmation',
-              rawLines: parsed.rawSummary,
-            });
-          }
-          pendingSellRef.current = {
-            droidId: targetDroidId,
-            variant: targetVariant,
-            seenAt: Date.now(),
-          };
-        }
       } else if (parsed.modal?.kind === 'upgrade_modal') {
         lastCardKeyRef.current = null;
         lastRebirthKeyRef.current = null;
         lastSuperKeyRef.current = null;
         const { droidId, fromVariant, toVariant, chipCost } = parsed.modal;
         const viewedVariant =
-          lastViewedCardRef.current?.droidId === droidId ? lastViewedCardRef.current.variant : null;
+          sellMachineRef.current.activeCard?.droidId === droidId
+            ? sellMachineRef.current.activeCard.variant
+            : null;
         const existing = state.inventory.find((i) => i.droidId === droidId);
         const resolvedFrom = fromVariant ?? viewedVariant ?? existing?.variant ?? 'BASE';
         const resolvedTo = toVariant ?? getNextVariant(resolvedFrom) ?? 'GOLD';
@@ -590,7 +686,6 @@ export function App() {
         });
       } else if (parsed.modal?.kind === 'droid_card') {
         const card = parsed.modal;
-        leftCardAtRef.current = null;
 
         if (typeof card.workUsed === 'number' && typeof card.workMax === 'number') {
           updateTelemetry({ workSlotsUsed: card.workUsed, workSlotsMax: card.workMax });
@@ -600,12 +695,14 @@ export function App() {
         }
 
         if (card.variant === null) {
-          // Record active card even if variant is unclear so clicking SELL never deletes a stale older droid
-          lastViewedCardRef.current = {
-            droidId: card.droidId,
-            variant: null,
-            seenAt: Date.now(),
-          };
+          // Still feed into sellMachineRef so fast sells know the droidId even if variant is unclear!
+          const { next, action } = onDroidCardResolved(
+            sellMachineRef.current,
+            { droidId: card.droidId, variant: null, frameHash: res.frameHash },
+            Date.now()
+          );
+          sellMachineRef.current = next;
+          executeSellAction(action);
           if (isManual) {
             pushDetection({
               type: 'droid_card',
@@ -624,22 +721,13 @@ export function App() {
           'Card Logged',
           parsed.rawSummary,
           card.kyberColor,
-          card.detectedLocation ?? 'work'
+          card.detectedLocation ?? 'work',
+          res.frameHash
         );
       } else {
         lastCardKeyRef.current = null;
         if (res.screenKind === 'droid_card') {
-          // Pixel detector saw a Droid Card, but OCR couldn't resolve it — allow Gemini Decision 1 fallback if enabled
           return { needsDecisionFallback: true };
-        }
-        // Clear stale lastViewedCardRef after returning to HUD for >4s so old cards never affect a future Sell modal
-        if (lastViewedCardRef.current) {
-          if (leftCardAtRef.current === null) {
-            leftCardAtRef.current = Date.now();
-          } else if (Date.now() - leftCardAtRef.current > 4_000) {
-            lastViewedCardRef.current = null;
-            leftCardAtRef.current = null;
-          }
         }
         if (isManual && parsed.rawSummary.length === 0) {
           const nonEmptyRois = Object.entries(res.rois ?? {})
@@ -664,11 +752,10 @@ export function App() {
     [
       addDroidFromScan,
       commitDetectedCard,
-      findBestSellMatch,
+      executeSellAction,
       promoteDroidByNameAndVariant,
       pushAlert,
       pushDetection,
-      removeDroid,
       setCurrentRebirth,
       setCycleId,
       state.autoApplyUpgrades,
@@ -683,6 +770,98 @@ export function App() {
       updateTelemetry,
     ]
   );
+
+  // Handle real-time push-stream events from Thread 1 (30 FPS) and Thread 2 (Background WinRT OCR)
+  const handleScannerPushEvent = useCallback(
+    (ev: ScannerPushEvent) => {
+      if (ev.event === 'stream_metrics') {
+        setStreamMetrics(ev);
+        return;
+      }
+
+      if (ev.event === 'worker_error') {
+        pushDetection({ type: 'error', summary: `Stream worker: ${ev.error}` });
+        return;
+      }
+
+      if (ev.event === 'raw_input') {
+        wgcWatcherRef.current?.handleRawInput(ev);
+        return;
+      }
+
+      if (ev.event === 'input_signal') {
+        const { next, action } = onInputSignal(
+          sellMachineRef.current,
+          { action: ev.action, source: ev.source },
+          ev.ts || Date.now()
+        );
+        sellMachineRef.current = next;
+        executeSellAction(action);
+        return;
+      }
+
+      if (ev.event === 'modal_transition') {
+        if (ev.screenKind === 'hud') {
+          lastCardKeyRef.current = null;
+        }
+        setLastScanInfo({
+          monitorLabel: ev.monitorLabel || 'Primary Display',
+          screenKind: ev.screenKind,
+          elapsedMs: 1,
+          at: ev.ts || Date.now(),
+        });
+
+        // Commit pending upgrade immediately on transition out of upgrade_modal
+        if (pendingUpgradeRef.current && ev.screenKind !== 'upgrade_modal' && ev.screenKind !== 'droid_card') {
+          const pending = pendingUpgradeRef.current;
+          pendingUpgradeRef.current = null;
+          if (state.autoApplyUpgrades) {
+            promoteDroidByNameAndVariant(pending.droidId, pending.fromVariant, pending.toVariant);
+            setUndoNotice({
+              id: `${Date.now()}`,
+              kind: 'upgraded',
+              message: `Upgraded ${pending.droidId} to ${VARIANT_STYLES[pending.toVariant].label}`,
+              droidId: pending.droidId,
+              variant: pending.toVariant,
+              prevVariant: pending.fromVariant,
+              timestamp: Date.now(),
+            });
+            pushDetection({
+              type: 'upgrade_modal',
+              summary: `Auto-Promoted: ${pending.droidId} -> ${pending.toVariant}`,
+            });
+          }
+        }
+
+        const { next, action } = onModalTransition(
+          sellMachineRef.current,
+          ev.screenKind,
+          ev.ts || Date.now()
+        );
+        sellMachineRef.current = next;
+        executeSellAction(action);
+        return;
+      }
+
+      if (ev.event === 'ocr_result') {
+        const { needsDecisionFallback } = processScanResult(ev, false, true);
+        if (needsDecisionFallback) {
+          triggerDecisionFallback(ev, false);
+        }
+      }
+    },
+    [
+      executeSellAction,
+      processScanResult,
+      promoteDroidByNameAndVariant,
+      pushDetection,
+      state.autoApplyUpgrades,
+      triggerDecisionFallback,
+    ]
+  );
+
+  const handleScannerPushEventRef = useRef(handleScannerPushEvent);
+  handleScannerPushEventRef.current = handleScannerPushEvent;
 
   const runLiveScan = useCallback(
     async (isManual = false) => {
@@ -699,89 +878,23 @@ export function App() {
       scanInFlightRef.current = true;
       setIsScanning(true);
       try {
-        const now = Date.now();
-        // Keep HUD OCR out of the way right after closing a modal so fast Droid Card -> Sell chains NEVER stall!
-        const modalCooldownActive = now - lastModalSeenAtRef.current < 2500;
-        const shouldRefreshHud = isManual || (!modalCooldownActive && now - lastHudOcrAtRef.current >= 3500);
-        const skipHudOcr = !shouldRefreshHud;
         const wantFallbackImage = Boolean(state.geminiDecisionEnabled && hasGeminiKey);
-
         const res = await window.droidHud.scanScreen(
           state.selectedMonitor,
           isManual,
           wantFallbackImage,
-          skipHudOcr
+          !isManual
         );
-
-        if (res.ok && res.screenKind && res.screenKind !== 'hud') {
-          lastModalSeenAtRef.current = Date.now();
-        }
-        if (res.ok && res.screenKind === 'hud' && !skipHudOcr) {
-          lastHudOcrAtRef.current = Date.now();
-        }
-
-        // Always run ultra-fast local 1-pass composite OCR parser FIRST (~70-100ms total, zero network lag)
-        const { needsDecisionFallback } = processScanResult(res, isManual);
-
-        // Fire Gemini Decision 1 NON-BLOCKING in the background so local 70ms modal & sell watching NEVER stalls!
-        if (
-          needsDecisionFallback &&
-          !decisionInFlightRef.current &&
-          res.ok &&
-          res.screenKind === 'droid_card' &&
-          res.cardImageBase64 &&
-          wantFallbackImage &&
-          window.droidHud?.decideCard &&
-          (isManual || !res.frameHash || res.frameHash !== lastDecisionHashRef.current)
-        ) {
-          lastDecisionHashRef.current = res.frameHash ?? null;
-          decisionInFlightRef.current = true;
-          const imgB64 = res.cardImageBase64;
-          void window.droidHud
-            .decideCard({
-              imageBase64: imgB64,
-              droidIds: Object.keys(GAME_DATA.droids),
-            })
-            .then((dec) => {
-              if (dec.ok && dec.isOwnedCard !== false && dec.droidId && dec.variant) {
-                // If user already clicked SELL while Gemini was resolving, backfill pendingSellRef too!
-                if (pendingSellRef.current && !pendingSellRef.current.droidId) {
-                  pendingSellRef.current.droidId = dec.droidId;
-                  pendingSellRef.current.variant = dec.variant as VariantId;
-                }
-                commitDetectedCard(
-                  dec.droidId,
-                  dec.variant as VariantId,
-                  true,
-                  isManual,
-                  `Gemini Decision (${Math.round((dec.variantConfidence ?? 0) * 100)}%)`,
-                  undefined,
-                  dec.kyberColor as KyberColor | undefined
-                );
-              } else if (!dec.ok && dec.error) {
-                pushDetection({
-                  type: 'error',
-                  summary: `Gemini Decision fallback failed: ${dec.error}`,
-                });
-              }
-            })
-            .finally(() => {
-              decisionInFlightRef.current = false;
-            });
+        const { needsDecisionFallback } = processScanResult(res, isManual, false);
+        if (needsDecisionFallback) {
+          triggerDecisionFallback(res, isManual);
         }
       } finally {
         scanInFlightRef.current = false;
         setIsScanning(false);
       }
     },
-    [
-      commitDetectedCard,
-      hasGeminiKey,
-      processScanResult,
-      pushDetection,
-      state.geminiDecisionEnabled,
-      state.selectedMonitor,
-    ]
+    [hasGeminiKey, processScanResult, pushDetection, state.geminiDecisionEnabled, state.selectedMonitor, triggerDecisionFallback]
   );
 
   const runLiveScanRef = useRef(runLiveScan);
@@ -800,49 +913,171 @@ export function App() {
     setIsScanning(true);
     try {
       const res = await window.droidHud.scanFile(filePath);
-      processScanResult(res, true);
+      processScanResult(res, true, false);
     } finally {
       setIsScanning(false);
     }
   }, [processScanResult, pushDetection]);
 
-  // Electron IPC listeners, monitor list, & server-side Gemini env check
+  const handleCalibrateAnchor = useCallback(
+    async (anchor: 'droid_card' | 'sell_modal' | 'droid_sold') => {
+      if (!window.droidHud?.calibrateAnchor) {
+        pushDetection({
+          type: 'error',
+          summary: 'Live Anchor Calibration requires the Electron desktop app.',
+        });
+        return;
+      }
+      setCalibratingAnchor(anchor);
+      try {
+        // Prefer calibrating directly from live GPU WGC stream when active!
+        if (wgcWatcherRef.current?.isRunning()) {
+          const wgcRes = await wgcWatcherRef.current.calibrateFromLiveFrames(anchor);
+          if (wgcRes.ok) {
+            const cal = await window.droidHud.getCalibration?.();
+            if (cal) setCalibrationSummary(cal);
+            pushDetection({
+              type: 'hud',
+              summary: `Calibrated ${anchor} via WGC-GPU (${wgcRes.resKey ?? 'display'}, ${wgcRes.activePixels ?? 0} masked static pixels)`,
+            });
+            return;
+          }
+        }
+
+        const res = await window.droidHud.calibrateAnchor({
+          anchor,
+          monitorIndex: state.selectedMonitor,
+        });
+        if (res.ok) {
+          if (res.calibration) setCalibrationSummary(res.calibration);
+          pushDetection({
+            type: 'hud',
+            summary: `Calibrated ${anchor} template (${res.resKey ?? 'display'}, ${res.activePixels ?? 0} masked static UI pixels)`,
+          });
+        } else {
+          pushDetection({
+            type: 'error',
+            summary: `Calibration failed: ${res.error ?? 'unknown error'}`,
+          });
+        }
+      } finally {
+        setCalibratingAnchor(null);
+      }
+    },
+    [pushDetection, state.selectedMonitor]
+  );
+
+  const handleResetCalibration = useCallback(async () => {
+    if (!window.droidHud?.resetCalibration) return;
+    const res = await window.droidHud.resetCalibration();
+    wgcWatcherRef.current?.loadRawTemplates([]);
+    if (res.ok) {
+      setCalibrationSummary(res.calibration ?? {});
+      pushDetection({
+        type: 'hud',
+        summary: 'Reset calibrated templates — using built-in button-stack anchors',
+      });
+    }
+  }, [pushDetection]);
+
+  // Electron IPC listeners, monitor list, calibration status, & server-side Gemini env check
   useEffect(() => {
     const bridge = window.droidHud;
     if (!bridge) return;
     bridge.getMonitors?.().then((m) => setMonitors(m));
     bridge.hasGeminiKey?.().then((ok) => setHasGeminiKey(Boolean(ok)));
+    bridge.getCalibration?.().then((cal) => setCalibrationSummary(cal || {}));
 
     const offClick = bridge.onClickThroughChanged((val) => setIsClickThrough(val));
     const offScan = bridge.onTriggerScan(() => runLiveScanRef.current(true));
     const offMode = bridge.onToggleMode(() => handleToggleMode());
+    const offEvent = bridge.onScannerEvent?.((ev) => handleScannerPushEventRef.current(ev));
 
     return () => {
       offClick?.();
       offScan?.();
       offMode?.();
+      offEvent?.();
     };
   }, [handleToggleMode]);
 
-  // Non-overlapping self-scheduling watcher loop (ultra-responsive 45ms+ cadence for instant Sell/Card capture)
+  // Start / Stop live stream watcher (Primary: Electron GPU WGC + WH_MOUSE_LL/WH_KEYBOARD_LL hooks; Auto-Fallback: Native C# stream)
   useEffect(() => {
-    if (!state.autoScanEnabled) return;
-    let cancelled = false;
-    let timerId: ReturnType<typeof setTimeout> | null = null;
+    const bridge = window.droidHud;
+    if (!bridge) return;
 
-    const tick = async () => {
-      if (cancelled) return;
-      await runLiveScanRef.current(false);
-      if (cancelled) return;
-      timerId = setTimeout(tick, Math.max(45, state.scanIntervalMs));
+    const effectiveFps = state.autoScanEnabled ? state.streamFps : 0;
+    const stopAll = () => {
+      if (wgcWatcherRef.current) {
+        wgcWatcherRef.current.stop();
+        wgcWatcherRef.current = null;
+      }
+      void bridge.stopStream?.();
+      void bridge.stopInputHooks?.();
     };
 
-    timerId = setTimeout(tick, 45);
+    if (effectiveFps <= 0) {
+      setStreamMetrics(null);
+      stopAll();
+      return;
+    }
+
+    let cancelled = false;
+    const includeCardImage = Boolean(state.geminiDecisionEnabled && hasGeminiKey);
+
+    const startNativeFallback = async () => {
+      if (cancelled || !bridge.startStream) return;
+      const res = await bridge.startStream({
+        monitorIndex: state.selectedMonitor,
+        fps: Math.min(30, effectiveFps),
+        inputTriggers: state.inputTriggersEnabled,
+        includeCardImage,
+      });
+      if (!cancelled && res?.calibration) {
+        setCalibrationSummary(res.calibration);
+      }
+    };
+
+    const boot = async () => {
+      stopAll();
+      if (state.captureEngine === 'wgc' && bridge.getDesktopSource && bridge.ocrBandSheet) {
+        const watcher = new WgcLiveWatcher({
+          monitorIndex: state.selectedMonitor,
+          fps: effectiveFps,
+          inputTriggers: state.inputTriggersEnabled,
+          includeCardImage,
+          onEvent: (ev) => handleScannerPushEventRef.current(ev),
+        });
+        const wgcStart = await watcher.start();
+        if (cancelled) {
+          watcher.stop();
+          return;
+        }
+        if (wgcStart.ok) {
+          wgcWatcherRef.current = watcher;
+          return;
+        }
+        watcher.stop();
+      }
+      // Seamless automatic fallback to native C# stream watcher (with the exact same hardware input hooks!)
+      await startNativeFallback();
+    };
+
+    void boot();
+
     return () => {
       cancelled = true;
-      if (timerId) clearTimeout(timerId);
+      stopAll();
     };
-  }, [state.autoScanEnabled, state.scanIntervalMs]);
+  }, [
+    hasGeminiKey,
+    state.autoScanEnabled,
+    state.captureEngine,
+    state.geminiDecisionEnabled,
+    state.inputTriggersEnabled,
+    state.selectedMonitor,
+    state.streamFps,
+  ]);
 
   const handleSellAllSafe = useCallback(
     (uids: string[]) => {
@@ -897,21 +1132,21 @@ export function App() {
 
   const handlePerformSuperRebirth = useCallback(
     (nextCycleId?: CycleId) => {
+      sellMachineRef.current = createInitialSellMachineState();
       lastCardKeyRef.current = null;
-      lastViewedCardRef.current = null;
-      leftCardAtRef.current = null;
       lastRebirthKeyRef.current = null;
       lastSuperKeyRef.current = null;
-      pendingSellRef.current = null;
       pendingUpgradeRef.current = null;
       performSuperRebirth(nextCycleId);
     },
     [performSuperRebirth]
   );
 
+  const isElectron = typeof window !== 'undefined' && Boolean(window.droidHud?.isElectron);
+
   if (mode === 'deck') {
     return (
-      <div className="h-screen w-screen p-1.5">
+      <div className={`h-screen w-screen ${isElectron ? 'p-1.5' : 'bg-[#050608] p-2'}`}>
         <CommandDeck
           state={state}
           verdicts={verdicts}
@@ -920,6 +1155,9 @@ export function App() {
           monitors={monitors}
           hasGeminiKey={hasGeminiKey}
           lastScanInfo={lastScanInfo}
+          streamMetrics={streamMetrics}
+          calibrationSummary={calibrationSummary}
+          calibratingAnchor={calibratingAnchor}
           undoNotice={undoNotice}
           onUndoNotice={handleUndoNotice}
           onDismissUndo={() => setUndoNotice(null)}
@@ -943,6 +1181,8 @@ export function App() {
           onUpdateAdvisorOptions={updateAdvisorOptions}
           onScanNow={() => runLiveScan(true)}
           onTestScreenshot={handleTestScreenshot}
+          onCalibrateAnchor={handleCalibrateAnchor}
+          onResetCalibration={handleResetCalibration}
           onToggleAutoScan={() =>
             setScannerConfig({ autoScanEnabled: !state.autoScanEnabled })
           }
@@ -958,13 +1198,15 @@ export function App() {
   }
 
   return (
-    <div className="h-screen w-screen p-1">
+    <div className={`h-screen w-screen ${isElectron ? 'p-1' : 'flex items-center justify-center bg-[#050608] p-3'}`}>
+      <div className={isElectron ? 'h-full w-full' : 'h-full w-full max-w-[420px]'}>
       <CompactHud
         state={state}
         verdicts={verdicts}
         isClickThrough={isClickThrough}
         isScanning={isScanning}
         lastScanInfo={lastScanInfo}
+        streamMetrics={streamMetrics}
         undoNotice={undoNotice}
         onUndoNotice={handleUndoNotice}
         onDismissUndo={() => setUndoNotice(null)}
@@ -989,6 +1231,7 @@ export function App() {
         onMinimize={() => window.droidHud?.minimize()}
         onClose={() => window.droidHud?.close()}
       />
+      </div>
     </div>
   );
 }

@@ -28,6 +28,9 @@ export interface TrackerState {
   overlayOpacity: number;
   autoScanEnabled: boolean;
   scanIntervalMs: number;
+  streamFps: 60 | 30 | 15 | 0;
+  captureEngine: 'wgc' | 'native';
+  inputTriggersEnabled: boolean;
   autoApplyCardAdds: boolean;
   autoApplyUpgrades: boolean;
   autoRemoveSold: boolean;
@@ -102,13 +105,16 @@ export function createInitialState(): TrackerState {
     overlayOpacity: 0.92,
     autoScanEnabled: typeof window !== 'undefined' && Boolean(window.droidHud?.isElectron),
     scanIntervalMs: 70,
+    streamFps: 30,
+    captureEngine: 'wgc',
+    inputTriggersEnabled: true,
     autoApplyCardAdds: true,
     autoApplyUpgrades: true,
     autoRemoveSold: true,
     autoSyncRebirthScreen: true,
     visitingMode: false,
     selectedMonitor: -1,
-    scannerPresetVersion: 5,
+    scannerPresetVersion: 7,
     geminiDecisionEnabled: false,
   };
 }
@@ -134,7 +140,7 @@ export function useTrackerStore() {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as Partial<TrackerState>;
-        const needsPresetMigrate = (parsed.scannerPresetVersion ?? 1) < 5;
+        const needsPresetMigrate = (parsed.scannerPresetVersion ?? 1) < 7;
         const isElectronEnv = typeof window !== 'undefined' && Boolean(window.droidHud?.isElectron);
         return {
           ...initial,
@@ -142,6 +148,12 @@ export function useTrackerStore() {
           advisorOptions: { ...DEFAULT_ADVISOR_OPTIONS, ...(parsed.advisorOptions ?? {}) },
           superRebirth: { ...DEFAULT_SUPER_REBIRTH, ...(parsed.superRebirth ?? {}) },
           autoScanEnabled: needsPresetMigrate && isElectronEnv ? true : (parsed.autoScanEnabled ?? initial.autoScanEnabled),
+          streamFps:
+            parsed.streamFps === 60 || parsed.streamFps === 15 || parsed.streamFps === 0
+              ? parsed.streamFps
+              : 30,
+          captureEngine: parsed.captureEngine === 'native' ? 'native' : 'wgc',
+          inputTriggersEnabled: parsed.inputTriggersEnabled ?? true,
           scanIntervalMs:
             needsPresetMigrate && (!parsed.scanIntervalMs || parsed.scanIntervalMs >= 100)
               ? 70
@@ -150,7 +162,7 @@ export function useTrackerStore() {
             needsPresetMigrate && parsed.selectedMonitor === 0
               ? -1
               : (parsed.selectedMonitor ?? initial.selectedMonitor),
-          scannerPresetVersion: 5,
+          scannerPresetVersion: 7,
         };
       }
     } catch {
@@ -173,13 +185,19 @@ export function useTrackerStore() {
       if (!active) return;
       if (saved && typeof saved === 'object') {
         const parsed = saved as Partial<TrackerState>;
-        const needsPresetMigrate = (parsed.scannerPresetVersion ?? 1) < 5;
+        const needsPresetMigrate = (parsed.scannerPresetVersion ?? 1) < 7;
         setState((prev) => ({
           ...prev,
           ...parsed,
           advisorOptions: { ...DEFAULT_ADVISOR_OPTIONS, ...prev.advisorOptions, ...(parsed.advisorOptions ?? {}) },
           superRebirth: { ...prev.superRebirth, ...(parsed.superRebirth ?? {}) },
           autoScanEnabled: needsPresetMigrate ? true : (parsed.autoScanEnabled ?? prev.autoScanEnabled),
+          streamFps:
+            parsed.streamFps === 60 || parsed.streamFps === 15 || parsed.streamFps === 0
+              ? parsed.streamFps
+              : 30,
+          captureEngine: parsed.captureEngine === 'native' ? 'native' : 'wgc',
+          inputTriggersEnabled: parsed.inputTriggersEnabled ?? true,
           scanIntervalMs:
             needsPresetMigrate && (!parsed.scanIntervalMs || parsed.scanIntervalMs >= 100)
               ? 70
@@ -188,7 +206,7 @@ export function useTrackerStore() {
             needsPresetMigrate && parsed.selectedMonitor === 0
               ? -1
               : (parsed.selectedMonitor ?? prev.selectedMonitor),
-          scannerPresetVersion: 5,
+          scannerPresetVersion: 7,
         }));
       }
       setHydratedFromElectron(true);
@@ -530,6 +548,9 @@ export function useTrackerStore() {
           | 'overlayOpacity'
           | 'autoScanEnabled'
           | 'scanIntervalMs'
+          | 'streamFps'
+          | 'captureEngine'
+          | 'inputTriggersEnabled'
           | 'autoApplyCardAdds'
           | 'autoApplyUpgrades'
           | 'autoRemoveSold'
@@ -537,6 +558,7 @@ export function useTrackerStore() {
           | 'visitingMode'
           | 'selectedMonitor'
           | 'geminiDecisionEnabled'
+          | 'captureEngine'
         >
       >
     ) => {

@@ -10,6 +10,8 @@ export interface OcrScanOutput {
   cardImageBase64?: string;
   width?: number;
   height?: number;
+  hudScale?: number;
+  visualVariant?: string;
   elapsedMs?: number;
   error?: string;
   rois?: Record<string, string[]>;
@@ -459,6 +461,21 @@ export function extractSellCreditCandidates(actionLines: string[], sellBtnLines:
       }
     }
   }
+  // Also extract unsuffixed low-tier sell credit figures (e.g. MOUSE DEFAULT "SELL 665")
+  const sellFocused = [
+    ...sellBtnLines,
+    ...actionLines.filter((l) => /\bSELL\b/i.test(l)),
+  ]
+    .join(' ')
+    .replace(/,/g, '')
+    .replace(/\d+\s*[/\\]\s*\d+/g, ' ')
+    .replace(/\d+(?:\.\d+)?\s*(?:Qi|Qa|T|B|M|K)\b/gi, ' ');
+  for (const m of sellFocused.matchAll(/(?<![A-Za-z0-9.])(\d{2,5})(?![A-Za-z0-9.%])/g)) {
+    const val = Number(m[1]);
+    if (Number.isFinite(val) && val >= 10) {
+      candidates.add(val);
+    }
+  }
   return [...candidates];
 }
 
@@ -651,7 +668,10 @@ function parseUpgradeHeaderHit(lines: string[]): boolean {
  * Rejects crafting stations, buddies' bases, holograms, and floating world text.
  */
 function hasOwnedCardControls(actionsUpper: string, fullCardUpper: string): boolean {
-  const withoutPerkCrafting = fullCardUpper.replace(/\/SEC\s+DROID\s+CRAFTING/g, '');
+  const withoutPerkCrafting = fullCardUpper
+    .replace(/(?:\/|\s)?\s*SEC\s+DROID\s+CRAFTING/g, '')
+    .replace(/DROID\s+PERK[^A-Z]*\+?[0-9.]+\s*\/?\s*SEC\s+DROID\s+CRAFTING/g, '')
+    .replace(/\+?[0-9.]+\s*\/?\s*S(?:EC)?\s+DROID\s+CRAFTING/g, '');
   const hasCraftingOrWorldNoise =
     withoutPerkCrafting.includes('CRAFTING') ||
     withoutPerkCrafting.includes('CRAFT DROID') ||
@@ -927,13 +947,15 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
 
       if (resolved) {
         const sellVariant = inferVariantFromSellChips(resolved.droidId, cardActions, cardSellBtn);
-        // Priority: stat-verified income match -> explicit header tier -> exact sell-button value -> meta fallback
+        const visualHint = scan.visualVariant ? normalizeVariantToken(scan.visualVariant) : null;
+        // Priority: stat-verified income match -> explicit header tier -> exact sell-button value -> meta fallback -> visual color hint
         const variant =
           (resolved.variant && resolved.variant !== ocrVariant ? resolved.variant : null) ??
           ocrHeaderVariant ??
           sellVariant ??
           resolved.variant ??
-          ocrMetaVariant;
+          ocrMetaVariant ??
+          visualHint;
         const kyberColor =
           resolved.kyberColor ??
           (variant === 'KYBER' ? extractKyberColorFromLines(cardAllMeta) : undefined);

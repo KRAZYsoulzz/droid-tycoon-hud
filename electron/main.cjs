@@ -1,4 +1,4 @@
-const { app, BrowserWindow, globalShortcut, ipcMain, dialog, screen } = require('electron');
+const { app, BrowserWindow, desktopCapturer, globalShortcut, ipcMain, dialog, screen } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { spawn } = require('child_process');
@@ -12,6 +12,7 @@ let scannerBuffer = '';
 
 const STATE_FILE = path.join(app.getPath('userData'), 'droid-tycoon-state.json');
 const BOUNDS_FILE = path.join(app.getPath('userData'), 'window-bounds.json');
+const ANCHOR_TEMPLATES_FILE = path.join(app.getPath('userData'), 'anchor-templates.json');
 
 function readJsonSafe(filePath, fallback) {
   try {
@@ -32,6 +33,63 @@ function writeJsonSafe(filePath, data) {
   } catch {
     return false;
   }
+}
+
+function resolveMonitorTarget(monitorIndex = -1) {
+  const displays = screen.getAllDisplays();
+  let targetDisplay = screen.getPrimaryDisplay();
+  if (monitorIndex === -2 && mainWindow && !mainWindow.isDestroyed()) {
+    targetDisplay = screen.getDisplayMatching(mainWindow.getBounds());
+  } else if (monitorIndex >= 0 && monitorIndex < displays.length) {
+    targetDisplay = displays[monitorIndex];
+  } else {
+    targetDisplay = screen.getPrimaryDisplay();
+  }
+
+  let bounds = targetDisplay.bounds;
+  try {
+    if (typeof screen.dipToScreenRect === 'function') {
+      bounds = screen.dipToScreenRect(null, targetDisplay.bounds);
+    }
+  } catch {
+    // fallback to logical bounds
+  }
+
+  const resolvedIdx = Math.max(0, displays.findIndex((d) => d.id === targetDisplay.id));
+  const monitorLabel = `Display ${resolvedIdx + 1} (${bounds.width}x${bounds.height})`;
+  const resKey = `${bounds.width}x${bounds.height}`;
+  return { resolvedIdx, bounds, targetDisplay, monitorLabel, resKey };
+}
+
+function getSavedTemplatesForRes(resKey) {
+  const store = readJsonSafe(ANCHOR_TEMPLATES_FILE, {});
+  if (!store || typeof store !== 'object') return [];
+  const exact = store[resKey];
+  if (exact && typeof exact === 'object') {
+    const exactList = Object.values(exact).filter((t) => t && t.name && t.meanRgb && t.mask);
+    if (exactList.length > 0) return exactList;
+  }
+  // All templates are stored in canonical 16:9 normalized space (384x216), so a 1440p calibration also works on 1080p!
+  for (const byRes of Object.values(store)) {
+    if (byRes && typeof byRes === 'object') {
+      const list = Object.values(byRes).filter((t) => t && t.name && t.meanRgb && t.mask);
+      if (list.length > 0) return list;
+    }
+  }
+  return [];
+}
+
+function getCalibrationSummary() {
+  const store = readJsonSafe(ANCHOR_TEMPLATES_FILE, {});
+  const summary = {};
+  if (store && typeof store === 'object') {
+    for (const [resKey, anchors] of Object.entries(store)) {
+      if (anchors && typeof anchors === 'object') {
+        summary[resKey] = Object.keys(anchors);
+      }
+    }
+  }
+  return summary;
 }
 
 function ensureScannerWorker() {
@@ -57,20 +115,34 @@ function ensureScannerWorker() {
     for (const line of lines) {
       const trimmed = line.trim();
       if (!trimmed) continue;
-      const pending = scannerQueue.shift();
-      if (pending) {
-        try {
-          pending.resolve(JSON.parse(trimmed));
-        } catch (err) {
+      let parsed = null;
+      try {
+        parsed = JSON.parse(trimmed);
+      } catch (err) {
+        const pending = scannerQueue.shift();
+        if (pending) {
           pending.resolve({ ok: false, error: `Invalid worker JSON: ${err.message}`, raw: trimmed });
         }
+        continue;
+      }
+
+      // Unsolicited push-stream event from Thread 1 / Thread 2 -> forward straight to renderer!
+      if (parsed && parsed.push === true) {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('scanner:event', parsed);
+        }
+        continue;
+      }
+
+      const pending = scannerQueue.shift();
+      if (pending) {
+        pending.resolve(parsed);
       }
     }
   });
 
   scannerProc.stderr.setEncoding('utf8');
   scannerProc.stderr.on('data', (errChunk) => {
-    // Drain stderr so worker never blocks
     if (errChunk.trim()) {
       console.error('[scanner-worker]', errChunk.trim());
     }
@@ -87,14 +159,14 @@ function ensureScannerWorker() {
   return scannerProc;
 }
 
-function sendScannerCommand(payload) {
+function sendScannerCommand(payload, timeoutMs = 8000) {
   return new Promise((resolve) => {
     const proc = ensureScannerWorker();
     const timer = setTimeout(() => {
       const idx = scannerQueue.findIndex((q) => q.resolve === resolve);
       if (idx !== -1) scannerQueue.splice(idx, 1);
       resolve({ ok: false, error: 'Scanner timeout' });
-    }, 8000);
+    }, timeoutMs);
 
     scannerQueue.push({
       resolve: (res) => {
@@ -146,6 +218,13 @@ function createWindow() {
 
   mainWindow.setAlwaysOnTop(true, 'screen-saver');
   mainWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  // Windows 10 (2004+) / Windows 11 WDA_EXCLUDEFROMCAPTURE:
+  // Keeps the HUD 100% visible to the player while making it invisible to screen capture so it NEVER blocks its own scanner!
+  try {
+    mainWindow.setContentProtection(true);
+  } catch {
+    // ignore on platforms without content protection support
+  }
 
   const devUrl = process.env.VITE_DEV_SERVER_URL;
   if (devUrl) {
@@ -237,27 +316,11 @@ ipcMain.handle('window:minimize', () => mainWindow?.minimize());
 ipcMain.handle('window:close', () => app.quit());
 
 ipcMain.handle('scanner:scan-screen', async (_, monitorIndex = -1, forceCardCheck = false, includeCardImage = false, skipHudOcr = false) => {
-  const displays = screen.getAllDisplays();
-  let targetDisplay = screen.getPrimaryDisplay();
-  if (monitorIndex === -2 && mainWindow && !mainWindow.isDestroyed()) {
-    targetDisplay = screen.getDisplayMatching(mainWindow.getBounds());
-  } else if (monitorIndex >= 0 && monitorIndex < displays.length) {
-    targetDisplay = displays[monitorIndex];
-  } else {
-    // Default (-1): Primary Display (where Fortnite typically runs even if HUD is dragged to Monitor 2)
-    targetDisplay = screen.getPrimaryDisplay();
+  const { resolvedIdx, bounds, monitorLabel, resKey } = resolveMonitorTarget(monitorIndex);
+  const templates = getSavedTemplatesForRes(resKey);
+  if (templates.length > 0) {
+    await sendScannerCommand({ cmd: 'load_templates', templates }, 4000);
   }
-
-  let bounds = targetDisplay.bounds;
-  try {
-    if (typeof screen.dipToScreenRect === 'function') {
-      bounds = screen.dipToScreenRect(null, targetDisplay.bounds);
-    }
-  } catch {
-    // fallback to logical bounds
-  }
-
-  const resolvedIdx = Math.max(0, displays.findIndex((d) => d.id === targetDisplay.id));
   const res = await sendScannerCommand({
     cmd: 'scan_screen',
     monitorIndex: resolvedIdx,
@@ -267,9 +330,147 @@ ipcMain.handle('scanner:scan-screen', async (_, monitorIndex = -1, forceCardChec
     skipHudOcr: Boolean(skipHudOcr),
   });
   if (res && typeof res === 'object') {
-    res.monitorLabel = `Display ${resolvedIdx + 1} (${targetDisplay.size.width}x${targetDisplay.size.height})`;
+    res.monitorLabel = monitorLabel;
   }
   return res;
+});
+
+ipcMain.handle('scanner:start-stream', async (_, opts = {}) => {
+  const monitorIndex = typeof opts.monitorIndex === 'number' ? opts.monitorIndex : -1;
+  const fps = typeof opts.fps === 'number' ? opts.fps : 30;
+  const inputTriggers = opts.inputTriggers !== false;
+  const includeCardImage = Boolean(opts.includeCardImage);
+
+  const { resolvedIdx, bounds, monitorLabel, resKey } = resolveMonitorTarget(monitorIndex);
+  const templates = getSavedTemplatesForRes(resKey);
+  await sendScannerCommand({ cmd: 'load_templates', templates }, 4000);
+  const res = await sendScannerCommand({
+    cmd: 'start_stream',
+    monitorIndex: resolvedIdx,
+    bounds,
+    monitorLabel,
+    fps,
+    inputTriggers,
+    includeCardImage,
+  });
+  return {
+    ...res,
+    monitorLabel,
+    resKey,
+    calibration: getCalibrationSummary(),
+  };
+});
+
+ipcMain.handle('scanner:stop-stream', async () => {
+  return sendScannerCommand({ cmd: 'stop_stream' }, 4000);
+});
+
+ipcMain.handle('scanner:calibrate-anchor', async (_, opts = {}) => {
+  const anchor = opts.anchor || 'droid_card';
+  const monitorIndex = typeof opts.monitorIndex === 'number' ? opts.monitorIndex : -1;
+  const { resolvedIdx, bounds, resKey } = resolveMonitorTarget(monitorIndex);
+
+  const res = await sendScannerCommand({
+    cmd: 'calibrate_anchor',
+    anchor,
+    monitorIndex: resolvedIdx,
+    bounds,
+  }, 10000);
+
+  if (res && res.ok && res.template) {
+    const store = readJsonSafe(ANCHOR_TEMPLATES_FILE, {});
+    if (!store[resKey] || typeof store[resKey] !== 'object') {
+      store[resKey] = {};
+    }
+    store[resKey][anchor] = res.template;
+    writeJsonSafe(ANCHOR_TEMPLATES_FILE, store);
+    return {
+      ok: true,
+      anchor,
+      resKey,
+      activePixels: res.template.activePixels,
+      calibration: getCalibrationSummary(),
+    };
+  }
+  return { ok: false, error: res?.error || 'Calibration failed' };
+});
+
+ipcMain.handle('scanner:reset-calibration', async () => {
+  writeJsonSafe(ANCHOR_TEMPLATES_FILE, {});
+  await sendScannerCommand({ cmd: 'reset_calibration' }, 4000);
+  return { ok: true, calibration: {} };
+});
+
+ipcMain.handle('scanner:get-calibration', () => {
+  return getCalibrationSummary();
+});
+
+ipcMain.handle('scanner:get-desktop-source', async (_, monitorIndex = -1) => {
+  try {
+    const { resolvedIdx, bounds, targetDisplay, monitorLabel, resKey } = resolveMonitorTarget(monitorIndex);
+    const sources = await desktopCapturer.getSources({
+      types: ['screen'],
+      thumbnailSize: { width: 0, height: 0 },
+      fetchWindowIcons: false,
+    });
+    if (!sources || sources.length === 0) {
+      return { ok: false, error: 'No desktop capture sources available' };
+    }
+    const displayIdStr = String(targetDisplay.id);
+    const matched =
+      sources.find((s) => String(s.display_id) === displayIdStr) ||
+      sources[resolvedIdx] ||
+      sources[0];
+
+    return {
+      ok: true,
+      sourceId: matched.id,
+      monitorLabel,
+      bounds,
+      resKey,
+      templates: getSavedTemplatesForRes(resKey),
+      calibration: getCalibrationSummary(),
+    };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Failed to resolve WGC desktop source' };
+  }
+});
+
+ipcMain.handle('scanner:ocr-band-sheet', async (_, payload) => {
+  if (!payload?.pngBase64 || !Array.isArray(payload?.bands)) {
+    return { ok: false, error: 'Invalid OCR band sheet payload' };
+  }
+  return sendScannerCommand(
+    {
+      cmd: 'ocr_band_sheet',
+      pngBase64: payload.pngBase64,
+      bands: payload.bands,
+    },
+    6000
+  );
+});
+
+ipcMain.handle('scanner:save-template', async (_, template) => {
+  if (!template?.name || !template?.resKey || !template?.meanRgb || !template?.mask) {
+    return { ok: false, error: 'Invalid template payload' };
+  }
+  const store = readJsonSafe(ANCHOR_TEMPLATES_FILE, {});
+  if (!store[template.resKey] || typeof store[template.resKey] !== 'object') {
+    store[template.resKey] = {};
+  }
+  store[template.resKey][template.name] = template;
+  writeJsonSafe(ANCHOR_TEMPLATES_FILE, store);
+  const templates = getSavedTemplatesForRes(template.resKey);
+  await sendScannerCommand({ cmd: 'load_templates', templates }, 4000);
+  return { ok: true, calibration: getCalibrationSummary() };
+});
+
+ipcMain.handle('scanner:start-input-hooks', async () => {
+  return sendScannerCommand({ cmd: 'start_input_hooks' }, 4000);
+});
+
+ipcMain.handle('scanner:stop-input-hooks', async () => {
+  return sendScannerCommand({ cmd: 'stop_input_hooks' }, 4000);
 });
 
 ipcMain.handle('scanner:has-gemini-key', () => Boolean(process.env.GEMINI_API_KEY));

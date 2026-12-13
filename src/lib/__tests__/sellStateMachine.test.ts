@@ -1,0 +1,122 @@
+import { describe, expect, it } from 'vitest';
+import {
+  createInitialSellMachineState,
+  onDroidCardResolved,
+  onInputSignal,
+  onModalTransition,
+} from '../sellStateMachine';
+
+describe('sellStateMachine', () => {
+  it('commits instant sale on Card -> F key -> click SELL confirm without waiting for modal dismiss', () => {
+    let st = createInitialSellMachineState();
+
+    // 1. Open MOUSE DEFAULT card
+    let r = onDroidCardResolved(st, { droidId: 'MOUSE', variant: 'BASE' }, 1000);
+    st = r.next;
+    expect(r.action.type).toBe('none');
+
+    // 2. Press F on card -> immediately arms sell
+    r = onInputSignal(st, { action: 'click_sell', source: 'key_f' }, 1150);
+    st = r.next;
+    expect(r.action).toEqual({
+      type: 'armed',
+      droidId: 'MOUSE',
+      variant: 'BASE',
+      source: 'key_f',
+    });
+
+    // 3. SELL DROID? appears (already armed, no duplicate arm spam)
+    r = onModalTransition(st, 'sell_modal', 1200);
+    st = r.next;
+    expect(r.action.type).toBe('none');
+
+    // 4. Click right yellow SELL confirm button -> immediate commit!
+    r = onInputSignal(st, { action: 'confirm_sell', source: 'mouse_confirm' }, 1320);
+    st = r.next;
+    expect(r.action).toEqual({
+      type: 'commit_sell',
+      droidId: 'MOUSE',
+      variant: 'BASE',
+      source: 'mouse_confirm',
+    });
+
+    // 5. Modal dismisses to HUD 50ms later -> must NOT double-commit!
+    r = onModalTransition(st, 'hud', 1370);
+    st = r.next;
+    expect(r.action.type).toBe('none');
+  });
+
+  it('catches sub-70ms speedrun sell where F -> confirm SELL finishes BEFORE card OCR returns', () => {
+    let st = createInitialSellMachineState();
+
+    // 1. Thread 1 sees droid_card open
+    let r = onModalTransition(st, 'droid_card', 2000);
+    st = r.next;
+
+    // 2. Player presses F after 40ms (before Thread 2 OCR returns!)
+    r = onInputSignal(st, { action: 'click_sell', source: 'key_f' }, 2040);
+    st = r.next;
+    expect(r.action.type).toBe('armed');
+
+    // 3. Player clicks SELL confirm after 120ms -> pins awaiting_card_for_sell
+    r = onInputSignal(st, { action: 'confirm_sell', source: 'mouse_confirm' }, 2160);
+    st = r.next;
+    expect(r.action.type).toBe('awaiting_card_for_sell');
+
+    // 4. 45ms later, Thread 2 finishes OCR for MOUSE DEFAULT -> skips add & commits sell!
+    r = onDroidCardResolved(st, { droidId: 'MOUSE', variant: 'BASE' }, 2205);
+    st = r.next;
+    expect(r.action).toEqual({
+      type: 'skip_add_and_commit_sell',
+      droidId: 'MOUSE',
+      variant: 'BASE',
+      source: 'mouse_confirm+backfill',
+    });
+  });
+
+  it('cancels pending sell safely on Esc or clicking left CLOSE or returning to the same card', () => {
+    let st = createInitialSellMachineState();
+
+    st = onDroidCardResolved(st, { droidId: 'R2-D2', variant: 'BESKAR' }, 3000).next;
+    st = onModalTransition(st, 'sell_modal', 3100).next;
+
+    // Press Esc -> cancels cleanly
+    let r = onInputSignal(st, { action: 'cancel_sell', source: 'key_esc' }, 3250);
+    st = r.next;
+    expect(r.action).toEqual({
+      type: 'cancelled',
+      droidId: 'R2-D2',
+      source: 'key_esc',
+    });
+
+    // Returning to HUD right after Esc must NOT commit a sale!
+    r = onModalTransition(st, 'hud', 3300);
+    st = r.next;
+    expect(r.action.type).toBe('none');
+
+    // Returning from sell_modal directly back to droid_card also cancels safely
+    st = onDroidCardResolved(st, { droidId: 'GONK', variant: 'GALACTIC' }, 4000).next;
+    st = onModalTransition(st, 'sell_modal', 4100).next;
+    r = onModalTransition(st, 'droid_card', 4250);
+    st = r.next;
+    expect(r.action).toEqual({
+      type: 'cancelled',
+      droidId: 'GONK',
+      source: 'sell_modal_to_card',
+    });
+  });
+
+  it('commits sale on sell_modal -> hud dismissal even if input triggers are turned off', () => {
+    let st = createInitialSellMachineState();
+
+    st = onDroidCardResolved(st, { droidId: 'IG', variant: 'GALACTIC' }, 5000).next;
+    st = onModalTransition(st, 'sell_modal', 5150).next;
+    const r = onModalTransition(st, 'hud', 5400);
+    expect(r.action).toEqual({
+      type: 'commit_sell',
+      droidId: 'IG',
+      variant: 'GALACTIC',
+      source: 'sell_modal_dismiss',
+    });
+  });
+});

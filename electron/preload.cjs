@@ -11,11 +11,26 @@ contextBridge.exposeInMainWorld('droidHud', {
   close: () => ipcRenderer.invoke('window:close'),
   scanScreen: (monitorIndex = -1, forceCardCheck = false, includeCardImage = false, skipHudOcr = false) =>
     ipcRenderer.invoke('scanner:scan-screen', monitorIndex, forceCardCheck, includeCardImage, skipHudOcr),
+  startStream: (opts) => ipcRenderer.invoke('scanner:start-stream', opts),
+  stopStream: () => ipcRenderer.invoke('scanner:stop-stream'),
+  getDesktopSource: (monitorIndex = -1) => ipcRenderer.invoke('scanner:get-desktop-source', monitorIndex),
+  ocrBandSheet: (payload) => ipcRenderer.invoke('scanner:ocr-band-sheet', payload),
+  saveTemplate: (template) => ipcRenderer.invoke('scanner:save-template', template),
+  startInputHooks: () => ipcRenderer.invoke('scanner:start-input-hooks'),
+  stopInputHooks: () => ipcRenderer.invoke('scanner:stop-input-hooks'),
+  calibrateAnchor: (opts) => ipcRenderer.invoke('scanner:calibrate-anchor', opts),
+  resetCalibration: () => ipcRenderer.invoke('scanner:reset-calibration'),
+  getCalibration: () => ipcRenderer.invoke('scanner:get-calibration'),
   hasGeminiKey: () => ipcRenderer.invoke('scanner:has-gemini-key'),
   decideCard: (payload) => ipcRenderer.invoke('scanner:decide-card', payload),
   scanFile: (filePath) => ipcRenderer.invoke('scanner:scan-file', filePath),
   pickScreenshot: () => ipcRenderer.invoke('scanner:pick-file'),
   getMonitors: () => ipcRenderer.invoke('scanner:monitors'),
+  onScannerEvent: (cb) => {
+    const handler = (_, payload) => cb(payload);
+    ipcRenderer.on('scanner:event', handler);
+    return () => ipcRenderer.removeListener('scanner:event', handler);
+  },
   onClickThroughChanged: (cb) => {
     const handler = (_, val) => cb(val);
     ipcRenderer.on('hud:click-through-changed', handler);

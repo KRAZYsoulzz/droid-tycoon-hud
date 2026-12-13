@@ -464,6 +464,65 @@ describe('ocrParser', () => {
     });
     expect(zeroOcrSell.modal?.kind).toBe('sell_modal');
   });
+
+  it('parses MOUSE DEFAULT COMMON with +0.2/sec Droid Crafting perk, 2/s income, unsuffixed SELL 665, and visualVariant hint', () => {
+    const mouseCard = parseScannerFrame({
+      ok: true,
+      screenKind: 'droid_card',
+      rois: {
+        droid_card_name: ['MOUSE'],
+        droid_card_meta: ['DEFAULT COMMON', 'DROID PERK', '+0.2 / sec Droid Crafting', 'Visit Scanner', '2/s Worker'],
+        droid_card_actions: ['C WORK 29/33', 'SWAP 2/2', 'V FUSION 0/3', 'X LOUNGE 4/11', 'CUSTOMIZE', 'F SELL 665', 'ESC CLOSE'],
+        droid_card_sell_btn: ['SELL', '665'],
+      },
+    });
+    expect(mouseCard.modal?.kind).toBe('droid_card');
+    if (mouseCard.modal?.kind === 'droid_card') {
+      expect(mouseCard.modal.droidId).toBe('MOUSE');
+      expect(mouseCard.modal.variant).toBe('BASE');
+      expect(mouseCard.modal.rarity).toBe('COMMON');
+      expect(mouseCard.modal.hasOwnerControls).toBe(true);
+      expect(mouseCard.modal.workUsed).toBe(29);
+      expect(mouseCard.modal.workMax).toBe(33);
+      expect(mouseCard.modal.loungeUsed).toBe(4);
+      expect(mouseCard.modal.loungeMax).toBe(11);
+    }
+
+    // Even if tier text & income fail OCR, unsuffixed 665 sell credits still resolves MOUSE DEFAULT (BASE)
+    const mouseSellOnly = parseScannerFrame({
+      ok: true,
+      screenKind: 'droid_card',
+      rois: {
+        droid_card_name: ['MOUSE'],
+        droid_card_meta: ['COMMON', '+0.2/sec Droid Crafting', 'Worker'],
+        droid_card_actions: ['WORK 29/33', 'SELL', 'CLOSE'],
+        droid_card_sell_btn: ['665'],
+      },
+    });
+    expect(mouseSellOnly.modal?.kind).toBe('droid_card');
+    if (mouseSellOnly.modal?.kind === 'droid_card') {
+      expect(mouseSellOnly.modal.droidId).toBe('MOUSE');
+      expect(mouseSellOnly.modal.variant).toBe('BASE');
+    }
+
+    // Visual variant hint acts as tie-breaker when glowing tier word and income are both absent
+    const visualFallback = parseScannerFrame({
+      ok: true,
+      screenKind: 'droid_card',
+      visualVariant: 'GALACTIC',
+      rois: {
+        droid_card_name: ['SEN-TRI'],
+        droid_card_meta: ['EPIC', 'Worker'],
+        droid_card_actions: ['WORK 29/33', 'SELL', 'CLOSE'],
+      },
+    });
+    expect(visualFallback.modal?.kind).toBe('droid_card');
+    if (visualFallback.modal?.kind === 'droid_card') {
+      expect(visualFallback.modal.droidId).toBe('SEN-TRI');
+      expect(visualFallback.modal.variant).toBe('GALACTIC');
+    }
+  });
 });
+
 
 
