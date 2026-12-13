@@ -580,6 +580,23 @@ describe('ocrParser', () => {
       expect(fastIg.modal.hasOwnerControls).toBe(true);
     }
   });
+
+  it('normalizes OCR digit glitches like I. OOK to 1.00K in hud_row_top', () => {
+    const res = parseScannerFrame({
+      ok: true,
+      screenKind: 'hud',
+      rois: {
+        hud_credits: ['465.03T'],
+        hud_row_top: ['-277.43K', 'I. OOK'],
+        hud_row_bot: ['33', '107'],
+      },
+    });
+    expect(res.hud.creditsText).toBe('465.03T');
+    expect(res.hud.upgradeChipsText).toBe('277.43K');
+    expect(res.hud.novaCrystalsText).toBe('1.00K');
+    expect(res.hud.rebirthLevel).toBe(33);
+    expect(res.hud.kyberCrystalsText).toBe('107');
+  });
 });
 
 

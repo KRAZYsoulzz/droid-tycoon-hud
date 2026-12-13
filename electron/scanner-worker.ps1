@@ -2193,25 +2193,18 @@ $ocrHelperScript = {
                 $t3 = $script:asTaskOcr.Invoke($null, @($script:ocrEngine.RecognizeAsync($swBmp)))
                 $t3.Wait(-1) | Out-Null
                 $ocrRes = $t3.Result
-                $lines = $ocrRes.Lines
-                $cnt = $lines.Count
-                $texts = New-Object string[] $cnt
-                $midYs = New-Object double[] $cnt
-                for ($li = 0; $li -lt $cnt; $li++) {
-                    $ln = $lines[$li]
-                    $texts[$li] = $ln.Text
-                    $words = $ln.Words
-                    $wc = $words.Count
-                    if ($wc -gt 0) {
-                        [double]$sumY = 0.0
-                        for ($wi = 0; $wi -lt $wc; $wi++) {
-                            $rect = $words[$wi].BoundingRect
-                            $sumY += ([double]$rect.Y + ([double]$rect.Height * 0.5))
-                        }
-                        $midYs[$li] = $sumY / [double]$wc
-                    } else {
-                        $midYs[$li] = 0.0
+                $textList = New-Object 'System.Collections.Generic.List[string]'
+                $midYList = New-Object 'System.Collections.Generic.List[double]'
+                foreach ($ln in $ocrRes.Lines) {
+                    $textList.Add([string]$ln.Text)
+                    [int]$wc = 0
+                    [double]$sumY = 0.0
+                    foreach ($w in $ln.Words) {
+                        $rect = $w.BoundingRect
+                        $sumY += ([double]$rect.Y + ([double]$rect.Height * 0.5))
+                        $wc++
                     }
+                    $midYList.Add($(if ($wc -gt 0) { $sumY / [double]$wc } else { 0.0 }))
                 }
                 $sw.Stop()
                 return [FastOcrHelper]::BuildOcrReplyJson(
@@ -2220,8 +2213,8 @@ $ocrHelperScript = {
                     $Req.BandNames,
                     $Req.BandYStart,
                     $Req.BandYEnd,
-                    $texts,
-                    $midYs
+                    $textList.ToArray(),
+                    $midYList.ToArray()
                 )
             }
             $sw.Stop()

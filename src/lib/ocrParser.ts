@@ -381,7 +381,17 @@ export function extractHudCountOrMetric(lines: string[]): string | undefined {
 }
 
 export function extractHudRowTokens(lines: string[]): string[] {
-  const joined = lines.join(' ');
+  const joined = lines
+    .join(' ')
+    .replace(
+      /\b([0-9Il]{1,3})\s*([.,-])\s*([0-9OQ]{1,2})\s*(Qi|Qa|T|B|M|K)\b/gi,
+      (_, a: string, _dot: string, b: string, u: string) =>
+        `${a.replace(/[Il]/g, '1')}.${b.replace(/[OQ]/gi, '0')}${u}`
+    )
+    .replace(
+      /\b([0-9]{1,3})([OQ]{1,2})\s*(Qi|Qa|T|B|M|K)\b/gi,
+      (_, a: string, b: string, u: string) => `${a}${b.replace(/[OQ]/gi, '0')}${u}`
+    );
   const tokens: string[] = [];
   const rx = /(?<![A-Za-z0-9.])(\d{1,3}(?:[.,]\d{1,2}|-\d{2})?)\s*(Qi|Qa|T|B|M|K)?(?![A-Za-z0-9%xX])/gi;
   for (const m of joined.matchAll(rx)) {
