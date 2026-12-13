@@ -13,7 +13,7 @@ import type { RarityId, SellVerdict, VariantId } from '../types/game';
 import gonkEmblemImg from '../assets/images/gonk_emblem_icon_1797089852819.jpg';
 
 /**
- * Studio-rendered brushed-steel & gold Gonk emblem.
+ * Studio-rendered emblem framed in Frosted Obsidian glass.
  */
 export const BrandMark: React.FC<{ size?: number }> = ({ size = 24 }) => (
   <img
@@ -22,12 +22,12 @@ export const BrandMark: React.FC<{ size?: number }> = ({ size = 24 }) => (
     width={size}
     height={size}
     style={{ width: size, height: size }}
-    className="shrink-0 rounded-md border border-amber-400/35 object-cover shadow-sm"
+    className="shrink-0 rounded-lg border border-white/20 object-cover shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_2px_8px_rgba(0,0,0,0.35)]"
   />
 );
 
 /**
- * Clean unboxed variant tier indicator with calibrated color swatch + text.
+ * Clean frosted variant tier indicator with calibrated color swatch + text.
  */
 export const VariantBadge: React.FC<{ variant: VariantId; compact?: boolean; size?: 'sm' | 'md' }> = ({
   variant,
@@ -36,7 +36,7 @@ export const VariantBadge: React.FC<{ variant: VariantId; compact?: boolean; siz
   const st = VARIANT_STYLES[variant] ?? VARIANT_STYLES.BASE;
   return (
     <span
-      className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded px-1.5 py-0.5 font-semibold border ${st.badgeBg} ${st.border} ${
+      className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-0.5 font-semibold border backdrop-blur-sm ${st.badgeBg} ${st.border} ${
         size === 'md' ? 'text-xs' : 'text-[11px]'
       }`}
     >
@@ -70,13 +70,13 @@ export const VerdictBadge: React.FC<{
   prominent?: boolean;
 }> = ({ verdict, compact = false, prominent = false }) => {
   const metaMap: Record<SellVerdict['kind'], { text: string; Icon: React.ElementType }> = {
-    SAFE_TO_SELL: { text: 'text-emerald-400', Icon: CheckCircle2 },
+    SAFE_TO_SELL: { text: 'text-emerald-300', Icon: CheckCircle2 },
     KEEP_CURRENT_RB: { text: 'text-amber-300', Icon: Shield },
-    KEEP_UPGRADE: { text: 'text-amber-400', Icon: ArrowUpRight },
-    KEEP_FUTURE_RB: { text: 'text-sky-300', Icon: Shield },
+    KEEP_UPGRADE: { text: 'text-sky-300', Icon: ArrowUpRight },
+    KEEP_FUTURE_RB: { text: 'text-sky-200', Icon: Shield },
     KEEP_FUSION: { text: 'text-fuchsia-300', Icon: FlaskConical },
     KEEP_SUPER_REBIRTH: { text: 'text-violet-300', Icon: Sparkles },
-    PROTECTED: { text: 'text-zinc-300', Icon: Lock },
+    PROTECTED: { text: 'text-slate-300', Icon: Lock },
   };
 
   const { text, Icon } = metaMap[verdict.kind];
@@ -86,7 +86,7 @@ export const VerdictBadge: React.FC<{
       title={verdict.detail}
       className={`inline-flex max-w-full items-center gap-1.5 font-semibold ${text} ${
         prominent ? 'text-[13px]' : 'text-xs'
-      } ${compact ? 'max-w-[200px] truncate' : 'truncate'}`}
+      } ${compact ? 'max-w-[205px] truncate' : 'truncate'}`}
     >
       <Icon className={`${prominent ? 'h-4 w-4' : 'h-3.5 w-3.5'} shrink-0`} aria-hidden="true" />
       <span className="truncate">{verdict.headline}</span>
@@ -102,7 +102,7 @@ export const ProgressRing: React.FC<{
   size?: number;
   strokeWidth?: number;
   colorClass?: string;
-}> = ({ percent, size = 36, strokeWidth = 3.5, colorClass = 'text-amber-400' }) => {
+}> = ({ percent, size = 36, strokeWidth = 3.5, colorClass = 'text-sky-300' }) => {
   const clamped = Math.max(0, Math.min(100, percent));
   const r = (size - strokeWidth) / 2;
   const circ = 2 * Math.PI * r;
@@ -115,7 +115,7 @@ export const ProgressRing: React.FC<{
         cy={size / 2}
         r={r}
         fill="none"
-        stroke="rgba(255,255,255,0.09)"
+        stroke="rgba(255,255,255,0.11)"
         strokeWidth={strokeWidth}
       />
       <circle
@@ -135,7 +135,7 @@ export const ProgressRing: React.FC<{
 };
 
 /**
- * Clean tactile toggle switch (replacing raw HTML checkboxes for master-level polish).
+ * Clean tactile Liquid Glass toggle switch.
  */
 export const ToggleSwitch: React.FC<{
   checked: boolean;
@@ -151,17 +151,19 @@ export const ToggleSwitch: React.FC<{
     className="flex w-full items-center justify-between gap-4 py-2 text-left transition-colors hover:text-white group"
   >
     <div className="min-w-0">
-      <div className="text-[13px] font-medium text-zinc-200 group-hover:text-white">{label}</div>
-      {description && <div className="mt-0.5 text-[11px] leading-relaxed text-zinc-500">{description}</div>}
+      <div className="text-[13px] font-medium text-slate-200 group-hover:text-white">{label}</div>
+      {description && <div className="mt-0.5 text-[11px] leading-relaxed text-slate-400">{description}</div>}
     </div>
     <span
-      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
-        checked ? 'bg-amber-500' : 'bg-white/[0.12]'
+      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors ${
+        checked
+          ? 'border-sky-300/60 bg-sky-400/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.45)]'
+          : 'border-white/[0.14] bg-white/[0.08]'
       }`}
     >
       <span
-        className={`inline-block h-3.5 w-3.5 rounded-full bg-[#090A0D] transition-transform ${
-          checked ? 'translate-x-[18px]' : 'translate-x-[3px]'
+        className={`inline-block h-3.5 w-3.5 rounded-full transition-transform ${
+          checked ? 'translate-x-[17px] bg-[#061422]' : 'translate-x-[3px] bg-slate-300'
         }`}
       />
     </span>

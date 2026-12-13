@@ -1844,7 +1844,13 @@ export function App() {
 
   if (mode === 'deck') {
     return (
-      <div className={`h-screen w-screen ${isElectron ? 'p-1.5' : 'bg-[#050608] p-2'}`}>
+      <div
+        className={`h-screen w-screen ${
+          isElectron
+            ? 'p-1.5'
+            : 'bg-[radial-gradient(ellipse_at_top,#1B2332_0%,#0B0D13_55%,#07080C_100%)] p-2.5'
+        }`}
+      >
         <CommandDeck
           state={state}
           verdicts={verdicts}
@@ -1913,7 +1919,13 @@ export function App() {
   }
 
   return (
-    <div className={`h-screen w-screen ${isElectron ? 'p-1' : 'flex items-center justify-center bg-[#050608] p-3'}`}>
+    <div
+      className={`h-screen w-screen ${
+        isElectron
+          ? 'p-1'
+          : 'flex items-center justify-center bg-[radial-gradient(ellipse_at_top,#1B2332_0%,#0B0D13_55%,#07080C_100%)] p-3'
+      }`}
+    >
       <div className={isElectron ? 'h-full w-full' : 'h-full w-full max-w-[420px]'}>
       <CompactHud
         state={state}

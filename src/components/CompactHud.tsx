@@ -2,8 +2,6 @@ import React, { useMemo, useState } from 'react';
 import {
   ArrowUp,
   Check,
-  Eye,
-  EyeOff,
   Lock,
   Maximize2,
   Minus,
@@ -17,7 +15,6 @@ import {
   X,
 } from 'lucide-react';
 import type { LastScanInfo } from '../App';
-import workshopBannerImg from '../assets/images/workshop_datapad_banner_1797089853370.jpg';
 import {
   GAME_DATA,
   RARITY_STYLES,
@@ -194,37 +191,26 @@ export const CompactHud: React.FC<CompactHudProps> = ({
 
   return (
     <div
-      className="carbon-shell flex h-full w-full flex-col overflow-hidden rounded-2xl border border-white/[0.12] text-zinc-100"
+      className="glass-shell flex h-full w-full flex-col overflow-hidden rounded-[22px] border border-white/[0.15] text-slate-100"
       style={{ opacity: state.overlayOpacity }}
     >
-      {/* Top Datapad Header + Telemetry */}
-      <div className="relative shrink-0 overflow-hidden border-b border-white/[0.08] bg-[#0B0E15]">
-        <img
-          src={workshopBannerImg}
-          alt=""
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-20 mix-blend-screen"
-        />
-        <div
-          className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#0A0D14]/70 via-[#0A0D14]/88 to-[#0B0E15]"
-          aria-hidden="true"
-        />
-
+      {/* Top Frosted Glass Header + 4-Tile Telemetry */}
+      <div className="relative shrink-0 px-3.5 pt-2.5 pb-2">
         {/* Drag Bar */}
-        <header className="app-drag relative z-10 flex h-11 items-center justify-between gap-2 px-3.5">
-          <div className="flex items-center gap-2.5 min-w-0">
+        <header className="app-drag flex h-10 items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0 shrink-0">
             <BrandMark size={24} />
             <div className="min-w-0 leading-tight">
-              <div className="font-display truncate text-[13px] font-bold tracking-tight text-white">
+              <div className="font-display whitespace-nowrap text-[14px] font-bold text-white">
                 Droid Tycoon
               </div>
-              <div className="text-[10px] font-medium text-zinc-400 truncate">
-                {activeCycle ? `Path ${activeCycle.number}` : 'Workshop Datapad'}
+              <div className="text-[10px] font-medium text-slate-400 whitespace-nowrap">
+                {activeCycle ? `Path ${activeCycle.number}` : 'Workshop HUD'}
               </div>
             </div>
           </div>
 
-          <div className="app-no-drag flex items-center gap-1 shrink-0">
+          <div className="app-no-drag flex items-center gap-0.5 shrink-0">
             <button
               type="button"
               onClick={onToggleAutoScan}
@@ -235,23 +221,22 @@ export const CompactHud: React.FC<CompactHudProps> = ({
                     : `Watcher Active${lastScanInfo ? ` · ${lastScanInfo.elapsedMs}ms` : ''}`
                   : 'Watcher Paused — click to start'
               }
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors ${
+              className={`mr-0.5 inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap transition-colors ${
                 state.autoScanEnabled
-                  ? 'border-emerald-400/30 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
-                  : 'border-white/[0.08] bg-white/[0.04] text-zinc-400 hover:text-zinc-200'
+                  ? 'border-white/[0.16] bg-white/[0.08] text-slate-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.2)] hover:bg-white/[0.14]'
+                  : 'border-white/[0.09] bg-white/[0.03] text-slate-400 hover:text-slate-200'
               }`}
             >
               <span
                 className={`h-1.5 w-1.5 rounded-full ${
-                  state.autoScanEnabled ? 'bg-emerald-400 animate-pulse' : 'bg-zinc-500'
+                  state.autoScanEnabled ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'
                 }`}
                 aria-hidden="true"
               />
-              {state.autoScanEnabled ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
               <span>
                 {state.autoScanEnabled
                   ? streamMetrics
-                    ? `Live · ${streamMetrics.fps.toFixed(0)} FPS`
+                    ? `Live · ${streamMetrics.fps.toFixed(0)}`
                     : 'Live'
                   : 'Paused'}
               </span>
@@ -261,10 +246,10 @@ export const CompactHud: React.FC<CompactHudProps> = ({
               type="button"
               onClick={onToggleVisitingMode}
               title="Visiting Mode (pause auto-add on another player's base)"
-              className={`rounded-lg p-1.5 transition-colors ${
+              className={`rounded-lg p-1 transition-colors ${
                 state.visitingMode
-                  ? 'bg-amber-500/20 text-amber-300'
-                  : 'text-zinc-400 hover:bg-white/[0.08] hover:text-white'
+                  ? 'bg-amber-400/20 text-amber-200'
+                  : 'text-slate-400 hover:bg-white/[0.09] hover:text-white'
               }`}
             >
               <ShieldAlert className="h-3.5 w-3.5" />
@@ -274,7 +259,7 @@ export const CompactHud: React.FC<CompactHudProps> = ({
               type="button"
               onClick={onScanNow}
               title="Scan screen now (F9)"
-              className="rounded-lg p-1.5 text-amber-300 transition-colors hover:bg-amber-500/15"
+              className="rounded-lg p-1 text-sky-300 transition-colors hover:bg-sky-400/15 hover:text-sky-200"
             >
               <ScanSearch className={`h-3.5 w-3.5 ${isScanning ? 'animate-spin' : ''}`} />
             </button>
@@ -283,10 +268,10 @@ export const CompactHud: React.FC<CompactHudProps> = ({
               type="button"
               onClick={onToggleClickThrough}
               title="Click-through lock (F8)"
-              className={`rounded-lg p-1.5 transition-colors ${
+              className={`rounded-lg p-1 transition-colors ${
                 isClickThrough
-                  ? 'bg-amber-500/20 text-amber-300'
-                  : 'text-zinc-400 hover:bg-white/[0.08] hover:text-white'
+                  ? 'bg-sky-400/20 text-sky-200'
+                  : 'text-slate-400 hover:bg-white/[0.09] hover:text-white'
               }`}
             >
               {isClickThrough ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
@@ -296,7 +281,7 @@ export const CompactHud: React.FC<CompactHudProps> = ({
               type="button"
               onClick={onToggleMode}
               title="Open Full Command Deck (F10)"
-              className="rounded-lg p-1.5 text-zinc-400 transition-colors hover:bg-white/[0.08] hover:text-white"
+              className="rounded-lg p-1 text-slate-400 transition-colors hover:bg-white/[0.09] hover:text-white"
             >
               <Maximize2 className="h-3.5 w-3.5" />
             </button>
@@ -305,7 +290,7 @@ export const CompactHud: React.FC<CompactHudProps> = ({
               type="button"
               onClick={onMinimize}
               title="Minimize"
-              className="rounded-lg p-1.5 text-zinc-500 transition-colors hover:bg-white/[0.08] hover:text-zinc-200"
+              className="rounded-lg p-1 text-slate-400 transition-colors hover:bg-white/[0.09] hover:text-white"
             >
               <Minus className="h-3.5 w-3.5" />
             </button>
@@ -314,29 +299,53 @@ export const CompactHud: React.FC<CompactHudProps> = ({
               type="button"
               onClick={onClose}
               title="Close"
-              className="rounded-lg p-1.5 text-zinc-500 transition-colors hover:bg-rose-500/20 hover:text-rose-300"
+              className="rounded-lg p-1 text-slate-400 transition-colors hover:bg-rose-500/20 hover:text-rose-200"
             >
               <X className="h-3.5 w-3.5" />
             </button>
           </div>
         </header>
 
-        {/* Live Telemetry Bar */}
-        <div className="relative z-10 grid grid-cols-4 gap-1.5 px-3.5 pb-2.5">
+        {/* 4-Tile Liquid Glass Telemetry Bar (Chips highlighted in signature Glacial Ice Glass) */}
+        <div className="mt-2 grid grid-cols-4 gap-2">
           {[
-            { label: 'Credits', val: state.telemetry.creditsText || '—', accent: 'text-amber-300' },
-            { label: 'Chips', val: state.telemetry.upgradeChipsText || '—', accent: 'text-sky-300' },
-            { label: 'Nova', val: state.telemetry.novaCrystalsText || '—', accent: 'text-indigo-300' },
-            { label: 'Kyber', val: state.telemetry.kyberCrystalsText || '—', accent: 'text-emerald-300' },
+            {
+              label: 'Credits',
+              val: state.telemetry.creditsText || '—',
+              tileClass: 'glass-tile',
+              labelClass: 'text-slate-400',
+              valClass: 'text-amber-300',
+            },
+            {
+              label: 'Chips',
+              val: state.telemetry.upgradeChipsText || '—',
+              tileClass: 'glass-tile-ice',
+              labelClass: 'text-sky-100/85',
+              valClass: 'text-sky-200',
+            },
+            {
+              label: 'Nova',
+              val: state.telemetry.novaCrystalsText || '—',
+              tileClass: 'glass-tile',
+              labelClass: 'text-slate-400',
+              valClass: 'text-violet-300',
+            },
+            {
+              label: 'Kyber',
+              val: state.telemetry.kyberCrystalsText || '—',
+              tileClass: 'glass-tile',
+              labelClass: 'text-slate-400',
+              valClass: 'text-emerald-300',
+            },
           ].map((m) => (
             <div
               key={m.label}
-              className="rounded-lg border border-white/[0.07] bg-black/40 px-2 py-1.5 backdrop-blur-sm"
+              className={`${m.tileClass} rounded-xl px-2.5 py-2`}
             >
-              <div className="text-[9px] font-semibold uppercase tracking-wider text-zinc-500">
+              <div className={`text-[10px] font-medium ${m.labelClass}`}>
                 {m.label}
               </div>
-              <div className={`font-mono-tabular truncate text-xs font-bold ${m.accent}`}>
+              <div className={`font-mono-tabular mt-0.5 truncate text-[13px] font-bold ${m.valClass}`}>
                 {m.val}
               </div>
             </div>
@@ -346,14 +355,14 @@ export const CompactHud: React.FC<CompactHudProps> = ({
 
       {/* Contextual Banners */}
       {updateStatus?.state === 'downloaded' && (
-        <div className="flex items-center justify-between gap-2 border-b border-emerald-500/30 bg-emerald-500/15 px-3.5 py-1.5 text-[11px] text-emerald-200">
+        <div className="mx-3.5 mt-1 flex items-center justify-between gap-2 rounded-xl glass-tile-emerald px-3 py-1.5 text-[11px] text-emerald-100">
           <span className="truncate font-semibold">
             Update v{updateStatus.version} ready
           </span>
           <button
             type="button"
             onClick={onInstallUpdate}
-            className="shrink-0 rounded bg-emerald-500 px-2 py-0.5 text-[10px] font-bold text-[#090A0D] hover:bg-emerald-400"
+            className="glass-btn-emerald shrink-0 rounded-lg px-2.5 py-0.5 text-[10px] font-bold"
           >
             Restart & Update
           </button>
@@ -361,18 +370,18 @@ export const CompactHud: React.FC<CompactHudProps> = ({
       )}
 
       {isClickThrough && (
-        <div className="border-b border-amber-500/30 bg-amber-500/15 px-3.5 py-1 text-center text-[11px] font-semibold text-amber-300">
+        <div className="mx-3.5 mt-1 rounded-xl glass-tile-ice px-3 py-1 text-center text-[11px] font-semibold text-sky-100">
           Click-Through Locked · Press F8 to Unlock
         </div>
       )}
 
       {state.visitingMode && (
-        <div className="flex items-center justify-between gap-2 border-b border-amber-500/25 bg-amber-500/10 px-3.5 py-1.5 text-[11px] text-amber-200">
+        <div className="mx-3.5 mt-1 flex items-center justify-between gap-2 rounded-xl glass-tile-amber px-3 py-1.5 text-[11px] text-amber-100">
           <span className="truncate font-medium">Visiting Mode — Auto-logging paused</span>
           <button
             type="button"
             onClick={onToggleVisitingMode}
-            className="shrink-0 font-semibold text-amber-300 hover:underline"
+            className="shrink-0 font-semibold text-amber-200 hover:underline"
           >
             Resume
           </button>
@@ -389,9 +398,9 @@ export const CompactHud: React.FC<CompactHudProps> = ({
       )}
 
       {latestAlert && Date.now() - latestAlert.timestamp < 120_000 && (
-        <div className="flex items-center justify-between gap-2 border-b border-amber-500/25 bg-[#16120B] px-3.5 py-1.5 text-[11px] text-amber-200">
+        <div className="mx-3.5 mt-2 flex items-center justify-between gap-2 rounded-xl glass-tile-amber px-3 py-1.5 text-[11px] text-amber-100">
           <div className="flex items-center gap-1.5 truncate">
-            <Radar className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+            <Radar className="h-3.5 w-3.5 shrink-0 text-amber-300" />
             <span className="truncate font-medium">
               Sandcrawler Spawn:{' '}
               <span className={VARIANT_STYLES[latestAlert.variant].text}>
@@ -408,44 +417,44 @@ export const CompactHud: React.FC<CompactHudProps> = ({
             </span>
           </div>
           {latestAlert.isNeeded && (
-            <span className="shrink-0 font-bold text-emerald-400">Needed</span>
+            <span className="shrink-0 font-bold text-emerald-300">Needed</span>
           )}
         </div>
       )}
 
-      {/* Latest Scanned Droid Spotlight */}
-      {latestDroid && latestVerdict && (
-        <div
-          className={`flex items-center justify-between gap-2 border-b px-3.5 py-2 ${
-            latestIsSell
-              ? 'border-emerald-500/25 bg-emerald-500/[0.08]'
-              : 'border-white/[0.075] bg-[#121620]'
-          }`}
-        >
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="font-display truncate text-xs font-bold text-white">
-              {latestDroid.droidId}
-            </span>
-            <VariantBadge variant={latestDroid.variant} />
+      {/* Latest Scanned Droid Spotlight (only when undo banner isn't already showing) */}
+      {!undoNotice && latestDroid && latestVerdict && (
+        <div className="px-3.5 pt-2">
+          <div
+            className={`flex items-center justify-between gap-2 rounded-xl px-3 py-2 ${
+              latestIsSell ? 'glass-tile-emerald' : 'glass-tile'
+            }`}
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="font-display truncate text-xs font-bold text-white">
+                {latestDroid.droidId}
+              </span>
+              <VariantBadge variant={latestDroid.variant} />
+            </div>
+            <VerdictBadge verdict={latestVerdict} />
           </div>
-          <VerdictBadge verdict={latestVerdict} />
         </div>
       )}
 
-      {/* Path + Rebirth Progress */}
-      <section className="border-b border-white/[0.08] bg-[#0D1017] px-3.5 py-2.5 space-y-2.5">
+      {/* Path Pill Capsule + Rebirth Stepper + Next Rebirth Cards */}
+      <section className="px-3.5 pt-2.5 pb-2.5 space-y-2.5">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-0.5 rounded-lg border border-white/[0.08] bg-[#080A0F] p-0.5">
+          <div className="glass-track flex items-center gap-0.5 rounded-full p-1">
             {GAME_DATA.cycles.map((c) => (
               <button
                 key={c.id}
                 type="button"
                 onClick={() => onChangeCycle(c.id)}
                 title={c.label}
-                className={`font-mono-tabular rounded-md px-2 py-0.5 text-[11px] font-semibold transition-colors ${
+                className={`font-mono-tabular flex h-6 w-6 items-center justify-center rounded-full text-[11px] font-semibold transition-all ${
                   state.cycleId === c.id
-                    ? 'bg-amber-400 text-[#090A0D]'
-                    : 'text-zinc-400 hover:text-white'
+                    ? 'glass-thumb-active'
+                    : 'text-slate-400 hover:text-white'
                 }`}
               >
                 {c.number}
@@ -453,23 +462,24 @@ export const CompactHud: React.FC<CompactHudProps> = ({
             ))}
           </div>
 
-          <div className="flex items-center rounded-lg border border-white/[0.09] bg-[#131722]">
+          <div className="glass-track flex items-center rounded-full px-1 py-0.5">
             <button
               type="button"
               onClick={() => onChangeRebirth(state.currentRebirth - 1)}
               aria-label="Decrease Rebirth"
-              className="px-2 py-0.5 text-xs font-bold text-zinc-400 hover:text-white"
+              className="flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold text-slate-400 transition-colors hover:bg-white/[0.1] hover:text-white"
             >
               −
             </button>
-            <span className="font-mono-tabular px-2 text-xs font-bold text-amber-300 whitespace-nowrap">
-              Rebirth {state.currentRebirth}
+            <span className="font-mono-tabular px-2 text-xs font-semibold text-white whitespace-nowrap">
+              <span className="text-slate-400 font-sans font-medium mr-1">Rebirth</span>
+              {state.currentRebirth}
             </span>
             <button
               type="button"
               onClick={() => onChangeRebirth(state.currentRebirth + 1)}
               aria-label="Increase Rebirth"
-              className="px-2 py-0.5 text-xs font-bold text-zinc-400 hover:text-white"
+              className="flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold text-slate-400 transition-colors hover:bg-white/[0.1] hover:text-white"
             >
               +
             </button>
@@ -481,17 +491,17 @@ export const CompactHud: React.FC<CompactHudProps> = ({
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2 text-[11px]">
               <div className="flex items-center gap-1.5 min-w-0">
-                <span className="font-display font-bold text-white whitespace-nowrap">
+                <span className="font-display font-semibold text-slate-200 whitespace-nowrap">
                   Next: Rebirth {nextRb.step.to}
                 </span>
                 <span
-                  className={`font-mono-tabular font-bold ${
-                    nextRb.metCount === nextRb.slots.length ? 'text-emerald-400' : 'text-amber-300'
+                  className={`font-mono-tabular font-semibold ${
+                    nextRb.metCount === nextRb.slots.length ? 'text-emerald-300' : 'text-slate-400'
                   }`}
                 >
                   ({nextRb.metCount}/3)
                 </span>
-                <span className="font-mono-tabular truncate text-zinc-400">
+                <span className="font-mono-tabular truncate text-slate-500">
                   · {nextRb.step.credits}
                 </span>
               </div>
@@ -500,21 +510,21 @@ export const CompactHud: React.FC<CompactHudProps> = ({
                 <button
                   type="button"
                   onClick={() => onCompleteRebirth(nextRb.step!.to)}
-                  className="inline-flex items-center gap-1 rounded-md bg-emerald-500 px-2.5 py-0.5 text-[11px] font-bold text-[#090A0D] whitespace-nowrap hover:bg-emerald-400"
+                  className="glass-btn-emerald inline-flex items-center gap-1 rounded-lg px-2.5 py-0.5 text-[11px] font-bold whitespace-nowrap"
                 >
                   <Check className="h-3 w-3" />
-                  Complete Rebirth {nextRb.step.to}
+                  Complete RB {nextRb.step.to}
                 </button>
               ) : (
                 nextRb.step.unlocks && (
-                  <span className="truncate text-[10px] font-medium text-zinc-400">
+                  <span className="truncate text-[10px] font-medium text-slate-400">
                     {nextRb.step.unlocks}
                   </span>
                 )
               )}
             </div>
 
-            <div className="grid grid-cols-3 gap-1.5">
+            <div className="grid grid-cols-3 gap-2">
               {nextRb.slots.map((slot) => {
                 const isMet = slot.status === 'MET';
                 const isUpgrade = slot.status === 'UPGRADE_OWNED';
@@ -542,56 +552,57 @@ export const CompactHud: React.FC<CompactHudProps> = ({
                         : 'Click to mark owned'
                     }
                     onClick={() => onFulfillRebirthReq(slot.droid, slot.requiredTier)}
-                    className={`relative overflow-hidden rounded-lg border text-left cursor-pointer transition-all ${
+                    className={`relative flex flex-col justify-between overflow-hidden rounded-xl text-left cursor-pointer transition-all px-2.5 py-2 ${
                       isMet
-                        ? 'border-emerald-500/35 bg-emerald-500/[0.08] hover:border-emerald-400/55 hover:bg-emerald-500/[0.15]'
+                        ? 'glass-tile-emerald hover:brightness-110'
                         : isUpgrade
-                        ? 'border-amber-400/40 bg-amber-500/[0.08] hover:bg-amber-500/[0.15]'
-                        : 'border-white/[0.09] bg-[#151923] hover:border-amber-400/50 hover:bg-[#1A202D]'
+                        ? 'glass-tile-ice hover:brightness-110'
+                        : 'glass-tile hover:border-white/25'
                     }`}
                   >
-                    <div className={`h-[3px] w-full ${vStyle.bar}`} aria-hidden="true" />
-                    <div className="px-2 py-1.5">
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="font-display truncate text-[11px] font-bold text-white">
-                          {slot.droid}
-                        </span>
-                        {isMet ? (
-                          <Check className="h-3 w-3 shrink-0 text-emerald-400" />
-                        ) : isUpgrade ? (
-                          <ArrowUp className="h-3 w-3 shrink-0 text-amber-300" />
-                        ) : null}
-                      </div>
-                      <div className="mt-1 flex items-center justify-between gap-1 text-[10px]">
-                        {isUpgrade && ownedStyle ? (
-                          <div className="min-w-0 w-full space-y-0.5">
-                            <div className="flex items-center gap-1 truncate font-semibold">
-                              <span className={ownedStyle.text}>{ownedStyle.short}</span>
-                              <span className="text-zinc-500" aria-hidden="true">→</span>
-                              <span className={vStyle.text}>{vStyle.short}</span>
-                            </div>
-                            {typeof slot.upgradeChipsNeeded === 'number' && (
-                              <div
-                                className="font-mono-tabular truncate text-[10px] font-semibold text-sky-300"
-                                title={`${slot.upgradeChipsNeeded.toLocaleString()} upgrade chips needed`}
-                              >
-                                {formatChipCost(slot.upgradeChipsNeeded)}
-                              </div>
-                            )}
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="font-display truncate text-[12px] font-bold text-white">
+                        {slot.droid}
+                      </span>
+                      {isMet ? (
+                        <Check className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
+                      ) : isUpgrade ? (
+                        <ArrowUp className="h-3.5 w-3.5 shrink-0 text-sky-200" />
+                      ) : null}
+                    </div>
+                    <div className="mt-1 flex items-center justify-between gap-1 text-[10px]">
+                      {isUpgrade && ownedStyle ? (
+                        <div className="min-w-0 w-full space-y-0.5 leading-tight">
+                          <div className="flex items-center gap-1 whitespace-nowrap">
+                            <span className="text-slate-300">Have</span>
+                            <span className={`font-semibold ${ownedStyle.text}`}>{ownedStyle.label}</span>
                           </div>
-                        ) : (
-                          <>
+                          <div className="flex items-center gap-1 whitespace-nowrap">
+                            <span className="text-sky-200/75" aria-hidden="true">→</span>
+                            <span className="text-slate-300">Need</span>
                             <span className={`font-semibold ${vStyle.text}`}>{vStyle.label}</span>
-                            <span
-                              className={`truncate font-semibold ${
-                                isMet ? 'text-emerald-300' : 'text-zinc-500'
-                              }`}
+                          </div>
+                          {typeof slot.upgradeChipsNeeded === 'number' && (
+                            <div
+                              className="font-mono-tabular pt-0.5 text-[10px] font-semibold text-sky-200"
+                              title={`${slot.upgradeChipsNeeded.toLocaleString()} upgrade chips needed`}
                             >
-                              {hint}
-                            </span>
-                          </>
-                        )}
-                      </div>
+                              {formatChipCost(slot.upgradeChipsNeeded)}
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <>
+                          <span className={`font-semibold ${vStyle.text}`}>{vStyle.label}</span>
+                          <span
+                            className={`truncate font-semibold ${
+                              isMet ? 'text-emerald-300' : 'text-rose-300'
+                            }`}
+                          >
+                            {hint}
+                          </span>
+                        </>
+                      )}
                     </div>
                   </button>
                 );
@@ -600,20 +611,20 @@ export const CompactHud: React.FC<CompactHudProps> = ({
 
             {/* Super Rebirth + Protection Scope */}
             <div className="flex items-center justify-between gap-2 pt-0.5 text-[11px]">
-              <div className="flex items-center gap-1.5 min-w-0 truncate text-zinc-400">
+              <div className="flex items-center gap-1.5 min-w-0 truncate text-slate-400">
                 <span className="font-semibold text-violet-300 whitespace-nowrap">
-                  Super Rebirth {superRbGoal.superRebirthRank + 1}
+                  Super RB {superRbGoal.superRebirthRank + 1}
                 </span>
-                <span className="text-zinc-600" aria-hidden="true">·</span>
-                <span className={`font-mono-tabular font-semibold ${superRbRankMet ? 'text-emerald-400' : 'text-zinc-300'}`}>
+                <span className="text-white/20" aria-hidden="true">·</span>
+                <span className={`font-mono-tabular font-semibold ${superRbRankMet ? 'text-emerald-300' : 'text-slate-200'}`}>
                   {state.currentRebirth}/{superRbGoal.requiredRebirthRank}
                 </span>
                 {superVariantStyle && superRarityStyle && (
                   <>
-                    <span className="text-zinc-600" aria-hidden="true">·</span>
+                    <span className="text-white/20" aria-hidden="true">·</span>
                     <span className="inline-flex items-center gap-1 truncate font-semibold">
                       {superRbDroidMet ? (
-                        <span className="text-emerald-400">
+                        <span className="text-emerald-300">
                           {superVariantStyle.label} {superRarityStyle.label}
                         </span>
                       ) : (
@@ -636,18 +647,18 @@ export const CompactHud: React.FC<CompactHudProps> = ({
                         state.advisorOptions.lookaheadScope === 'target' ? 'all' : 'target',
                     })
                   }
-                  className="font-mono-tabular rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 text-[10px] font-semibold text-zinc-300 hover:bg-white/[0.10] whitespace-nowrap"
+                  className="font-mono-tabular rounded-full border border-white/[0.12] bg-white/[0.05] px-2.5 py-0.5 text-[10px] font-semibold text-slate-300 hover:bg-white/[0.12] hover:text-white whitespace-nowrap transition-colors"
                 >
                   {state.advisorOptions.lookaheadScope === 'target'
-                    ? `Target: Rebirth ${state.advisorOptions.targetRebirth}`
+                    ? `Target: RB ${state.advisorOptions.targetRebirth}`
                     : state.advisorOptions.lookaheadScope === 'next10'
-                    ? 'Guard +10 Rebirths'
+                    ? 'Guard +10'
                     : state.advisorOptions.lookaheadScope === 'next5'
-                    ? 'Guard +5 Rebirths'
+                    ? 'Guard +5'
                     : 'Protect All'}
                 </button>
                 {state.advisorOptions.lookaheadScope === 'target' && (
-                  <div className="flex items-center rounded-md border border-white/[0.09] bg-[#131722]">
+                  <div className="glass-track flex items-center rounded-full">
                     <button
                       type="button"
                       onClick={() =>
@@ -655,7 +666,7 @@ export const CompactHud: React.FC<CompactHudProps> = ({
                           targetRebirth: Math.max(1, state.advisorOptions.targetRebirth - 1),
                         })
                       }
-                      className="px-1.5 py-0.5 text-[10px] font-bold text-zinc-400 hover:text-white"
+                      className="px-1.5 py-0.5 text-[10px] font-bold text-slate-400 hover:text-white"
                     >
                       −
                     </button>
@@ -666,7 +677,7 @@ export const CompactHud: React.FC<CompactHudProps> = ({
                           targetRebirth: Math.min(50, state.advisorOptions.targetRebirth + 1),
                         })
                       }
-                      className="px-1.5 py-0.5 text-[10px] font-bold text-zinc-400 hover:text-white"
+                      className="px-1.5 py-0.5 text-[10px] font-bold text-slate-400 hover:text-white"
                     >
                       +
                     </button>
@@ -678,48 +689,50 @@ export const CompactHud: React.FC<CompactHudProps> = ({
         )}
       </section>
 
-      {/* Roster Filter Bar */}
-      <div className="flex items-center justify-between gap-2 border-b border-white/[0.075] bg-[#10141D] px-3.5 py-2">
-        <div className="flex items-center gap-0.5 rounded-lg border border-white/[0.07] bg-[#080A0F] p-0.5">
-          {(
-            [
-              ['all', `Base (${state.inventory.length})`],
-              ['sell', `Sell (${safeToSellItems.length})`],
-              ['keep', 'Keep'],
-              ['needed', `Need (${missingNeedCount})`],
-            ] as Array<[FilterTab, string]>
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setTab(id)}
-              className={`font-mono-tabular rounded-md px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap transition-colors ${
-                tab === id
-                  ? id === 'sell'
-                    ? 'bg-emerald-500 text-[#090A0D]'
-                    : 'bg-white/[0.14] text-white'
-                  : 'text-zinc-400 hover:text-zinc-100'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+      {/* Segmented Glass Filter Pill Bar + Emerald Sell All CTA */}
+      <div className="px-3.5 pb-2">
+        <div className="glass-track flex items-center justify-between gap-2 rounded-xl p-1">
+          <div className="flex items-center gap-0.5 min-w-0">
+            {(
+              [
+                ['all', `Base (${state.inventory.length})`],
+                ['sell', `Sell (${safeToSellItems.length})`],
+                ['keep', 'Keep'],
+                ['needed', `Need (${missingNeedCount})`],
+              ] as Array<[FilterTab, string]>
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setTab(id)}
+                className={`font-mono-tabular rounded-lg px-2 py-1 text-[11px] font-semibold whitespace-nowrap transition-all ${
+                  tab === id
+                    ? id === 'sell'
+                      ? 'glass-btn-emerald'
+                      : 'glass-thumb-active'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
 
-        {safeToSellItems.length > 0 && (
-          <button
-            type="button"
-            onClick={() => onSellAllSafe(safeToSellItems.map((i) => i.uid))}
-            className="inline-flex items-center gap-1 rounded-md bg-emerald-500 px-2.5 py-1 text-[11px] font-bold text-[#090A0D] whitespace-nowrap hover:bg-emerald-400"
-          >
-            <Trash2 className="h-3 w-3" />
-            Sell All ({safeToSellItems.length})
-          </button>
-        )}
+          {safeToSellItems.length > 0 && (
+            <button
+              type="button"
+              onClick={() => onSellAllSafe(safeToSellItems.map((i) => i.uid))}
+              className="glass-btn-emerald inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold whitespace-nowrap shrink-0 transition-all"
+            >
+              <Trash2 className="h-3 w-3" />
+              Sell All ({safeToSellItems.length})
+            </button>
+          )}
+        </div>
       </div>
 
-      {/* Scrollable Droid List */}
-      <div className="hud-scroll flex-1 divide-y divide-white/[0.055] overflow-y-auto bg-[#090B10]">
+      {/* Scrollable Airy Glass Inventory List */}
+      <div className="hud-scroll flex-1 divide-y divide-white/[0.08] overflow-y-auto px-3.5">
         {tab === 'needed' ? (
           upcomingNeeds
             .filter((n) => n.status !== 'READY')
@@ -730,7 +743,7 @@ export const CompactHud: React.FC<CompactHudProps> = ({
               return (
                 <div
                   key={need.droidId}
-                  className="flex items-center justify-between gap-2 px-3.5 py-2.5 transition-colors hover:bg-white/[0.03]"
+                  className="flex items-center justify-between gap-2 py-2.5 transition-colors hover:bg-white/[0.03] rounded-lg px-1"
                 >
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
@@ -738,20 +751,20 @@ export const CompactHud: React.FC<CompactHudProps> = ({
                         {need.droidId}
                       </span>
                       {meta && <RarityBadge rarity={meta.rarity} />}
-                      <span className="font-mono-tabular text-[11px] font-semibold text-amber-300">
+                      <span className="font-mono-tabular text-[11px] font-semibold text-sky-300">
                         RB {need.firstNeededRb}
                       </span>
                     </div>
                     {isUpgradeNeed && need.bestOwnedVariant ? (
                       <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px]">
-                        <span className="text-zinc-500">Have</span>
+                        <span className="text-slate-400">Have</span>
                         <VariantBadge variant={need.bestOwnedVariant} />
-                        <span className="text-zinc-500" aria-hidden="true">→</span>
-                        <span className="text-zinc-500">Need</span>
+                        <span className="text-slate-500" aria-hidden="true">→</span>
+                        <span className="text-slate-400">Need</span>
                         <VariantBadge variant={need.maxRequiredVariant} />
                         {typeof need.upgradeChipsNeeded === 'number' && (
                           <>
-                            <span className="text-zinc-600" aria-hidden="true">·</span>
+                            <span className="text-white/25" aria-hidden="true">·</span>
                             <span
                               className="font-mono-tabular font-semibold text-sky-300"
                               title={`${need.upgradeChipsNeeded.toLocaleString()} upgrade chips needed`}
@@ -788,10 +801,10 @@ export const CompactHud: React.FC<CompactHudProps> = ({
                             }`
                           : 'Mark owned'
                       }
-                      className={`rounded-md border p-1 transition-colors ${
+                      className={`rounded-lg border p-1.5 transition-colors ${
                         isUpgradeNeed
-                          ? 'border-amber-400/40 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20'
-                          : 'border-white/[0.10] bg-[#151923] text-zinc-300 hover:border-amber-400/60 hover:text-amber-300'
+                          ? 'border-sky-300/40 bg-sky-400/15 text-sky-200 hover:bg-sky-400/25'
+                          : 'border-white/[0.12] bg-white/[0.05] text-slate-300 hover:border-sky-300/50 hover:text-sky-200'
                       }`}
                     >
                       {need.status === 'NEEDS_UPGRADE' ? (
@@ -806,8 +819,8 @@ export const CompactHud: React.FC<CompactHudProps> = ({
             })
         ) : filteredInventory.length === 0 ? (
           <div className="flex h-36 flex-col items-center justify-center px-5 text-center">
-            <p className="font-display text-xs font-bold text-zinc-400">No droids tracked yet</p>
-            <p className="mt-1 text-[11px] text-zinc-500">
+            <p className="font-display text-xs font-bold text-slate-300">No droids tracked yet</p>
+            <p className="mt-1 text-[11px] text-slate-500">
               Open any Droid Card in-game or add one below
             </p>
           </div>
@@ -826,13 +839,7 @@ export const CompactHud: React.FC<CompactHudProps> = ({
             return (
               <div
                 key={item.uid}
-                className={`flex items-center justify-between gap-2 px-3.5 py-2.5 transition-colors ${
-                  isSell
-                    ? 'bg-emerald-500/[0.06] hover:bg-emerald-500/[0.11]'
-                    : isUpgrade
-                    ? 'bg-amber-500/[0.04] hover:bg-amber-500/[0.08]'
-                    : 'hover:bg-white/[0.03]'
-                }`}
+                className="flex items-center justify-between gap-2 py-2.5 px-1 transition-colors hover:bg-white/[0.03] rounded-lg"
               >
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5 min-w-0">
@@ -844,24 +851,24 @@ export const CompactHud: React.FC<CompactHudProps> = ({
                   </div>
                   <div className="mt-1 flex items-center gap-2 min-w-0">
                     {verdict && <VerdictBadge verdict={verdict} />}
-                    <span className="text-[10px] capitalize text-zinc-500 shrink-0">
+                    <span className="text-[10px] capitalize text-slate-500 shrink-0">
                       {item.location}
                     </span>
                   </div>
                   {needsHigher && verdict?.targetVariant && (
                     <div className="mt-0.5 flex flex-wrap items-center gap-x-1 gap-y-0.5 text-[11px]">
-                      <span className="text-zinc-500">Have</span>
+                      <span className="text-slate-500">Have</span>
                       <span className={`font-semibold ${VARIANT_STYLES[item.variant].text}`}>
                         {VARIANT_STYLES[item.variant].label}
                       </span>
-                      <span className="text-zinc-600" aria-hidden="true">→</span>
-                      <span className="text-zinc-500">Need</span>
+                      <span className="text-slate-500" aria-hidden="true">→</span>
+                      <span className="text-slate-500">Need</span>
                       <span className={`font-semibold ${VARIANT_STYLES[verdict.targetVariant].text}`}>
                         {VARIANT_STYLES[verdict.targetVariant].label}
                       </span>
                       {typeof verdict.upgradeChipsNeeded === 'number' && (
                         <>
-                          <span className="text-zinc-600" aria-hidden="true">·</span>
+                          <span className="text-white/25" aria-hidden="true">·</span>
                           <span
                             className="font-mono-tabular font-semibold text-sky-300"
                             title={`${verdict.upgradeChipsNeeded.toLocaleString()} upgrade chips needed`}
@@ -880,10 +887,10 @@ export const CompactHud: React.FC<CompactHudProps> = ({
                       type="button"
                       onClick={() => onUpgradeDroid(item.uid)}
                       title={`Upgrade to ${VARIANT_STYLES[nextVar].label}`}
-                      className={`rounded-md p-1.5 transition-colors ${
+                      className={`rounded-lg p-1.5 transition-colors ${
                         isUpgrade
-                          ? 'bg-amber-500/20 text-amber-300 hover:bg-amber-500/30'
-                          : 'text-zinc-500 hover:bg-amber-500/15 hover:text-amber-300'
+                          ? 'bg-sky-400/20 text-sky-200 hover:bg-sky-400/30'
+                          : 'text-slate-400 hover:bg-white/[0.09] hover:text-sky-200'
                       }`}
                     >
                       <ArrowUp className="h-3.5 w-3.5" />
@@ -893,10 +900,10 @@ export const CompactHud: React.FC<CompactHudProps> = ({
                     type="button"
                     onClick={() => onRemoveDroid(item.uid)}
                     title={isSell ? 'Mark sold & remove' : 'Remove'}
-                    className={`rounded-md p-1.5 transition-colors ${
+                    className={`rounded-lg p-1.5 transition-colors ${
                       isSell
-                        ? 'bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/35'
-                        : 'text-zinc-500 hover:bg-rose-500/18 hover:text-rose-300'
+                        ? 'bg-emerald-400/20 text-emerald-300 hover:bg-emerald-400/35'
+                        : 'text-slate-400 hover:bg-rose-500/20 hover:text-rose-200'
                     }`}
                   >
                     <Trash2 className="h-3.5 w-3.5" />
@@ -908,10 +915,10 @@ export const CompactHud: React.FC<CompactHudProps> = ({
         )}
       </div>
 
-      {/* Quick-Add Footer */}
-      <footer className="border-t border-white/[0.08] bg-[#0D1017] px-3.5 py-2.5 space-y-1.5">
+      {/* Frosted Glass Quick-Add Footer */}
+      <footer className="border-t border-white/[0.1] bg-white/[0.025] px-3.5 py-2.5 space-y-2">
         {quickMatches.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1">
+          <div className="flex flex-wrap items-center gap-1.5">
             {quickMatches.map((d) => (
               <button
                 key={d.id}
@@ -920,7 +927,7 @@ export const CompactHud: React.FC<CompactHudProps> = ({
                   onAddDroid(d.id, quickVariant);
                   setQuickQuery('');
                 }}
-                className="inline-flex items-center gap-1 rounded-md border border-amber-400/35 bg-[#151923] px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-amber-400 hover:text-[#090A0D]"
+                className="inline-flex items-center gap-1 rounded-lg border border-sky-300/35 bg-sky-400/12 px-2 py-0.5 text-[11px] font-semibold text-sky-100 hover:bg-sky-300 hover:text-[#061422] transition-colors"
               >
                 <Plus className="h-3 w-3" />
                 {d.name}
@@ -931,13 +938,13 @@ export const CompactHud: React.FC<CompactHudProps> = ({
 
         <form onSubmit={handleQuickAddSubmit} className="flex items-center gap-1.5">
           <div className="relative min-w-0 flex-1">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
               value={quickQuery}
               onChange={(e) => setQuickQuery(e.target.value)}
-              placeholder="Quick add droid..."
-              className="w-full rounded-lg border border-white/[0.10] bg-[#080A0F] py-1.5 pl-8 pr-2 text-xs text-white placeholder:text-zinc-500 outline-none focus:border-amber-400/70"
+              placeholder="Quick-add droid..."
+              className="glass-input w-full rounded-xl py-1.5 pl-8 pr-2.5 text-xs text-white placeholder:text-slate-400 outline-none"
             />
           </div>
 
@@ -945,7 +952,7 @@ export const CompactHud: React.FC<CompactHudProps> = ({
             value={quickVariant}
             onChange={(e) => setQuickVariant(e.target.value as VariantId)}
             aria-label="Variant"
-            className="rounded-lg border border-white/[0.10] bg-[#080A0F] px-2.5 py-1.5 text-xs font-medium text-zinc-200 outline-none focus:border-amber-400/70"
+            className="glass-input rounded-xl px-2.5 py-1.5 text-xs font-medium text-slate-200 outline-none"
           >
             {VARIANT_ORDER.map((v) => (
               <option key={v} value={v}>
@@ -957,19 +964,19 @@ export const CompactHud: React.FC<CompactHudProps> = ({
           <button
             type="submit"
             disabled={quickMatches.length === 0}
-            className="inline-flex items-center gap-1 rounded-lg bg-amber-400 px-3 py-1.5 text-xs font-bold text-[#090A0D] whitespace-nowrap shrink-0 hover:bg-amber-300 disabled:opacity-35"
+            className="glass-btn-ice inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-bold whitespace-nowrap shrink-0 transition-all disabled:opacity-35"
           >
             <Plus className="h-3.5 w-3.5" />
             Add
           </button>
         </form>
 
-        <div className="flex items-center justify-between text-[10px] text-zinc-500">
+        <div className="flex items-center justify-between text-[10px] text-slate-500">
           <span className="font-mono-tabular">F8 Lock · F9 Scan · F10 Full Deck</span>
           <button
             type="button"
             onClick={onToggleMode}
-            className="font-semibold text-amber-300 hover:text-amber-200 whitespace-nowrap"
+            className="font-semibold text-sky-300 hover:text-sky-200 whitespace-nowrap transition-colors"
           >
             Open Command Deck →
           </button>

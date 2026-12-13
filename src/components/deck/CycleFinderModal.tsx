@@ -50,19 +50,19 @@ export const CycleFinderModal: React.FC<CycleFinderModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-md"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-2xl overflow-hidden rounded-xl border border-white/[0.12] bg-[#13161D] shadow-2xl"
+        className="glass-shell w-full max-w-2xl overflow-hidden rounded-2xl border border-white/[0.16]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-4">
+        <div className="flex items-center justify-between border-b border-white/[0.09] px-5 py-4">
           <div className="flex items-center gap-2.5">
-            <Compass className="h-4 w-4 text-amber-400" />
+            <Compass className="h-4 w-4 text-sky-300" />
             <div>
               <h2 className="font-display text-base font-bold text-white">Discover My Rebirth Path</h2>
-              <p className="text-xs text-zinc-400">
+              <p className="text-xs text-slate-400">
                 Enter your next Rebirth # and 1–3 required droids from your in-game Rebirth screen.
               </p>
             </div>
@@ -71,7 +71,7 @@ export const CycleFinderModal: React.FC<CycleFinderModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="rounded-lg p-1.5 text-zinc-400 transition-colors hover:bg-white/[0.08] hover:text-white"
+            className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-white/[0.1] hover:text-white"
           >
             <X className="h-4 w-4" />
           </button>
@@ -80,7 +80,7 @@ export const CycleFinderModal: React.FC<CycleFinderModalProps> = ({
         <div className="space-y-4 p-5">
           {/* Step & Droid Picker */}
           <div className="flex flex-wrap items-center gap-3">
-            <label className="flex items-center gap-2 text-xs font-medium text-zinc-300">
+            <label className="flex items-center gap-2 text-xs font-medium text-slate-300">
               <span>Next Rebirth #</span>
               <input
                 type="number"
@@ -88,18 +88,18 @@ export const CycleFinderModal: React.FC<CycleFinderModalProps> = ({
                 max={50}
                 value={targetRb}
                 onChange={(e) => setTargetRb(Math.max(1, Math.min(50, Number(e.target.value) || 1)))}
-                className="font-mono-tabular w-16 rounded-lg border border-white/[0.12] bg-[#090A0D] px-2.5 py-1.5 text-xs font-bold text-amber-300 outline-none focus:border-amber-400/70"
+                className="glass-input font-mono-tabular w-16 rounded-xl px-2.5 py-1.5 text-xs font-bold text-sky-200 outline-none"
               />
             </label>
 
             <div className="relative min-w-[220px] flex-1">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
               <input
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Type a required droid (e.g. GONK, R9, IG)..."
-                className="w-full rounded-lg border border-white/[0.12] bg-[#090A0D] py-1.5 pl-9 pr-3 text-xs text-white placeholder:text-zinc-500 outline-none focus:border-amber-400/70"
+                className="glass-input w-full rounded-xl py-1.5 pl-9 pr-3 text-xs text-white placeholder:text-slate-400 outline-none"
               />
             </div>
           </div>
@@ -112,7 +112,7 @@ export const CycleFinderModal: React.FC<CycleFinderModalProps> = ({
                   key={id}
                   type="button"
                   onClick={() => toggleDroid(id)}
-                  className="rounded-md border border-white/[0.12] bg-[#191D26] px-2.5 py-1 text-xs font-semibold text-white transition-colors hover:border-amber-400/60 hover:text-amber-300"
+                  className="glass-tile rounded-lg px-2.5 py-1 text-xs font-semibold text-white transition-all hover:border-sky-300/50 hover:text-sky-200"
                 >
                   + {id}
                 </button>
@@ -123,13 +123,13 @@ export const CycleFinderModal: React.FC<CycleFinderModalProps> = ({
           {/* Selected Droids */}
           {selectedDroids.length > 0 && (
             <div className="flex flex-wrap items-center gap-2 text-xs">
-              <span className="text-zinc-500">Matching:</span>
+              <span className="text-slate-400">Matching:</span>
               {selectedDroids.map((id) => (
                 <button
                   key={id}
                   type="button"
                   onClick={() => toggleDroid(id)}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-amber-400/40 bg-amber-500/15 px-2.5 py-1 font-semibold text-amber-200 hover:bg-amber-500/25"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-sky-300/45 bg-sky-400/18 px-2.5 py-1 font-semibold text-sky-100 hover:bg-sky-400/28"
                 >
                   <span>{id}</span>
                   <X className="h-3 w-3" />
@@ -138,7 +138,7 @@ export const CycleFinderModal: React.FC<CycleFinderModalProps> = ({
               <button
                 type="button"
                 onClick={() => setSelectedDroids([])}
-                className="text-zinc-400 hover:text-white"
+                className="text-slate-400 hover:text-white"
               >
                 Clear
               </button>
@@ -146,14 +146,14 @@ export const CycleFinderModal: React.FC<CycleFinderModalProps> = ({
           )}
 
           {/* Ranked Paths P1-P6 */}
-          <div className="max-h-[320px] divide-y divide-white/[0.06] overflow-y-auto rounded-lg border border-white/[0.08] bg-[#0E1015] hud-scroll">
+          <div className="glass-panel max-h-[320px] divide-y divide-white/[0.08] overflow-y-auto rounded-xl hud-scroll">
             {cycleMatches.map(({ cycle, step, matchedCount, exactMatch }) => {
               const isCurrent = cycle.id === currentCycleId;
               return (
                 <div
                   key={cycle.id}
                   className={`flex flex-wrap items-center justify-between gap-3 px-4 py-3 transition-colors ${
-                    exactMatch ? 'bg-emerald-500/[0.08]' : 'hover:bg-white/[0.03]'
+                    exactMatch ? 'bg-emerald-400/[0.09]' : 'hover:bg-white/[0.035]'
                   }`}
                 >
                   <div className="min-w-0 flex-1 space-y-1">
@@ -162,10 +162,10 @@ export const CycleFinderModal: React.FC<CycleFinderModalProps> = ({
                         Path {cycle.number} ({cycle.id})
                       </span>
                       {isCurrent && (
-                        <span className="text-[11px] font-medium text-zinc-400">· Active</span>
+                        <span className="text-[11px] font-medium text-slate-400">· Active</span>
                       )}
                       {exactMatch && (
-                        <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-400">
+                        <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-300">
                           <Check className="h-3.5 w-3.5" />
                           Matches all {matchedCount}
                         </span>
@@ -179,7 +179,7 @@ export const CycleFinderModal: React.FC<CycleFinderModalProps> = ({
                             <span
                               key={r.droid}
                               className={`inline-flex items-center gap-1.5 ${
-                                hit ? 'font-bold text-emerald-300' : 'text-zinc-300'
+                                hit ? 'font-bold text-emerald-200' : 'text-slate-300'
                               }`}
                             >
                               <span>{r.droid}</span>
@@ -197,10 +197,10 @@ export const CycleFinderModal: React.FC<CycleFinderModalProps> = ({
                       onSelectCycle(cycle.id, Math.max(0, targetRb - 1));
                       onClose();
                     }}
-                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors ${
+                    className={`rounded-xl px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-all ${
                       exactMatch
-                        ? 'bg-emerald-500 text-[#090A0D] hover:bg-emerald-400'
-                        : 'border border-white/[0.12] bg-[#161A23] text-zinc-200 hover:border-amber-400/60 hover:text-amber-300'
+                        ? 'glass-btn-emerald'
+                        : 'glass-tile text-slate-200 hover:border-sky-300/50 hover:text-sky-200'
                     }`}
                   >
                     Use Path {cycle.number}

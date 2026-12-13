@@ -255,7 +255,7 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
   const activeTitle = TAB_TITLES[activeTab];
 
   return (
-    <div className="carbon-shell flex h-full w-full overflow-hidden rounded-xl border border-white/[0.10] text-zinc-100">
+    <div className="glass-shell flex h-full w-full overflow-hidden rounded-[20px] border border-white/[0.14] text-slate-100">
       {/* Left Navigation Rail */}
       <DeckSidebar
         state={state}
@@ -275,10 +275,10 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
       />
 
       {/* Right Main Viewport */}
-      <div className="flex min-w-0 flex-1 flex-col bg-[#090A0D]">
-        {/* Crisp Single-Row Top Header */}
-        <header className="app-drag flex h-12 shrink-0 items-center justify-between gap-4 border-b border-white/[0.075] bg-[#0E1015]/85 px-5">
-          <h1 className="font-display text-sm font-bold text-white whitespace-nowrap">
+      <div className="flex min-w-0 flex-1 flex-col bg-transparent">
+        {/* Crisp Single-Row Frosted Top Header */}
+        <header className="app-drag flex h-13 shrink-0 items-center justify-between gap-4 border-b border-white/[0.09] bg-white/[0.025] px-5 backdrop-blur-md">
+          <h1 className="font-display text-[15px] font-bold tracking-tight text-white whitespace-nowrap">
             {activeTitle}
           </h1>
 
@@ -293,14 +293,20 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
                     : 'Watcher Active — click to pause'
                   : 'Watcher Paused — click to start'
               }
-              className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold whitespace-nowrap transition-colors ${
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold whitespace-nowrap transition-colors ${
                 state.autoScanEnabled
-                  ? 'bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
-                  : 'bg-white/[0.05] text-zinc-400 hover:bg-white/[0.10] hover:text-white'
+                  ? 'border-white/[0.16] bg-white/[0.08] text-slate-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.2)] hover:bg-white/[0.14]'
+                  : 'border-white/[0.09] bg-white/[0.03] text-slate-400 hover:bg-white/[0.08] hover:text-white'
               }`}
             >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  state.autoScanEnabled ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'
+                }`}
+                aria-hidden="true"
+              />
               {state.autoScanEnabled ? (
-                <Eye className="h-3.5 w-3.5" />
+                <Eye className="h-3.5 w-3.5 text-slate-300" />
               ) : (
                 <EyeOff className="h-3.5 w-3.5" />
               )}
@@ -308,7 +314,7 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
                 {state.autoScanEnabled
                   ? streamMetrics
                     ? `Live · ${streamMetrics.fps.toFixed(0)} fps`
-                    : 'Watching'
+                    : 'Live'
                   : 'Paused'}
               </span>
             </button>
@@ -317,18 +323,18 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
               type="button"
               onClick={onScanNow}
               title="Scan screen now (F9)"
-              className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1 text-xs font-bold text-[#090A0D] whitespace-nowrap transition-colors hover:bg-amber-400"
+              className="glass-btn-ice inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold whitespace-nowrap transition-all"
             >
               <ScanSearch className={`h-3.5 w-3.5 ${isScanning ? 'animate-spin' : ''}`} />
               Scan Now
             </button>
 
-            <div className="ml-1 flex items-center gap-0.5 border-l border-white/[0.08] pl-2">
+            <div className="ml-1 flex items-center gap-0.5 border-l border-white/[0.1] pl-2">
               <button
                 type="button"
                 onClick={onMinimize}
                 aria-label="Minimize"
-                className="rounded-md p-1.5 text-zinc-500 transition-colors hover:bg-white/[0.07] hover:text-zinc-200"
+                className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-white/[0.09] hover:text-white"
               >
                 <Minus className="h-3.5 w-3.5" />
               </button>
@@ -336,7 +342,7 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
                 type="button"
                 onClick={onClose}
                 aria-label="Close"
-                className="rounded-md p-1.5 text-zinc-500 transition-colors hover:bg-rose-500/20 hover:text-rose-300"
+                className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-rose-500/20 hover:text-rose-200"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -346,12 +352,12 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
 
         {/* Contextual Inline Banners */}
         {state.visitingMode && (
-          <div className="flex items-center justify-between gap-3 border-b border-amber-500/25 bg-amber-500/[0.09] px-5 py-1.5 text-xs text-amber-200">
+          <div className="mx-5 mt-3 flex items-center justify-between gap-3 rounded-xl glass-tile-amber px-4 py-2 text-xs text-amber-100">
             <span>Visiting Mode — Auto-logging paused</span>
             <button
               type="button"
               onClick={onToggleVisitingMode}
-              className="font-semibold text-amber-300 hover:underline whitespace-nowrap"
+              className="font-semibold text-amber-200 hover:underline whitespace-nowrap"
             >
               Resume
             </button>
@@ -367,16 +373,26 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
         )}
 
         {latestAlert && Date.now() - latestAlert.timestamp < 120_000 && (
-          <div className="flex items-center justify-between gap-3 border-b border-amber-500/25 bg-[#16120B] px-5 py-1.5 text-xs text-amber-200">
+          <div className="mx-5 mt-3 flex items-center justify-between gap-3 rounded-xl glass-tile-amber px-4 py-2 text-xs text-amber-100">
             <div className="flex items-center gap-2 truncate">
-              <Radar className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+              <Radar className="h-3.5 w-3.5 shrink-0 text-amber-300" />
               <span className="truncate font-medium">
-                Sandcrawler Spawn: {VARIANT_STYLES[latestAlert.variant].label}
-                {latestAlert.rarity ? ` · ${RARITY_STYLES[latestAlert.rarity].label}` : ''}
+                Sandcrawler Spawn:{' '}
+                <span className={`font-semibold ${VARIANT_STYLES[latestAlert.variant].text}`}>
+                  {VARIANT_STYLES[latestAlert.variant].label}
+                </span>
+                {latestAlert.rarity && (
+                  <>
+                    {' · '}
+                    <span className={`font-semibold ${RARITY_STYLES[latestAlert.rarity].text}`}>
+                      {RARITY_STYLES[latestAlert.rarity].label}
+                    </span>
+                  </>
+                )}
               </span>
             </div>
             {latestAlert.isNeeded && (
-              <span className="shrink-0 font-mono-tabular text-xs font-bold text-emerald-400">
+              <span className="shrink-0 font-mono-tabular text-xs font-bold text-emerald-300">
                 NEEDED FOR PATH
               </span>
             )}
