@@ -1301,3 +1301,141 @@ export function convertSheetRgbaToGray8(
 
   return out;
 }
+
+export interface HudWordBox {
+  text: string;
+  rx: number;
+  ry: number;
+  rw: number;
+  rh: number;
+}
+
+export interface HudLayoutCalibration {
+  creditsBand: BandCropSpec;
+  rowTopBand: BandCropSpec;
+  rowBotBand: BandCropSpec;
+  hudScalePercent: number;
+  detectedAt: number;
+  summary: string;
+}
+
+/**
+ * Computes exact normalized HUD telemetry crop bands from WinRT OCR word bounding boxes
+ * found in the bottom-left screen quadrant, adapting automatically to any Fortnite HUD scale (50%-125%).
+ */
+export function fitHudLayoutFromWords(words: HudWordBox[]): HudLayoutCalibration | null {
+  if (!Array.isArray(words) || words.length === 0) return null;
+
+  const metricRx = /^(?:\d{1,3}(?:[.,-]\d{1,2})?\s*(?:Qi|Qa|T|B|M|K)|[A-Za-z0-9.,-]{2,8}(?:K|M|B|T))$/i;
+  const ignoreRx = /[:/%]|REWARD|PLAYTIME|PICKAXE|COMPANION|DAILY|QUEST/i;
+
+  const candidates = words.filter(
+    (w) =>
+      w &&
+      w.text &&
+      !ignoreRx.test(w.text) &&
+      w.rx >= 0.02 &&
+      w.rx <= 0.48 &&
+      w.ry >= 0.58 &&
+      w.ry <= 0.86 &&
+      w.rh >= 0.01 &&
+      w.rh <= 0.075
+  );
+  if (candidates.length === 0) return null;
+
+  // Locate tall Credits word (leftmost big currency text, e.g. 37.51T or 465.03T)
+  const creditCandidates = candidates
+    .filter((w) => w.rx < 0.21 && (w.rh >= 0.025 || metricRx.test(w.text)))
+    .sort((a, b) => b.rh - a.rh || a.rx - b.rx);
+  const creditWord = creditCandidates.find((w) => w.rh >= 0.025) ?? creditCandidates[0] ?? null;
+
+  // Locate Chips & Nova words (middle-right on Row 1, horizontal pair at similar Y)
+  const rightRowCandidates = candidates
+    .filter((w) => w.rx >= 0.14 && w.rx <= 0.46 && w.rh >= 0.011 && w.rh <= 0.036)
+    .sort((a, b) => a.ry - b.ry || a.rx - b.rx);
+
+  let chipsWord: HudWordBox | null = null;
+  let novaWord: HudWordBox | null = null;
+
+  for (let i = 0; i < rightRowCandidates.length; i++) {
+    const a = rightRowCandidates[i];
+    const rowPeers = rightRowCandidates.filter(
+      (b) => Math.abs(b.ry - a.ry) <= 0.018 && b.rx >= a.rx
+    );
+    const metricPeers = rowPeers.filter((w) => metricRx.test(w.text) || /^\d{1,4}$/.test(w.text.trim()));
+    if (metricPeers.length >= 2) {
+      metricPeers.sort((x, y) => x.rx - y.rx);
+      chipsWord = metricPeers[0];
+      novaWord = metricPeers[metricPeers.length - 1];
+      break;
+    }
+  }
+
+  if (!chipsWord) {
+    chipsWord =
+      rightRowCandidates.find((w) => metricRx.test(w.text) && w.rx >= 0.16 && w.rx <= 0.34) ?? null;
+  }
+
+  if (!creditWord && !chipsWord) return null;
+
+  const row1Y = chipsWord ? chipsWord.ry : creditWord!.ry + creditWord!.rh * 0.22;
+  const row1H = chipsWord
+    ? chipsWord.rh
+    : Math.max(0.012, Math.min(0.03, creditWord!.rh * 0.40));
+
+  const chipsX = chipsWord ? chipsWord.rx : Math.min(0.28, (creditWord!.rx + creditWord!.rw) + row1H * 2.2);
+  const novaEndX = novaWord
+    ? novaWord.rx + novaWord.rw
+    : chipsWord
+    ? Math.min(0.46, chipsWord.rx + chipsWord.rw + row1H * 5.2)
+    : Math.min(0.46, chipsX + row1H * 8.0);
+
+  const creditsLeft = creditWord
+    ? Math.max(0.02, creditWord.rx - 0.018)
+    : Math.max(0.02, chipsX - row1H * 8.4);
+  const creditsRight = Math.max(creditsLeft + 0.12, chipsX - 0.012);
+
+  const hudScalePercent = Math.round(Math.max(50, Math.min(130, (row1H / 0.017) * 80)));
+  const credScale = Number(Math.max(0.85, Math.min(1.2, 0.042 / Math.max(0.022, row1H * 2.4))).toFixed(2));
+  const rowScale = Number(Math.max(1.0, Math.min(1.55, 0.022 / Math.max(0.012, row1H))).toFixed(2));
+
+  const creditsBand: BandCropSpec = {
+    name: 'hud_credits',
+    rx: Number(creditsLeft.toFixed(4)),
+    ry: Number(Math.max(0.56, row1Y - row1H * 2.5).toFixed(4)),
+    rw: Number(Math.min(0.24, creditsRight - creditsLeft).toFixed(4)),
+    rh: Number(Math.min(0.15, row1H * 5.0).toFixed(4)),
+    scale: credScale,
+    filter: 'white_on_black_inv',
+  };
+
+  const rowTopBand: BandCropSpec = {
+    name: 'hud_row_top',
+    rx: creditsBand.rx,
+    ry: Number(Math.max(0.56, row1Y - row1H * 2.2).toFixed(4)),
+    rw: Number(Math.min(0.48, Math.max(0.28, novaEndX - creditsLeft + 0.045)).toFixed(4)),
+    rh: Number(Math.min(0.12, row1H * 3.8).toFixed(4)),
+    scale: rowScale,
+    filter: 'none',
+  };
+
+  const botRx = Math.max(0.08, chipsX - row1H * 2.4);
+  const rowBotBand: BandCropSpec = {
+    name: 'hud_row_bot',
+    rx: Number(botRx.toFixed(4)),
+    ry: Number(Math.min(0.88, row1Y + row1H * 0.45).toFixed(4)),
+    rw: Number(Math.min(0.32, Math.max(0.16, novaEndX - chipsX + row1H * 3.6)).toFixed(4)),
+    rh: Number(Math.min(0.10, row1H * 3.4).toFixed(4)),
+    scale: rowScale,
+    filter: 'none',
+  };
+
+  return {
+    creditsBand,
+    rowTopBand,
+    rowBotBand,
+    hudScalePercent,
+    detectedAt: Date.now(),
+    summary: `${hudScalePercent}% HUD Scale (row1 y=${row1Y.toFixed(3)}, credits=${creditsBand.rx.toFixed(3)})`,
+  };
+}

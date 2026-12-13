@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { VARIANT_RANK, getNextVariant } from '../data';
 import { DEFAULT_ADVISOR_OPTIONS } from '../lib/sellAdvisor';
+import type { HudLayoutCalibration } from '../lib/frameDetector';
 import type {
   AdvisorOptions,
   CycleId,
@@ -40,6 +41,7 @@ export interface TrackerState {
   scannerPresetVersion?: number;
   geminiDecisionEnabled: boolean;
   hideFromCapture?: boolean;
+  hudLayout?: HudLayoutCalibration | null;
 }
 
 const STORAGE_KEY = 'droid-tycoon-hud-state-v1';
@@ -569,6 +571,7 @@ export function useTrackerStore() {
           | 'selectedMonitor'
           | 'geminiDecisionEnabled'
           | 'hideFromCapture'
+          | 'hudLayout'
           | 'captureEngine'
         >
       >

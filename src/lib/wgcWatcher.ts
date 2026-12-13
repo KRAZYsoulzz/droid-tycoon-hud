@@ -4,6 +4,7 @@ import {
   buildCalibratedTemplateFromRgbaBurst,
   convertSheetRgbaToGray8,
   detectScreenFromProbeRgba,
+  fitHudLayoutFromWords,
   getCardDeepPassBands,
   getCardFastPassBands,
   getModalSafeRect,
@@ -12,6 +13,8 @@ import {
   type BandCropSpec,
   type BandSpec,
   type GrayBandRegion,
+  type HudLayoutCalibration,
+  type HudWordBox,
   type ProbeDetection,
   type RawInputEventData,
   type RectNorm,
@@ -27,6 +30,8 @@ export interface WgcWatcherOptions {
   includeCardImage: boolean;
   onEvent: (ev: ScannerPushEvent) => void;
   onFatalError?: (err: string) => void;
+  hudLayout?: HudLayoutCalibration | null;
+  onHudLayoutSynced?: (layout: HudLayoutCalibration) => void;
 }
 
 interface QueuedOcrPayload {
@@ -147,6 +152,9 @@ export class WgcLiveWatcher {
   private disableRawGray = false;
   private lastOcrErrAtMs = 0;
   private queuedOcrPayload: QueuedOcrPayload | null = null;
+  private hudLayout: HudLayoutCalibration | null = null;
+  private hudMissStreak = 0;
+  private autoCalAttempted = false;
 
   private cardRect: RectNorm = { x0: 0.14, y0: 0.10, x1: 0.86, y1: 0.92 };
   private sellBtnRect: RectNorm = { x0: 0.52, y0: 0.64, x1: 0.84, y1: 0.74 };
@@ -165,6 +173,7 @@ export class WgcLiveWatcher {
 
   constructor(opts: WgcWatcherOptions) {
     this.opts = opts;
+    this.hudLayout = opts.hudLayout ?? null;
     this.probeCanvas = document.createElement('canvas');
     this.probeCanvas.width = PROBE_W;
     this.probeCanvas.height = PROBE_H;
@@ -178,6 +187,78 @@ export class WgcLiveWatcher {
 
     this.cardJpegCanvas = document.createElement('canvas');
     this.cardJpegCtx = this.cardJpegCanvas.getContext('2d')!;
+  }
+
+  public setHudLayout(layout: HudLayoutCalibration | null): void {
+    this.hudLayout = layout;
+    this.hudMissStreak = 0;
+    if (layout) this.autoCalAttempted = true;
+  }
+
+  public async autoCalibrateHudLayout(): Promise<{
+    ok: boolean;
+    hudLayout?: HudLayoutCalibration;
+    wordCount?: number;
+    error?: string;
+  }> {
+    if (!this.running || !this.video || this.video.readyState < 2) {
+      return { ok: false, error: 'Live video stream is not active' };
+    }
+    const bridge = window.droidHud;
+    if (!bridge?.ocrRawBandSheet) {
+      return { ok: false, error: 'Raw OCR bridge unavailable' };
+    }
+    const vw = this.video.videoWidth;
+    const vh = this.video.videoHeight;
+    if (vw < 160 || vh < 160) {
+      return { ok: false, error: 'Video frame too small' };
+    }
+
+    const sy = Math.floor(vh * 0.56);
+    const cw = Math.max(64, Math.floor(vw * 0.5) & ~3);
+    const ch = Math.max(64, Math.min(vh - sy, Math.ceil(vh * 0.42)));
+
+    const c = document.createElement('canvas');
+    c.width = cw;
+    c.height = ch;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return { ok: false, error: '2D canvas unavailable' };
+    ctx.drawImage(this.video, 0, sy, cw, ch, 0, 0, cw, ch);
+    const rgba = ctx.getImageData(0, 0, cw, ch).data;
+    const gray = convertSheetRgbaToGray8(rgba, cw, ch, [{ x: 0, y: 0, w: cw, h: ch, filter: 'none' }]);
+
+    const res = await bridge.ocrRawBandSheet({
+      width: cw,
+      height: ch,
+      grayBytes: gray,
+      bands: [{ name: '__words__', yStart: 0, yEnd: ch }],
+    });
+    if (!res?.ok || !Array.isArray(res.words)) {
+      return { ok: false, error: res?.error || 'Could not read HUD words' };
+    }
+
+    const normWords: HudWordBox[] = res.words.map((w) => ({
+      text: w.text,
+      rx: w.x / vw,
+      ry: (sy + w.y) / vh,
+      rw: w.w / vw,
+      rh: w.h / vh,
+    }));
+    const layout = fitHudLayoutFromWords(normWords);
+    if (!layout) {
+      return {
+        ok: false,
+        wordCount: normWords.length,
+        error: `Found ${normWords.length} words in bottom-left, but couldn't locate Credits/Chips row. Make sure the game HUD (not a menu) is visible.`,
+      };
+    }
+
+    this.hudLayout = layout;
+    this.hudMissStreak = 0;
+    this.autoCalAttempted = true;
+    this.lastHudOcrAtMs = 0; // trigger immediate re-read using calibrated bands!
+    this.opts.onHudLayoutSynced?.(layout);
+    return { ok: true, hudLayout: layout, wordCount: normWords.length };
   }
 
   public isRunning(): boolean {
@@ -819,16 +900,48 @@ export class WgcLiveWatcher {
         { name: 'super_gain', rx: 0.37, ry: 0.20, rw: 0.26, rh: 0.56, scale: 1.25, filter: 'none' },
       ];
     } else {
-      // Primary 80% HUD bands + secondary 100% HUD scale fallback bands (ignored if primary hits!)
+      const credBand = this.hudLayout?.creditsBand ?? {
+        name: 'hud_credits',
+        rx: 0.06,
+        ry: 0.725,
+        rw: 0.155,
+        rh: 0.085,
+        scale: 1.0,
+        filter: 'white_on_black_inv' as const,
+      };
+      const topBand = this.hudLayout?.rowTopBand ?? {
+        name: 'hud_row_top',
+        rx: 0.06,
+        ry: 0.725,
+        rw: 0.325,
+        rh: 0.065,
+        scale: 1.25,
+        filter: 'none' as const,
+      };
+      const botBand = this.hudLayout?.rowBotBand ?? {
+        name: 'hud_row_bot',
+        rx: 0.165,
+        ry: 0.775,
+        rw: 0.18,
+        rh: 0.06,
+        scale: 1.25,
+        filter: 'none' as const,
+      };
+
+      // Use calibrated HUD layout if synced, otherwise primary 80% + 100% fallback strips
       reqs = [
-        { name: 'hud_credits', rx: 0.06, ry: 0.725, rw: 0.155, rh: 0.085, scale: 1.0, filter: 'white_on_black_inv' },
-        { name: 'hud_credits', rx: 0.06, ry: 0.725, rw: 0.155, rh: 0.085, scale: 1.0, filter: 'none' },
-        { name: 'hud_row_top', rx: 0.06, ry: 0.725, rw: 0.325, rh: 0.065, scale: 1.25, filter: 'none' },
-        { name: 'hud_row_bot', rx: 0.165, ry: 0.775, rw: 0.18, rh: 0.06, scale: 1.25, filter: 'none' },
-        { name: 'hud_s100_credits', rx: 0.055, ry: 0.65, rw: 0.195, rh: 0.085, scale: 1.0, filter: 'white_on_black_inv' },
-        { name: 'hud_s100_credits', rx: 0.055, ry: 0.65, rw: 0.195, rh: 0.085, scale: 1.0, filter: 'none' },
-        { name: 'hud_s100_row_top', rx: 0.055, ry: 0.65, rw: 0.405, rh: 0.075, scale: 1.15, filter: 'none' },
-        { name: 'hud_s100_row_bot', rx: 0.16, ry: 0.715, rw: 0.26, rh: 0.065, scale: 1.15, filter: 'none' },
+        { ...credBand, name: 'hud_credits', filter: 'white_on_black_inv' },
+        { ...credBand, name: 'hud_credits', filter: 'none' },
+        { ...topBand, name: 'hud_row_top' },
+        { ...botBand, name: 'hud_row_bot' },
+        ...(this.hudLayout
+          ? []
+          : [
+              { name: 'hud_s100_credits', rx: 0.055, ry: 0.65, rw: 0.195, rh: 0.085, scale: 1.0, filter: 'white_on_black_inv' as const },
+              { name: 'hud_s100_credits', rx: 0.055, ry: 0.65, rw: 0.195, rh: 0.085, scale: 1.0, filter: 'none' as const },
+              { name: 'hud_s100_row_top', rx: 0.055, ry: 0.65, rw: 0.405, rh: 0.075, scale: 1.15, filter: 'none' as const },
+              { name: 'hud_s100_row_bot', rx: 0.16, ry: 0.715, rw: 0.26, rh: 0.065, scale: 1.15, filter: 'none' as const },
+            ]),
         { name: 'hud_bottom_left', rx: 0.0, ry: 0.83, rw: 0.36, rh: 0.15, scale: 1.1, filter: 'none' },
         { name: 'sandcrawler_feed', rx: 0.0, ry: 0.31, rw: 0.35, rh: 0.18, scale: 1.2, filter: 'none' },
       ];
@@ -887,6 +1000,23 @@ export class WgcLiveWatcher {
           : null;
 
       if (this.running && res?.ok) {
+        const rois = res.rois ?? {};
+        if (payload.screenKind === 'hud' && !this.hudLayout && !this.autoCalAttempted) {
+          const gotPrimary =
+            (rois.hud_credits?.length ?? 0) > 0 ||
+            (rois.hud_row_top?.length ?? 0) > 0 ||
+            (rois.hud_s100_credits?.length ?? 0) > 0 ||
+            (rois.hud_s100_row_top?.length ?? 0) > 0;
+          if (gotPrimary) {
+            this.hudMissStreak = 0;
+          } else {
+            this.hudMissStreak += 1;
+            if (this.hudMissStreak >= 3) {
+              this.autoCalAttempted = true;
+              void this.autoCalibrateHudLayout();
+            }
+          }
+        }
         this.opts.onEvent({
           push: true,
           event: 'ocr_result',
@@ -900,7 +1030,7 @@ export class WgcLiveWatcher {
           hudScale: payload.hudScale,
           visualVariant: payload.visualVariant,
           elapsedMs: res.elapsedMs ?? 0,
-          rois: res.rois ?? {},
+          rois,
           badges: payload.rebirthBadges ? { rebirthNeed: payload.rebirthBadges } : {},
           ...(payload.cardImageBase64 ? { cardImageBase64: payload.cardImageBase64 } : {}),
         });

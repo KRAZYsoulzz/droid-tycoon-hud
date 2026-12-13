@@ -49,4 +49,11 @@ contextBridge.exposeInMainWorld('droidHud', {
     ipcRenderer.on('hud:toggle-mode', handler);
     return () => ipcRenderer.removeListener('hud:toggle-mode', handler);
   },
+  checkForUpdates: () => ipcRenderer.invoke('updater:check'),
+  installUpdate: () => ipcRenderer.invoke('updater:install'),
+  onUpdaterStatus: (cb) => {
+    const handler = (_, payload) => cb(payload);
+    ipcRenderer.on('updater:status', handler);
+    return () => ipcRenderer.removeListener('updater:status', handler);
+  },
 });

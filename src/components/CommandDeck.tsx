@@ -19,7 +19,7 @@ import type {
   UndoableNotice,
   VariantId,
 } from '../types/game';
-import type { CalibrationSummary, MonitorOption, StreamMetricsEvent } from '../types/global';
+import type { CalibrationSummary, MonitorOption, StreamMetricsEvent, UpdateStatusEvent } from '../types/global';
 import { CycleFinderModal } from './deck/CycleFinderModal';
 import { DeckSidebar, type DeckTab } from './deck/DeckSidebar';
 import { DroidexView } from './deck/DroidexView';
@@ -66,6 +66,12 @@ interface CommandDeckProps {
   onTestScreenshot: () => void;
   onCalibrateAnchor: (anchor: 'droid_card' | 'sell_modal' | 'droid_sold') => void;
   onResetCalibration: () => void;
+  syncingHudLayout?: boolean;
+  updateStatus?: UpdateStatusEvent | null;
+  onAutoSyncHudLayout?: () => void;
+  onResetHudLayout?: () => void;
+  onCheckUpdates?: () => void;
+  onInstallUpdate?: () => void;
   onToggleAutoScan: () => void;
   onToggleVisitingMode: () => void;
   onSetScannerConfig: (
@@ -83,6 +89,8 @@ interface CommandDeckProps {
         | 'visitingMode'
         | 'selectedMonitor'
         | 'geminiDecisionEnabled'
+        | 'hideFromCapture'
+        | 'hudLayout'
         | 'captureEngine'
       >
     >
@@ -137,6 +145,12 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
   onTestScreenshot,
   onCalibrateAnchor,
   onResetCalibration,
+  syncingHudLayout,
+  updateStatus,
+  onAutoSyncHudLayout,
+  onResetHudLayout,
+  onCheckUpdates,
+  onInstallUpdate,
   onToggleAutoScan,
   onToggleVisitingMode,
   onSetScannerConfig,
@@ -407,10 +421,16 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
                 streamMetrics={streamMetrics}
                 calibrationSummary={calibrationSummary}
                 calibratingAnchor={calibratingAnchor}
+                syncingHudLayout={syncingHudLayout}
+                updateStatus={updateStatus}
                 onScanNow={onScanNow}
                 onTestScreenshot={onTestScreenshot}
                 onCalibrateAnchor={onCalibrateAnchor}
                 onResetCalibration={onResetCalibration}
+                onAutoSyncHudLayout={onAutoSyncHudLayout}
+                onResetHudLayout={onResetHudLayout}
+                onCheckUpdates={onCheckUpdates}
+                onInstallUpdate={onInstallUpdate}
                 onSetScannerConfig={onSetScannerConfig}
               />
             )}

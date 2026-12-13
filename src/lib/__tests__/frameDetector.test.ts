@@ -8,6 +8,7 @@ import {
   buildCalibratedTemplateFromRgbaBurst,
   convertSheetRgbaToGray8,
   detectScreenFromProbeRgba,
+  fitHudLayoutFromWords,
   getCardDeepPassBands,
   getCardFastPassBands,
   isHighPriorityScreenKind,
@@ -467,5 +468,30 @@ describe('frameDetector — real-screenshot ground truth & sell pipeline', () =>
     expect(getCardRetryDelayMs(0)).toBe(65);
     expect(getCardRetryDelayMs(1)).toBe(180);
     expect(getCardRetryDelayMs(2)).toBe(450);
+  });
+
+  it('auto-fits HUD telemetry crop boxes across 80% and 100% Fortnite HUD scales', () => {
+    // Ground-truth WinRT word boxes from Gage 80% HUD scale
+    const cal80 = fitHudLayoutFromWords([
+      { text: '37.Sir', rx: 0.074, ry: 0.76, rw: 0.089, rh: 0.044 },
+      { text: '277.50K', rx: 0.204, ry: 0.769, rw: 0.059, rh: 0.017 },
+      { text: '7.32K', rx: 0.302, ry: 0.769, rw: 0.038, rh: 0.017 },
+      { text: '145', rx: 0.253, ry: 0.816, rw: 0.022, rh: 0.017 },
+    ]);
+    expect(cal80).not.toBeNull();
+    expect(cal80!.hudScalePercent).toBe(80);
+    expect(cal80!.creditsBand.rx).toBeLessThanOrEqual(0.074);
+    expect(cal80!.rowTopBand.rx + cal80!.rowTopBand.rw).toBeGreaterThanOrEqual(0.34);
+
+    // Simulated 100% default Fortnite HUD scale (higher Y, taller text)
+    const cal100 = fitHudLayoutFromWords([
+      { text: '18.42B', rx: 0.08, ry: 0.675, rw: 0.11, rh: 0.052 },
+      { text: '12.50K', rx: 0.23, ry: 0.692, rw: 0.075, rh: 0.021 },
+      { text: '420', rx: 0.35, ry: 0.692, rw: 0.04, rh: 0.021 },
+    ]);
+    expect(cal100).not.toBeNull();
+    expect(cal100!.hudScalePercent).toBeGreaterThanOrEqual(95);
+    expect(cal100!.creditsBand.ry).toBeLessThan(0.67);
+    expect(cal100!.rowTopBand.rw).toBeGreaterThanOrEqual(0.32);
   });
 });

@@ -2193,6 +2193,28 @@ $ocrHelperScript = {
                 $t3 = $script:asTaskOcr.Invoke($null, @($script:ocrEngine.RecognizeAsync($swBmp)))
                 $t3.Wait(-1) | Out-Null
                 $ocrRes = $t3.Result
+                if ($Req.BandNames.Length -eq 1 -and $Req.BandNames[0] -eq '__words__') {
+                    $wordItems = New-Object 'System.Collections.Generic.List[object]'
+                    foreach ($ln in $ocrRes.Lines) {
+                        foreach ($w in $ln.Words) {
+                            $r = $w.BoundingRect
+                            $wordItems.Add(@{
+                                text = [string]$w.Text
+                                x = [Math]::Round([double]$r.X, 1)
+                                y = [Math]::Round([double]$r.Y, 1)
+                                w = [Math]::Round([double]$r.Width, 1)
+                                h = [Math]::Round([double]$r.Height, 1)
+                            })
+                        }
+                    }
+                    $sw.Stop()
+                    return (@{
+                        ok = $true
+                        _rid = $Req.Rid
+                        elapsedMs = $sw.ElapsedMilliseconds
+                        words = $wordItems.ToArray()
+                    } | ConvertTo-Json -Compress -Depth 4)
+                }
                 $textList = New-Object 'System.Collections.Generic.List[string]'
                 $midYList = New-Object 'System.Collections.Generic.List[double]'
                 foreach ($ln in $ocrRes.Lines) {

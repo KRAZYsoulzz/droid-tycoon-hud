@@ -77,6 +77,13 @@ export type ScannerPushEvent =
 
 export type CalibrationSummary = Record<string, string[]>;
 
+export interface UpdateStatusEvent {
+  state: 'idle' | 'checking' | 'available' | 'downloading' | 'downloaded' | 'up-to-date' | 'error' | 'dev';
+  version?: string;
+  progress?: number;
+  message?: string;
+}
+
 export interface SerializedTemplate {
   name: string;
   resKey: string;
@@ -127,7 +134,13 @@ export interface DroidHudBridge {
     height: number;
     grayBytes: Uint8Array;
     bands: Array<{ name: string; yStart: number; yEnd: number }>;
-  }) => Promise<{ ok: boolean; elapsedMs?: number; rois?: Record<string, string[]>; error?: string }>;
+  }) => Promise<{
+    ok: boolean;
+    elapsedMs?: number;
+    rois?: Record<string, string[]>;
+    words?: Array<{ text: string; x: number; y: number; w: number; h: number }>;
+    error?: string;
+  }>;
   retryCardDeep?: () => Promise<{ ok: boolean }>;
   saveTemplate?: (template: SerializedTemplate) => Promise<{ ok: boolean; calibration?: CalibrationSummary; error?: string }>;
   startInputHooks?: () => Promise<{ ok: boolean; hooks?: boolean }>;
@@ -160,6 +173,9 @@ export interface DroidHudBridge {
   onClickThroughChanged: (cb: (val: boolean) => void) => () => void;
   onTriggerScan: (cb: () => void) => () => void;
   onToggleMode: (cb: () => void) => () => void;
+  checkForUpdates?: () => Promise<{ ok: boolean; version?: string; error?: string }>;
+  installUpdate?: () => Promise<void>;
+  onUpdaterStatus?: (cb: (ev: UpdateStatusEvent) => void) => () => void;
 }
 
 declare global {

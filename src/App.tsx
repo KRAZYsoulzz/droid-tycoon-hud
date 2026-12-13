@@ -15,7 +15,7 @@ import {
 import { WgcLiveWatcher } from './lib/wgcWatcher';
 import { useTrackerStore } from './store/useTrackerStore';
 import type { CycleId, DroidLocation, KyberColor, OwnedDroid, UndoableNotice, VariantId } from './types/game';
-import type { CalibrationSummary, ScannerPushEvent, StreamMetricsEvent } from './types/global';
+import type { CalibrationSummary, ScannerPushEvent, StreamMetricsEvent, UpdateStatusEvent } from './types/global';
 
 function getInitialMode(): 'hud' | 'deck' {
   if (typeof window !== 'undefined') {
@@ -71,6 +71,8 @@ export function App() {
   const [streamMetrics, setStreamMetrics] = useState<StreamMetricsEvent | null>(null);
   const [calibrationSummary, setCalibrationSummary] = useState<CalibrationSummary>({});
   const [calibratingAnchor, setCalibratingAnchor] = useState<string | null>(null);
+  const [syncingHudLayout, setSyncingHudLayout] = useState(false);
+  const [updateStatus, setUpdateStatus] = useState<UpdateStatusEvent | null>(null);
   const [undoNotice, setUndoNotice] = useState<UndoableNotice | null>(null);
 
   const sellMachineRef = useRef<SellMachineState>(createInitialSellMachineState());
@@ -990,6 +992,52 @@ export function App() {
     }
   }, [pushDetection]);
 
+  const handleAutoSyncHudLayout = useCallback(async () => {
+    const watcher = wgcWatcherRef.current;
+    if (!watcher?.isRunning()) {
+      pushDetection({
+        type: 'error',
+        summary: 'Turn Live Watcher ON with the game HUD visible before auto-syncing layout.',
+      });
+      return;
+    }
+    setSyncingHudLayout(true);
+    try {
+      const res = await watcher.autoCalibrateHudLayout();
+      if (res.ok && res.hudLayout) {
+        setScannerConfig({ hudLayout: res.hudLayout });
+        pushDetection({
+          type: 'hud',
+          summary: `Auto-Synced HUD Layout: ${res.hudLayout.summary}`,
+        });
+      } else {
+        pushDetection({
+          type: 'error',
+          summary: res.error || 'Could not auto-detect game HUD positions.',
+        });
+      }
+    } finally {
+      setSyncingHudLayout(false);
+    }
+  }, [pushDetection, setScannerConfig]);
+
+  const handleResetHudLayout = useCallback(() => {
+    setScannerConfig({ hudLayout: null });
+    wgcWatcherRef.current?.setHudLayout(null);
+    pushDetection({
+      type: 'hud',
+      summary: 'Reset HUD scale layout to automatic 80% / 100% defaults',
+    });
+  }, [pushDetection, setScannerConfig]);
+
+  const handleCheckUpdates = useCallback(async () => {
+    await window.droidHud?.checkForUpdates?.();
+  }, []);
+
+  const handleInstallUpdate = useCallback(async () => {
+    await window.droidHud?.installUpdate?.();
+  }, []);
+
   // Electron IPC listeners, monitor list, calibration status, & server-side Gemini env check
   useEffect(() => {
     const bridge = window.droidHud;
@@ -1002,12 +1050,14 @@ export function App() {
     const offScan = bridge.onTriggerScan(() => runLiveScanRef.current(true));
     const offMode = bridge.onToggleMode(() => handleToggleMode());
     const offEvent = bridge.onScannerEvent?.((ev) => handleScannerPushEventRef.current(ev));
+    const offUpd = bridge.onUpdaterStatus?.((ev) => setUpdateStatus(ev));
 
     return () => {
       offClick?.();
       offScan?.();
       offMode?.();
       offEvent?.();
+      offUpd?.();
     };
   }, [handleToggleMode]);
 
@@ -1061,6 +1111,14 @@ export function App() {
           fps: effectiveFps,
           inputTriggers: state.inputTriggersEnabled,
           includeCardImage,
+          hudLayout: state.hudLayout ?? null,
+          onHudLayoutSynced: (layout) => {
+            setScannerConfig({ hudLayout: layout });
+            pushDetection({
+              type: 'hud',
+              summary: `Auto-Synced HUD Layout: ${layout.summary}`,
+            });
+          },
           onEvent: (ev) => handleScannerPushEventRef.current(ev),
           onFatalError: (err) => {
             if (cancelled) return;
@@ -1207,6 +1265,12 @@ export function App() {
           onTestScreenshot={handleTestScreenshot}
           onCalibrateAnchor={handleCalibrateAnchor}
           onResetCalibration={handleResetCalibration}
+          syncingHudLayout={syncingHudLayout}
+          updateStatus={updateStatus}
+          onAutoSyncHudLayout={handleAutoSyncHudLayout}
+          onResetHudLayout={handleResetHudLayout}
+          onCheckUpdates={handleCheckUpdates}
+          onInstallUpdate={handleInstallUpdate}
           onToggleAutoScan={() =>
             setScannerConfig({ autoScanEnabled: !state.autoScanEnabled })
           }
@@ -1231,6 +1295,8 @@ export function App() {
         isScanning={isScanning}
         lastScanInfo={lastScanInfo}
         streamMetrics={streamMetrics}
+        updateStatus={updateStatus}
+        onInstallUpdate={handleInstallUpdate}
         undoNotice={undoNotice}
         onUndoNotice={handleUndoNotice}
         onDismissUndo={() => setUndoNotice(null)}

@@ -2,6 +2,12 @@ const { app, BrowserWindow, desktopCapturer, globalShortcut, ipcMain, dialog, sc
 const path = require('path');
 const fs = require('fs');
 const { spawn } = require('child_process');
+let autoUpdater = null;
+try {
+  ({ autoUpdater } = require('electron-updater'));
+} catch {
+  autoUpdater = null;
+}
 
 let mainWindow = null;
 let isClickThrough = false;
@@ -724,11 +730,76 @@ ipcMain.handle('scanner:monitors', () => {
   ];
 });
 
+function sendUpdaterStatus(payload) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('updater:status', payload);
+  }
+}
+
+function setupAutoUpdater() {
+  if (!autoUpdater || !app.isPackaged || process.env.VITE_DEV_SERVER_URL) {
+    return;
+  }
+  autoUpdater.autoDownload = true;
+  autoUpdater.autoInstallOnAppQuit = true;
+
+  autoUpdater.on('checking-for-update', () => {
+    sendUpdaterStatus({ state: 'checking' });
+  });
+  autoUpdater.on('update-available', (info) => {
+    sendUpdaterStatus({ state: 'available', version: info?.version });
+  });
+  autoUpdater.on('download-progress', (prog) => {
+    sendUpdaterStatus({ state: 'downloading', progress: Math.round(prog?.percent ?? 0) });
+  });
+  autoUpdater.on('update-downloaded', (info) => {
+    sendUpdaterStatus({ state: 'downloaded', version: info?.version });
+  });
+  autoUpdater.on('update-not-available', (info) => {
+    sendUpdaterStatus({ state: 'up-to-date', version: info?.version });
+  });
+  autoUpdater.on('error', (err) => {
+    const msg = err?.message || String(err || 'Update check failed');
+    // Ignore benign private-repo 404 or missing portable app-update.yml unless user manually checks
+    sendUpdaterStatus({ state: 'error', message: msg.slice(0, 180) });
+  });
+}
+
+ipcMain.handle('updater:check', async () => {
+  if (!app.isPackaged || process.env.VITE_DEV_SERVER_URL) {
+    sendUpdaterStatus({ state: 'dev', version: app.getVersion() });
+    return { ok: true, version: app.getVersion() };
+  }
+  if (!autoUpdater) {
+    return { ok: false, error: 'Updater module unavailable' };
+  }
+  try {
+    const res = await autoUpdater.checkForUpdates();
+    return { ok: true, version: res?.updateInfo?.version };
+  } catch (err) {
+    const msg = err?.message || 'Update check failed';
+    sendUpdaterStatus({ state: 'error', message: msg.slice(0, 180) });
+    return { ok: false, error: msg };
+  }
+});
+
+ipcMain.handle('updater:install', () => {
+  if (autoUpdater) {
+    autoUpdater.quitAndInstall(false, true);
+  }
+});
+
 app.whenReady().then(() => {
   createWindow();
   registerShortcuts();
   // Immediately pre-warm PowerShell + C# Add-Type + WinRT OcrEngine in the background (0ms first-card cold start!)
   prewarmScannerWorker();
+  setupAutoUpdater();
+  if (app.isPackaged && autoUpdater && !process.env.VITE_DEV_SERVER_URL) {
+    setTimeout(() => {
+      void autoUpdater.checkForUpdatesAndNotify().catch(() => {});
+    }, 3500);
+  }
 });
 
 app.on('will-quit', () => {

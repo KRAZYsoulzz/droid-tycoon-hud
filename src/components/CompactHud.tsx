@@ -37,7 +37,7 @@ import type {
   UndoableNotice,
   VariantId,
 } from '../types/game';
-import type { StreamMetricsEvent } from '../types/global';
+import type { StreamMetricsEvent, UpdateStatusEvent } from '../types/global';
 import { BrandMark, RarityBadge, VariantBadge, VerdictBadge } from './Badges';
 
 interface CompactHudProps {
@@ -47,6 +47,8 @@ interface CompactHudProps {
   isScanning: boolean;
   lastScanInfo: LastScanInfo | null;
   streamMetrics: StreamMetricsEvent | null;
+  updateStatus?: UpdateStatusEvent | null;
+  onInstallUpdate?: () => void;
   undoNotice: UndoableNotice | null;
   onUndoNotice: () => void;
   onDismissUndo: () => void;
@@ -79,6 +81,8 @@ export const CompactHud: React.FC<CompactHudProps> = ({
   isScanning,
   lastScanInfo,
   streamMetrics,
+  updateStatus,
+  onInstallUpdate,
   undoNotice,
   onUndoNotice,
   onDismissUndo,
@@ -340,6 +344,21 @@ export const CompactHud: React.FC<CompactHudProps> = ({
       </div>
 
       {/* Contextual Banners */}
+      {updateStatus?.state === 'downloaded' && (
+        <div className="flex items-center justify-between gap-2 border-b border-emerald-500/30 bg-emerald-500/15 px-3.5 py-1.5 text-[11px] text-emerald-200">
+          <span className="truncate font-semibold">
+            Update v{updateStatus.version} ready
+          </span>
+          <button
+            type="button"
+            onClick={onInstallUpdate}
+            className="shrink-0 rounded bg-emerald-500 px-2 py-0.5 text-[10px] font-bold text-[#090A0D] hover:bg-emerald-400"
+          >
+            Restart & Update
+          </button>
+        </div>
+      )}
+
       {isClickThrough && (
         <div className="border-b border-amber-500/30 bg-amber-500/15 px-3.5 py-1 text-center text-[11px] font-semibold text-amber-300">
           Click-Through Locked · Press F8 to Unlock
