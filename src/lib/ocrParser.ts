@@ -1026,9 +1026,7 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
   );
 
   if (hasDedicatedHudRois) {
-    let credits =
-      extractFormattedMetric(rois.hud_credits ?? []) ??
-      extractHudCountOrMetric(rois.hud_credits ?? []);
+    let credits = extractFormattedMetric(rois.hud_credits ?? []);
     let chips = extractHudCountOrMetric(rois.hud_chips ?? []);
     let nova = extractHudCountOrMetric(rois.hud_nova ?? []);
     let kyber = extractHudCountOrMetric(rois.hud_kyber ?? []);
@@ -1059,12 +1057,8 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
             (only.toLowerCase() === credits.toLowerCase() ||
               credits.toLowerCase().endsWith(only.toLowerCase()))
         );
-        if (!isCreditMatch) {
-          if (/(?:Qi|Qa|T|B|M|K)$/i.test(only)) {
-            if (!chips) chips = only;
-          } else if (!nova) {
-            nova = only;
-          }
+        if (!isCreditMatch && /^\d{1,4}$/.test(only) && !nova) {
+          nova = only;
         }
       }
     }

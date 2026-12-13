@@ -819,12 +819,12 @@ export class WgcLiveWatcher {
         { name: 'super_gain', rx: 0.37, ry: 0.20, rw: 0.26, rh: 0.56, scale: 1.25, filter: 'none' },
       ];
     } else {
-      // Widened low-priority HUD sheet supporting both 80% and 100% Fortnite HUD scales
+      // Compact low-priority HUD sheet (exact tuned bands + error/PNG fallback still active)
       reqs = [
-        { name: 'hud_credits', rx: 0.055, ry: 0.68, rw: 0.18, rh: 0.13, scale: 1.0, filter: 'white_on_black_inv' },
-        { name: 'hud_row_top', rx: 0.055, ry: 0.68, rw: 0.39, rh: 0.105, scale: 1.25, filter: 'none' },
-        { name: 'hud_row_bot', rx: 0.16, ry: 0.75, rw: 0.24, rh: 0.095, scale: 1.25, filter: 'none' },
-        { name: 'hud_bottom_left', rx: 0.0, ry: 0.82, rw: 0.38, rh: 0.16, scale: 1.1, filter: 'none' },
+        { name: 'hud_credits', rx: 0.06, ry: 0.725, rw: 0.155, rh: 0.085, scale: 1.0, filter: 'white_on_black_inv' },
+        { name: 'hud_row_top', rx: 0.06, ry: 0.725, rw: 0.325, rh: 0.065, scale: 1.25, filter: 'none' },
+        { name: 'hud_row_bot', rx: 0.165, ry: 0.775, rw: 0.18, rh: 0.06, scale: 1.25, filter: 'none' },
+        { name: 'hud_bottom_left', rx: 0.0, ry: 0.83, rw: 0.36, rh: 0.15, scale: 1.1, filter: 'none' },
         { name: 'sandcrawler_feed', rx: 0.0, ry: 0.31, rw: 0.35, rh: 0.18, scale: 1.2, filter: 'none' },
       ];
     }
