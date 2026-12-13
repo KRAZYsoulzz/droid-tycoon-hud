@@ -1553,7 +1553,11 @@ export class WgcLiveWatcher {
 
       const { rgbaBytes, width, height } = this.capturePaddleCropRgba(video, sx, sy, sw, sh, 640);
       const res = await bridge.ocrPaddleRaw({ rgbaBytes, width, height });
-      if (!this.running || !res?.ok || !Array.isArray(res.texts)) return;
+      if (!this.running) return;
+      if (!res?.ok || !Array.isArray(res.texts)) {
+        recordDiag('warn', 'ocr', `HUD crop OCR failed: ${res?.error || 'no texts'}`);
+        return;
+      }
 
       const hud = parseHudCropFromTextBoxes(
         res.texts,
