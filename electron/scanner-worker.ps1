@@ -1982,11 +1982,11 @@ $ocrHelperScript = {
                 if (-not $txt) { continue }
                 $midY = 0.0
                 if ($line.Words.Count -gt 0) {
-                    $sumY = 0.0
+                    [double]$sumY = 0.0
                     foreach ($w in $line.Words) {
-                        $sumY += ($w.BoundingRect.Y + ($w.BoundingRect.Height * 0.5))
+                        $sumY += ([double]$w.BoundingRect.Y + ([double]$w.BoundingRect.Height * 0.5))
                     }
-                    $midY = $sumY / $line.Words.Count
+                    $midY = $sumY / [double]$line.Words.Count
                 }
                 $assigned = $null
                 for ($bi = 0; $bi -lt $Sheet.BandNames.Length; $bi++) {
@@ -2054,11 +2054,11 @@ $ocrHelperScript = {
                 if (-not $txt) { continue }
                 $midY = 0.0
                 if ($line.Words.Count -gt 0) {
-                    $sumY = 0.0
+                    [double]$sumY = 0.0
                     foreach ($w in $line.Words) {
-                        $sumY += ($w.BoundingRect.Y + ($w.BoundingRect.Height * 0.5))
+                        $sumY += ([double]$w.BoundingRect.Y + ([double]$w.BoundingRect.Height * 0.5))
                     }
-                    $midY = $sumY / $line.Words.Count
+                    $midY = $sumY / [double]$line.Words.Count
                 }
                 $assigned = $null
                 foreach ($b in $bandList) {
@@ -2356,7 +2356,7 @@ try {
                 [NativeStreamWatcher]::EmitLine((@{ ok = $false; error = "Unknown cmd: $($req.cmd)" } | ConvertTo-Json -Compress))
             }
         } catch {
-            [NativeStreamWatcher]::EmitLine((@{ ok = $false; error = $_.Exception.Message } | ConvertTo-Json -Compress))
+            [NativeStreamWatcher]::EmitLine((@{ ok = $false; error = $_.Exception.Message; stack = $_.ScriptStackTrace } | ConvertTo-Json -Compress))
         }
     }
 } finally {
