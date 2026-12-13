@@ -2126,7 +2126,7 @@ $ocrHelperScript = {
         $warmBmp = $null
         try {
             $warmBytes = New-Object byte[] 256
-            $warmBuf = [Windows.Security.Cryptography.CryptographicBuffer]::CreateFromByteArray($warmBytes)
+            $warmBuf = [System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions]::AsBuffer($warmBytes)
             $warmBmp = [Windows.Graphics.Imaging.SoftwareBitmap]::CreateCopyFromBuffer(
                 $warmBuf,
                 [Windows.Graphics.Imaging.BitmapPixelFormat]::Gray8,
@@ -2141,7 +2141,7 @@ $ocrHelperScript = {
             try {
                 if ($null -ne $warmBmp) { $warmBmp.Dispose(); $warmBmp = $null }
                 $warmBgra = [FastOcrHelper]::Gray8ToBgra32((New-Object byte[] 256))
-                $warmBuf2 = [Windows.Security.Cryptography.CryptographicBuffer]::CreateFromByteArray($warmBgra)
+                $warmBuf2 = [System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions]::AsBuffer($warmBgra)
                 $warmBmp = [Windows.Graphics.Imaging.SoftwareBitmap]::CreateCopyFromBuffer(
                     $warmBuf2,
                     [Windows.Graphics.Imaging.BitmapPixelFormat]::Bgra8,
@@ -2165,7 +2165,7 @@ $ocrHelperScript = {
             if ($null -ne $script:ocrEngine -and $Req.Width -gt 0 -and $Req.Height -gt 0) {
                 if ($script:useDirectGray8) {
                     try {
-                        $ibuf = [Windows.Security.Cryptography.CryptographicBuffer]::CreateFromByteArray($Req.GrayBytes)
+                        $ibuf = [System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions]::AsBuffer($Req.GrayBytes)
                         $swBmp = [Windows.Graphics.Imaging.SoftwareBitmap]::CreateCopyFromBuffer(
                             $ibuf,
                             [Windows.Graphics.Imaging.BitmapPixelFormat]::Gray8,
@@ -2180,7 +2180,7 @@ $ocrHelperScript = {
                 }
                 if ($null -eq $swBmp) {
                     $bgra = [FastOcrHelper]::Gray8ToBgra32($Req.GrayBytes)
-                    $ibuf2 = [Windows.Security.Cryptography.CryptographicBuffer]::CreateFromByteArray($bgra)
+                    $ibuf2 = [System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions]::AsBuffer($bgra)
                     $swBmp = [Windows.Graphics.Imaging.SoftwareBitmap]::CreateCopyFromBuffer(
                         $ibuf2,
                         [Windows.Graphics.Imaging.BitmapPixelFormat]::Bgra8,
@@ -2249,7 +2249,7 @@ $ocrHelperScript = {
         try {
             # Fast zero-BMP direct SoftwareBitmap from raw BGRA32 bytes (<1ms!)
             try {
-                $ibuf = [Windows.Security.Cryptography.CryptographicBuffer]::CreateFromByteArray($Sheet.BgraBytes)
+                $ibuf = [System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions]::AsBuffer($Sheet.BgraBytes)
                 $swBmp = [Windows.Graphics.Imaging.SoftwareBitmap]::CreateCopyFromBuffer(
                     $ibuf,
                     [Windows.Graphics.Imaging.BitmapPixelFormat]::Bgra8,
