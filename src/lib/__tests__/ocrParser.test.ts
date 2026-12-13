@@ -539,7 +539,49 @@ describe('ocrParser', () => {
     expect(res.hud.rebirthLevel).toBe(28);
     expect(res.hud.kyberCrystalsText).toBe('57');
   });
+
+  it('resolves complete owned Droid Cards from Stage 1 Fast Pass slim 4-band output alone', () => {
+    // Stage 1 Fast Pass sends only: droid_card_name, droid_card_tier_raw, slim WORK top button, and SELL button
+    const fastMouse = parseScannerFrame({
+      ok: true,
+      screenKind: 'droid_card',
+      rois: {
+        droid_card_name: ['MOUSE'],
+        droid_card_tier_raw: ['DEFAULT COMMON'],
+        droid_card_actions: ['C WORK 29/33'],
+        droid_card_sell_btn: ['SELL', '665'],
+      },
+    });
+    expect(fastMouse.modal?.kind).toBe('droid_card');
+    if (fastMouse.modal?.kind === 'droid_card') {
+      expect(fastMouse.modal.droidId).toBe('MOUSE');
+      expect(fastMouse.modal.variant).toBe('BASE');
+      expect(fastMouse.modal.rarity).toBe('COMMON');
+      expect(fastMouse.modal.hasOwnerControls).toBe(true);
+      expect(fastMouse.modal.workUsed).toBe(29);
+      expect(fastMouse.modal.workMax).toBe(33);
+    }
+
+    // Even when glowing tier text misses on Stage 1, cyan sell credits + chips still resolve variant immediately!
+    const fastIg = parseScannerFrame({
+      ok: true,
+      screenKind: 'droid_card',
+      rois: {
+        droid_card_name: ['IG'],
+        droid_card_tier_raw: ['MYTHIC'],
+        droid_card_actions: ['WORK 30/33'],
+        droid_card_sell_btn: ['750.12B', '204'],
+      },
+    });
+    expect(fastIg.modal?.kind).toBe('droid_card');
+    if (fastIg.modal?.kind === 'droid_card') {
+      expect(fastIg.modal.droidId).toBe('IG');
+      expect(fastIg.modal.variant).toBe('GALACTIC');
+      expect(fastIg.modal.hasOwnerControls).toBe(true);
+    }
+  });
 });
+
 
 
 

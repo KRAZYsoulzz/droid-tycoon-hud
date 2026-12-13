@@ -216,15 +216,23 @@ export function useTrackerStore() {
     };
   }, []);
 
-  // Persist changes
+  // Debounced persistence so rapid live scanning never stalls UI/IPC with synchronous JSON writes
   useEffect(() => {
     if (!hydratedFromElectron) return;
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    } catch {
-      // ignore quota errors
-    }
-    window.droidHud?.saveState?.(state);
+    const persistNow = () => {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      } catch {
+        // ignore quota errors
+      }
+      window.droidHud?.saveState?.(state);
+    };
+    const timer = window.setTimeout(persistNow, 300);
+    window.addEventListener('beforeunload', persistNow);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('beforeunload', persistNow);
+    };
   }, [state, hydratedFromElectron]);
 
   const setCycleId = useCallback((cycleId: CycleId) => {

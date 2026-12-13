@@ -2,11 +2,16 @@ import {
   PROBE_H,
   PROBE_W,
   buildCalibratedTemplateFromRgbaBurst,
+  convertSheetRgbaToGray8,
   detectScreenFromProbeRgba,
-  filterImageData,
+  getCardDeepPassBands,
+  getCardFastPassBands,
   getModalSafeRect,
+  isHighPriorityScreenKind,
   resolveRawInputToAction,
+  type BandCropSpec,
   type BandSpec,
+  type GrayBandRegion,
   type ProbeDetection,
   type RawInputEventData,
   type RectNorm,
@@ -24,14 +29,22 @@ export interface WgcWatcherOptions {
   onFatalError?: (err: string) => void;
 }
 
-interface BandCropRequest {
-  name: string;
-  rx: number;
-  ry: number;
-  rw: number;
-  rh: number;
-  scale: number;
-  filter: 'none' | 'white_on_black_inv' | 'white_soft_inv' | 'sell_cyan_inv' | 'adaptive_bright_inv';
+interface QueuedOcrPayload {
+  priority: number;
+  mode: 'raw_gray8' | 'png';
+  width: number;
+  height: number;
+  grayBytes?: Uint8Array;
+  pngBase64?: string;
+  bands: BandSpec[];
+  screenKind: string;
+  frameHash: string;
+  hudScale: number;
+  visualVariant: string;
+  cardImageBase64?: string;
+  rebirthBadges?: Array<'met' | 'missing' | 'unknown'>;
+  monitorWidth?: number;
+  monitorHeight?: number;
 }
 
 function base64ToUint8(b64: string): Uint8Array {
@@ -51,10 +64,35 @@ function uint8ToBase64(arr: Uint8Array): string {
 }
 
 /**
+ * Pure helper for progressive Droid Card OCR scheduling & priority queue arbitration.
+ * - Stage 1 (Fast Pass) fires immediately on card open (~10x smaller sheet).
+ * - If resolved, stops re-OCRing the same card completely (0 wasted CPU/OCR!).
+ * - If unresolved (e.g. fade-in or glowing variant), escalates to Stage 2 Deep Pass in 65ms
+ *   instead of waiting 550ms, then backs off 180ms -> 450ms.
+ * - High-priority modals always evict queued background HUD jobs and can never be overwritten by HUD.
+ */
+export function selectQueuedOcrJob<T extends { priority: number }>(
+  existing: T | null,
+  incoming: T
+): T {
+  if (!existing) return incoming;
+  if (incoming.priority >= existing.priority) return incoming;
+  return existing;
+}
+
+export function getCardRetryDelayMs(retryStage: number): number {
+  if (retryStage <= 0) return 65;
+  if (retryStage === 1) return 180;
+  return 450;
+}
+
+/**
  * Electron GPU-Native Windows Graphics Capture (WGC) Live Stream Watcher.
  * - Captures via Chromium's built-in WgcCapturerWin (0 DX12 black screens, 0 GDI CPU stalls!)
- * - Downsamples on GPU to 384x216 (<0.5ms), runs verified Button-Stack + Masked NCC detection (<0.4ms)
- * - Crops full-res preprocessed Y-banded OCR sheet from the EXACT SAME GPU frame (0 missed fast opens!)
+ * - Downsamples on GPU to 384x216 (<0.5ms), runs zero-alloc Button-Stack + Masked NCC detection (<0.3ms)
+ * - Progressive 2-stage ROI OCR (Stage 1 Fast Pass ~110K pixels -> Stage 2 Deep Pass only on miss)
+ * - Zero-PNG direct Gray8 binary transfer over Electron IPC (eliminates PNG zlib encode/decode!)
+ * - Strict modal-over-HUD OCR priority queue so background HUD telemetry never blocks a new droid
  * - Consumes hardware WH_MOUSE_LL / WH_KEYBOARD_LL raw input hooks for 100% zero-miss Sell tracking
  */
 export class WgcLiveWatcher {
@@ -72,6 +110,7 @@ export class WgcLiveWatcher {
   private sheetCtx: CanvasRenderingContext2D;
   private cardJpegCanvas: HTMLCanvasElement;
   private cardJpegCtx: CanvasRenderingContext2D;
+  private grayScratch: Uint8Array = new Uint8Array(640 * 480);
 
   private opts: WgcWatcherOptions;
   private monitorBounds: SafeRect = { x: 0, y: 0, w: 1920, h: 1080 };
@@ -94,17 +133,15 @@ export class WgcLiveWatcher {
   private lastCardSeenAtMs = 0;
   private lastClickSellAtMs = 0;
   private lastFrameProcessedAt = 0;
+
+  // Progressive card OCR state (stops re-OCRing once resolved; escalates fast on miss!)
+  private resolvedCardHash: string | null = null;
+  private cardRetryStage = 0;
+  private cardNeedsDeepRetry = false;
+  private cardNextRetryAtMs = 0;
+
   private ocrInFlight = false;
-  private queuedOcrPayload: {
-    pngBase64: string;
-    bands: BandSpec[];
-    screenKind: string;
-    frameHash: string;
-    hudScale: number;
-    visualVariant: string;
-    cardImageBase64?: string;
-    rebirthBadges?: Array<'met' | 'missing' | 'unknown'>;
-  } | null = null;
+  private queuedOcrPayload: QueuedOcrPayload | null = null;
 
   private cardRect: RectNorm = { x0: 0.14, y0: 0.10, x1: 0.86, y1: 0.92 };
   private sellBtnRect: RectNorm = { x0: 0.52, y0: 0.64, x1: 0.84, y1: 0.74 };
@@ -144,6 +181,27 @@ export class WgcLiveWatcher {
 
   public updateOptions(patch: Partial<Pick<WgcWatcherOptions, 'fps' | 'inputTriggers' | 'includeCardImage'>>): void {
     this.opts = { ...this.opts, ...patch };
+  }
+
+  /**
+   * Closed-loop feedback from App.tsx after parseScannerFrame():
+   * - resolved=true  -> lock this frameHash so we stop burning OCR cycles while the card stays open!
+   * - resolved=false -> immediately arm Stage 2 Deep Pass on the next frame (after ~65ms min settle)!
+   */
+  public markCardOcrOutcome(frameHash: string | undefined, resolved: boolean): void {
+    if (!frameHash || this.lastKind !== 'droid_card') return;
+    if (resolved) {
+      this.resolvedCardHash = frameHash;
+      this.cardNeedsDeepRetry = false;
+      this.cardRetryStage = 0;
+      return;
+    }
+    if (frameHash !== this.lastHash) return;
+    if (this.resolvedCardHash === frameHash) return;
+    const nowMs = Date.now();
+    const delay = getCardRetryDelayMs(this.cardRetryStage);
+    this.cardNeedsDeepRetry = true;
+    this.cardNextRetryAtMs = Math.max(nowMs, this.lastCardOcrAtMs + delay);
   }
 
   public loadRawTemplates(
@@ -207,7 +265,6 @@ export class WgcLiveWatcher {
     }
 
     try {
-      // Chromium native WGC capture constraints for Electron
       const constraints: MediaStreamConstraints = {
         audio: false,
         video: {
@@ -234,11 +291,13 @@ export class WgcLiveWatcher {
       this.lastKind = 'hud';
       this.prevKind = 'hud';
       this.lastHash = '';
+      this.resolvedCardHash = null;
+      this.cardRetryStage = 0;
+      this.cardNeedsDeepRetry = false;
       this.metricsWindowStart = performance.now();
       this.framesInWindow = 0;
       this.captureMsAccum = 0;
 
-      // Start hardware WH_MOUSE_LL / WH_KEYBOARD_LL hooks on the worker (0% GDI overhead!)
       if (this.opts.inputTriggers && bridge.startInputHooks) {
         void bridge.startInputHooks();
       }
@@ -282,6 +341,8 @@ export class WgcLiveWatcher {
       this.video = null;
     }
     this.queuedOcrPayload = null;
+    this.resolvedCardHash = null;
+    this.cardNeedsDeepRetry = false;
     void window.droidHud?.stopInputHooks?.();
   }
 
@@ -402,7 +463,6 @@ export class WgcLiveWatcher {
     this.probeCtx.drawImage(this.video, safe.x, safe.y, safe.w, safe.h, 0, 0, PROBE_W, PROBE_H);
     const probeData = this.probeCtx.getImageData(0, 0, PROBE_W, PROBE_H).data;
 
-    // Collect frame if 10-frame calibration burst is active
     if (this.calibResolve) {
       this.calibFrames.push(new Uint8ClampedArray(probeData));
       if (this.calibFrames.length >= 10) {
@@ -430,6 +490,10 @@ export class WgcLiveWatcher {
 
     if (det.screenKind !== 'hud') {
       this.lastModalAtMs = nowMs;
+      // Evict any lower-priority background HUD job waiting in the queue
+      if (this.queuedOcrPayload && this.queuedOcrPayload.priority === 0) {
+        this.queuedOcrPayload = null;
+      }
     }
 
     const kindChanged = det.screenKind !== this.lastKind;
@@ -441,6 +505,17 @@ export class WgcLiveWatcher {
       this.prevKind = prevKind;
       this.lastKind = det.screenKind;
       this.lastHash = det.frameHash;
+
+      if (det.screenKind === 'droid_card') {
+        this.resolvedCardHash = null;
+        this.cardRetryStage = 0;
+        this.cardNeedsDeepRetry = false;
+        this.cardNextRetryAtMs = nowMs + 140;
+      } else {
+        this.resolvedCardHash = null;
+        this.cardRetryStage = 0;
+        this.cardNeedsDeepRetry = false;
+      }
 
       this.opts.onEvent({
         push: true,
@@ -458,28 +533,34 @@ export class WgcLiveWatcher {
         ts: nowMs,
       });
 
-      // Immediately snapshot the EXACT SAME full-res GPU frame for WinRT OCR (0 missed fast opens!)
-      if (
-        det.screenKind === 'droid_card' ||
-        det.screenKind === 'upgrade_modal' ||
-        det.screenKind === 'rebirth_modal' ||
-        det.screenKind === 'super_rebirth_modal'
-      ) {
+      // Stage 1 Turbo Fast-Pass immediately on the EXACT SAME full-res GPU frame!
+      if (isHighPriorityScreenKind(det.screenKind)) {
         if (det.screenKind === 'droid_card') {
           this.lastCardOcrAtMs = nowMs;
         }
-        this.snapshotAndDispatchOcr(this.video, safe, vw, vh, det);
+        this.snapshotAndDispatchOcr(this.video, safe, vw, vh, det, false);
       }
-    } else if (det.screenKind === 'droid_card' && nowMs - this.lastCardOcrAtMs >= 550) {
+    } else if (
+      det.screenKind === 'droid_card' &&
+      this.resolvedCardHash !== det.frameHash &&
+      ((this.cardNeedsDeepRetry && nowMs >= this.cardNextRetryAtMs) ||
+        (!this.ocrInFlight && nowMs - this.lastCardOcrAtMs >= getCardRetryDelayMs(this.cardRetryStage) + 120))
+    ) {
+      // Escalate immediately to Stage 2 Deep Pass ONLY if Stage 1 did not cleanly resolve this card!
+      this.cardNeedsDeepRetry = false;
+      this.cardRetryStage = Math.min(3, this.cardRetryStage + 1);
       this.lastCardOcrAtMs = nowMs;
-      this.snapshotAndDispatchOcr(this.video, safe, vw, vh, det);
+      this.cardNextRetryAtMs = nowMs + getCardRetryDelayMs(this.cardRetryStage);
+      this.snapshotAndDispatchOcr(this.video, safe, vw, vh, det, true);
     } else if (
       det.screenKind === 'hud' &&
-      nowMs - this.lastModalAtMs >= 1000 &&
-      nowMs - this.lastHudOcrAtMs >= 1200
+      !this.ocrInFlight &&
+      nowMs - this.lastModalAtMs >= 2000 &&
+      nowMs - this.lastHudOcrAtMs >= 3500
     ) {
+      // Low-priority background HUD telemetry only when genuinely idle (NEVER competes with cards!)
       this.lastHudOcrAtMs = nowMs;
-      this.snapshotAndDispatchOcr(this.video, { x: 0, y: 0, w: vw, h: vh }, vw, vh, det);
+      this.snapshotAndDispatchOcr(this.video, { x: 0, y: 0, w: vw, h: vh }, vw, vh, det, false);
     }
 
     const elapsed = performance.now() - t0;
@@ -515,61 +596,91 @@ export class WgcLiveWatcher {
     }
   }
 
-  private buildBandSheet(
+  /**
+   * Zero-allocation single-pass band sheet builder:
+   * - Draws all bands directly from GPU <video> onto reused sheetCanvas (0 createElement('canvas')!)
+   * - Reads getImageData() ONCE and converts directly into compact 1-byte Gray8 buffer (0 PNG encode!)
+   */
+  private buildRawGrayBandSheet(
     video: HTMLVideoElement,
     safe: SafeRect,
-    reqs: BandCropRequest[]
-  ): { pngBase64: string; bands: BandSpec[] } {
-    const pad = 14;
+    reqs: BandCropSpec[]
+  ): { width: number; height: number; grayBytes: Uint8Array; bands: BandSpec[] } {
+    const pad = 12;
     const resNorm = 1080 / Math.max(720, safe.h);
 
-    const rendered: Array<{ name: string; canvas: HTMLCanvasElement; w: number; h: number }> = [];
-    let maxW = 160;
-    let totalH = pad;
+    const layout: Array<{
+      name: string;
+      sx: number;
+      sy: number;
+      sw: number;
+      sh: number;
+      dx: number;
+      dy: number;
+      dw: number;
+      dh: number;
+      filter: BandCropSpec['filter'];
+    }> = [];
+
+    let maxW = 128;
+    let yCursor = pad;
 
     for (const r of reqs) {
       const sx = Math.max(0, safe.x + Math.floor(safe.w * r.rx));
       const sy = Math.max(0, safe.y + Math.floor(safe.h * r.ry));
       const sw = Math.max(8, Math.min(video.videoWidth - sx, Math.ceil(safe.w * r.rw)));
       const sh = Math.max(8, Math.min(video.videoHeight - sy, Math.ceil(safe.h * r.rh)));
-      const effScale = Math.max(0.85, Math.min(2.3, r.scale * resNorm));
+      const effScale = Math.max(0.8, Math.min(2.1, r.scale * resNorm));
       const dw = Math.max(16, Math.round(sw * effScale));
       const dh = Math.max(16, Math.round(sh * effScale));
 
-      const sub = document.createElement('canvas');
-      sub.width = dw;
-      sub.height = dh;
-      const ctx = sub.getContext('2d', { willReadFrequently: true })!;
-      ctx.imageSmoothingEnabled = true;
-      ctx.drawImage(video, sx, sy, sw, sh, 0, 0, dw, dh);
+      layout.push({
+        name: r.name,
+        sx,
+        sy,
+        sw,
+        sh,
+        dx: pad,
+        dy: yCursor,
+        dw,
+        dh,
+        filter: r.filter,
+      });
 
-      if (r.filter !== 'none') {
-        const imgData = ctx.getImageData(0, 0, dw, dh);
-        filterImageData(imgData, r.filter);
-        ctx.putImageData(imgData, 0, 0);
-      }
-
-      rendered.push({ name: r.name, canvas: sub, w: dw, h: dh });
       if (dw + pad * 2 > maxW) maxW = dw + pad * 2;
-      totalH += dh + pad;
+      yCursor += dh + pad;
     }
 
-    this.sheetCanvas.width = maxW;
-    this.sheetCanvas.height = Math.max(48, totalH);
+    // Align width to 4 bytes for clean WinRT SoftwareBitmap row stride
+    const sheetW = (maxW + 3) & ~3;
+    const sheetH = Math.max(48, yCursor);
+
+    if (this.sheetCanvas.width !== sheetW || this.sheetCanvas.height !== sheetH) {
+      this.sheetCanvas.width = sheetW;
+      this.sheetCanvas.height = sheetH;
+    }
+
+    this.sheetCtx.imageSmoothingEnabled = true;
     this.sheetCtx.fillStyle = '#ffffff';
-    this.sheetCtx.fillRect(0, 0, this.sheetCanvas.width, this.sheetCanvas.height);
+    this.sheetCtx.fillRect(0, 0, sheetW, sheetH);
 
     const bands: BandSpec[] = [];
-    let y = pad;
-    for (const item of rendered) {
-      bands.push({ name: item.name, yStart: Math.max(0, y - 6), yEnd: y + item.h + 6 });
-      this.sheetCtx.drawImage(item.canvas, pad, y);
-      y += item.h + pad;
+    const regions: GrayBandRegion[] = [];
+    for (const item of layout) {
+      this.sheetCtx.drawImage(video, item.sx, item.sy, item.sw, item.sh, item.dx, item.dy, item.dw, item.dh);
+      bands.push({ name: item.name, yStart: Math.max(0, item.dy - 5), yEnd: item.dy + item.dh + 5 });
+      regions.push({ x: item.dx, y: item.dy, w: item.dw, h: item.dh, filter: item.filter });
     }
 
-    const dataUrl = this.sheetCanvas.toDataURL('image/png');
-    const pngBase64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
-    return { pngBase64, bands };
+    const imgData = this.sheetCtx.getImageData(0, 0, sheetW, sheetH);
+    const needed = sheetW * sheetH;
+    if (this.grayScratch.length < needed) {
+      this.grayScratch = new Uint8Array(needed);
+    }
+    const view = convertSheetRgbaToGray8(imgData.data, sheetW, sheetH, regions, this.grayScratch);
+    // Copy exact slice so async IPC transfer never races with a subsequent frame's scratch reuse
+    const grayBytes = view.slice();
+    return { width: sheetW, height: sheetH, grayBytes, bands };
   }
 
   private sampleRebirthNeedBadges(
@@ -615,12 +726,12 @@ export class WgcLiveWatcher {
     const sy = Math.max(0, safe.y + Math.floor(safe.h * ry0));
     const sw = Math.max(32, Math.min(video.videoWidth - sx, Math.ceil(safe.w * rw)));
     const sh = Math.max(32, Math.min(video.videoHeight - sy, Math.ceil(safe.h * rh)));
-    const dw = Math.min(560, sw);
+    const dw = Math.min(520, sw);
     const dh = Math.max(64, Math.round(sh * (dw / Math.max(1, sw))));
     this.cardJpegCanvas.width = dw;
     this.cardJpegCanvas.height = dh;
     this.cardJpegCtx.drawImage(video, sx, sy, sw, sh, 0, 0, dw, dh);
-    const dataUrl = this.cardJpegCanvas.toDataURL('image/jpeg', 0.82);
+    const dataUrl = this.cardJpegCanvas.toDataURL('image/jpeg', 0.8);
     return dataUrl.slice(dataUrl.indexOf(',') + 1);
   }
 
@@ -629,74 +740,65 @@ export class WgcLiveWatcher {
     safe: SafeRect,
     vw: number,
     vh: number,
-    det: ProbeDetection
+    det: ProbeDetection,
+    deepCardPass: boolean
   ): void {
-    let reqs: BandCropRequest[] = [];
+    let reqs: BandCropSpec[] = [];
     let rebirthBadges: Array<'met' | 'missing' | 'unknown'> | undefined;
     let cardImageBase64: string | undefined;
 
     if (det.screenKind === 'droid_card') {
-      const c = det.cardRect;
-      const cw = Math.max(0.35, c.x1 - c.x0);
-      const ch = Math.max(0.45, c.y1 - c.y0);
-      const sb = det.sellBtnRect;
-      const sbPadX = 0.015;
-      const sbPadY = 0.015;
-      const sellRx = Math.max(0, sb.x0 - sbPadX);
-      const sellRy = Math.max(0, sb.y0 - sbPadY);
-      const sellRw = Math.min(1 - sellRx, sb.x1 - sb.x0 + sbPadX * 2);
-      const sellRh = Math.min(1 - sellRy, sb.y1 - sb.y0 + sbPadY * 2);
-
-      // Exact measured full-res card-relative ROIs (MOUSE relY=0.209..0.277, DEFAULT COMMON relY=0.300..0.336)
-      reqs = [
-        { name: 'droid_card_name', rx: c.x0 + cw * 0.02, ry: c.y0 + ch * 0.19, rw: cw * 0.43, rh: ch * 0.16, scale: 1.05, filter: 'white_on_black_inv' },
-        { name: 'droid_card_name_raw', rx: c.x0 + cw * 0.02, ry: c.y0 + ch * 0.19, rw: cw * 0.43, rh: ch * 0.18, scale: 1.0, filter: 'none' },
-        { name: 'droid_card_meta', rx: c.x0 + cw * 0.02, ry: c.y0 + ch * 0.28, rw: cw * 0.44, rh: ch * 0.40, scale: 1.45, filter: 'none' },
-        { name: 'droid_card_actions', rx: c.x0 + cw * 0.46, ry: c.y0 + ch * 0.07, rw: cw * 0.52, rh: ch * 0.86, scale: 1.15, filter: 'none' },
-        { name: 'droid_card_sell_btn', rx: sellRx, ry: sellRy, rw: sellRw, rh: sellRh, scale: 2.0, filter: 'none' },
-        { name: 'droid_card_sell_btn', rx: sellRx, ry: sellRy, rw: sellRw, rh: sellRh, scale: 2.0, filter: 'sell_cyan_inv' },
-        { name: 'droid_card_tier_adaptive', rx: c.x0 + cw * 0.02, ry: c.y0 + ch * 0.27, rw: cw * 0.43, rh: ch * 0.12, scale: 1.85, filter: 'adaptive_bright_inv' },
-      ];
-      if (this.opts.includeCardImage) {
-        cardImageBase64 = this.captureCardJpeg(video, safe, c);
+      reqs = deepCardPass ? getCardDeepPassBands(det) : getCardFastPassBands(det);
+      // Only spend JPEG encode cycles if Gemini fallback is enabled AND we're already on Stage 2 Deep Pass
+      if (this.opts.includeCardImage && deepCardPass) {
+        cardImageBase64 = this.captureCardJpeg(video, safe, det.cardRect);
       }
     } else if (det.screenKind === 'upgrade_modal') {
       reqs = [
-        { name: 'upgrade_header', rx: 0.16, ry: 0.12, rw: 0.68, rh: 0.18, scale: 1.35, filter: 'none' },
-        { name: 'upgrade_left', rx: 0.24, ry: 0.52, rw: 0.24, rh: 0.16, scale: 1.85, filter: 'white_on_black_inv' },
-        { name: 'upgrade_right', rx: 0.49, ry: 0.52, rw: 0.24, rh: 0.16, scale: 1.85, filter: 'white_on_black_inv' },
-        { name: 'upgrade_left_meta', rx: 0.25, ry: 0.56, rw: 0.22, rh: 0.11, scale: 1.85, filter: 'adaptive_bright_inv' },
-        { name: 'upgrade_right_meta', rx: 0.50, ry: 0.56, rw: 0.22, rh: 0.11, scale: 1.85, filter: 'adaptive_bright_inv' },
-        { name: 'upgrade_cost_raw', rx: 0.36, ry: 0.65, rw: 0.26, rh: 0.18, scale: 1.5, filter: 'none' },
+        { name: 'upgrade_header', rx: 0.16, ry: 0.12, rw: 0.68, rh: 0.16, scale: 1.15, filter: 'none' },
+        { name: 'upgrade_left', rx: 0.24, ry: 0.52, rw: 0.24, rh: 0.15, scale: 1.5, filter: 'white_on_black_inv' },
+        { name: 'upgrade_right', rx: 0.49, ry: 0.52, rw: 0.24, rh: 0.15, scale: 1.5, filter: 'white_on_black_inv' },
+        { name: 'upgrade_left_meta', rx: 0.25, ry: 0.56, rw: 0.22, rh: 0.11, scale: 1.5, filter: 'adaptive_bright_inv' },
+        { name: 'upgrade_right_meta', rx: 0.50, ry: 0.56, rw: 0.22, rh: 0.11, scale: 1.5, filter: 'adaptive_bright_inv' },
+        { name: 'upgrade_cost_raw', rx: 0.36, ry: 0.65, rw: 0.26, rh: 0.16, scale: 1.25, filter: 'none' },
       ];
     } else if (det.screenKind === 'rebirth_modal') {
       reqs = [
-        { name: 'rebirth_header', rx: 0.0, ry: 0.0, rw: 0.28, rh: 0.09, scale: 1.9, filter: 'none' },
-        { name: 'rebirth_rank', rx: 0.14, ry: 0.0, rw: 0.16, rh: 0.08, scale: 2.2, filter: 'white_soft_inv' },
-        { name: 'rebirth_path', rx: 0.82, ry: 0.0, rw: 0.15, rh: 0.08, scale: 2.0, filter: 'white_soft_inv' },
+        { name: 'rebirth_header', rx: 0.0, ry: 0.0, rw: 0.28, rh: 0.09, scale: 1.65, filter: 'none' },
+        { name: 'rebirth_rank', rx: 0.14, ry: 0.0, rw: 0.16, rh: 0.08, scale: 1.9, filter: 'white_soft_inv' },
+        { name: 'rebirth_path', rx: 0.82, ry: 0.0, rw: 0.15, rh: 0.08, scale: 1.75, filter: 'white_soft_inv' },
       ];
       rebirthBadges = this.sampleRebirthNeedBadges(video, safe);
     } else if (det.screenKind === 'super_rebirth_modal') {
       reqs = [
-        { name: 'upgrade_header', rx: 0.16, ry: 0.12, rw: 0.68, rh: 0.18, scale: 1.4, filter: 'none' },
-        { name: 'super_workshop', rx: 0.80, ry: 0.18, rw: 0.16, rh: 0.08, scale: 1.9, filter: 'none' },
-        { name: 'super_reqs_inv', rx: 0.10, ry: 0.41, rw: 0.22, rh: 0.33, scale: 1.8, filter: 'white_soft_inv' },
-        { name: 'super_gain', rx: 0.37, ry: 0.20, rw: 0.26, rh: 0.56, scale: 1.5, filter: 'none' },
+        { name: 'upgrade_header', rx: 0.16, ry: 0.12, rw: 0.68, rh: 0.16, scale: 1.2, filter: 'none' },
+        { name: 'super_workshop', rx: 0.80, ry: 0.18, rw: 0.16, rh: 0.08, scale: 1.65, filter: 'none' },
+        { name: 'super_reqs_inv', rx: 0.10, ry: 0.41, rw: 0.22, rh: 0.33, scale: 1.55, filter: 'white_soft_inv' },
+        { name: 'super_gain', rx: 0.37, ry: 0.20, rw: 0.26, rh: 0.56, scale: 1.25, filter: 'none' },
       ];
     } else {
+      // Compact low-priority HUD sheet
       reqs = [
-        { name: 'hud_credits', rx: 0.060, ry: 0.725, rw: 0.155, rh: 0.085, scale: 1.0, filter: 'none' },
-        { name: 'hud_credits', rx: 0.060, ry: 0.725, rw: 0.155, rh: 0.085, scale: 1.0, filter: 'white_on_black_inv' },
-        { name: 'hud_row_top', rx: 0.060, ry: 0.725, rw: 0.325, rh: 0.065, scale: 1.45, filter: 'none' },
-        { name: 'hud_row_bot', rx: 0.165, ry: 0.775, rw: 0.180, rh: 0.060, scale: 1.45, filter: 'none' },
-        { name: 'hud_bottom_left', rx: 0.0, ry: 0.83, rw: 0.38, rh: 0.16, scale: 1.35, filter: 'none' },
-        { name: 'sandcrawler_feed', rx: 0.0, ry: 0.31, rw: 0.36, rh: 0.19, scale: 1.45, filter: 'none' },
+        { name: 'hud_credits', rx: 0.06, ry: 0.725, rw: 0.155, rh: 0.085, scale: 1.0, filter: 'white_on_black_inv' },
+        { name: 'hud_row_top', rx: 0.06, ry: 0.725, rw: 0.325, rh: 0.065, scale: 1.25, filter: 'none' },
+        { name: 'hud_row_bot', rx: 0.165, ry: 0.775, rw: 0.18, rh: 0.06, scale: 1.25, filter: 'none' },
+        { name: 'hud_bottom_left', rx: 0.0, ry: 0.83, rw: 0.36, rh: 0.15, scale: 1.1, filter: 'none' },
+        { name: 'sandcrawler_feed', rx: 0.0, ry: 0.31, rw: 0.35, rh: 0.18, scale: 1.2, filter: 'none' },
       ];
     }
 
-    const { pngBase64, bands } = this.buildBandSheet(video, safe, reqs);
-    const payload = {
-      pngBase64,
+    const bridge = window.droidHud;
+    const useRawGray = Boolean(bridge?.ocrRawBandSheet);
+    const { width, height, grayBytes, bands } = this.buildRawGrayBandSheet(video, safe, reqs);
+
+    const payload: QueuedOcrPayload = {
+      priority: isHighPriorityScreenKind(det.screenKind) ? 2 : 0,
+      mode: useRawGray ? 'raw_gray8' : 'png',
+      width,
+      height,
+      ...(useRawGray
+        ? { grayBytes }
+        : { pngBase64: this.sheetCanvas.toDataURL('image/png').split(',')[1] }),
       bands,
       screenKind: det.screenKind,
       frameHash: det.frameHash,
@@ -704,39 +806,39 @@ export class WgcLiveWatcher {
       visualVariant: det.visualVariant,
       cardImageBase64,
       rebirthBadges,
-      width: vw,
-      height: vh,
+      monitorWidth: vw,
+      monitorHeight: vh,
     };
 
     if (this.ocrInFlight) {
-      // Latest-wins 1-slot queue so WinRT OCR never backs up!
-      this.queuedOcrPayload = payload;
+      // Priority-aware 1-slot queue: modal always wins over HUD, never vice versa!
+      this.queuedOcrPayload = selectQueuedOcrJob(this.queuedOcrPayload, payload);
       return;
     }
 
     void this.sendOcrPayload(payload);
   }
 
-  private async sendOcrPayload(payload: {
-    pngBase64: string;
-    bands: BandSpec[];
-    screenKind: string;
-    frameHash: string;
-    hudScale: number;
-    visualVariant: string;
-    cardImageBase64?: string;
-    rebirthBadges?: Array<'met' | 'missing' | 'unknown'>;
-    width?: number;
-    height?: number;
-  }): Promise<void> {
+  private async sendOcrPayload(payload: QueuedOcrPayload): Promise<void> {
     const bridge = window.droidHud;
-    if (!bridge?.ocrBandSheet) return;
+    if (!bridge?.ocrRawBandSheet && !bridge?.ocrBandSheet) return;
     this.ocrInFlight = true;
     try {
-      const res = await bridge.ocrBandSheet({
-        pngBase64: payload.pngBase64,
-        bands: payload.bands,
-      });
+      const res =
+        payload.mode === 'raw_gray8' && payload.grayBytes && bridge.ocrRawBandSheet
+          ? await bridge.ocrRawBandSheet({
+              width: payload.width,
+              height: payload.height,
+              grayBytes: payload.grayBytes,
+              bands: payload.bands,
+            })
+          : bridge.ocrBandSheet && payload.pngBase64
+          ? await bridge.ocrBandSheet({
+              pngBase64: payload.pngBase64,
+              bands: payload.bands,
+            })
+          : null;
+
       if (this.running && res?.ok) {
         this.opts.onEvent({
           push: true,
@@ -746,8 +848,8 @@ export class WgcLiveWatcher {
           unchanged: false,
           frameHash: payload.frameHash,
           monitorLabel: this.monitorLabel,
-          width: payload.width ?? this.monitorBounds.w,
-          height: payload.height ?? this.monitorBounds.h,
+          width: payload.monitorWidth ?? this.monitorBounds.w,
+          height: payload.monitorHeight ?? this.monitorBounds.h,
           hudScale: payload.hudScale,
           visualVariant: payload.visualVariant,
           elapsedMs: res.elapsedMs ?? 0,

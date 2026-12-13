@@ -6,11 +6,16 @@ import {
   PROBE_H,
   PROBE_W,
   buildCalibratedTemplateFromRgbaBurst,
+  convertSheetRgbaToGray8,
   detectScreenFromProbeRgba,
+  getCardDeepPassBands,
+  getCardFastPassBands,
+  isHighPriorityScreenKind,
   matchCalibratedAnchorRgba,
   resolveRawInputToAction,
   type LiveInputContext,
 } from '../frameDetector';
+import { getCardRetryDelayMs, selectQueuedOcrJob } from '../wgcWatcher';
 
 interface DecodedPng {
   width: number;
@@ -341,5 +346,126 @@ describe('frameDetector — real-screenshot ground truth & sell pipeline', () =>
       { ...pausedPostCardCtx, screenKind: 'sell_modal' }
     );
     expect(escCancel?.action).toBe('cancel_sell');
+  });
+
+  it('localizes topBtnRect and builds a slim Stage 1 Fast Pass band sheet (<35% pixel area of Deep Pass)', () => {
+    for (const sc of [
+      { w: 2560, h: 1440, scale: 1.0 },
+      { w: 1920, h: 1080, scale: 0.75 },
+    ]) {
+      const { probe } = renderMonitorProbe(realShot, sc.w, sc.h, sc.scale);
+      const det = detectScreenFromProbeRgba(probe);
+
+      expect(det.screenKind).toBe('droid_card');
+      expect(det.topBtnRect.x0).toBeGreaterThan(0.48);
+      expect(det.topBtnRect.y1).toBeLessThan(det.sellBtnRect.y0);
+
+      const fastBands = getCardFastPassBands(det);
+      const deepBands = getCardDeepPassBands(det);
+      expect(fastBands.map((b) => b.name)).toEqual([
+        'droid_card_name',
+        'droid_card_tier_raw',
+        'droid_card_actions',
+        'droid_card_sell_btn',
+      ]);
+
+      const calcArea = (bands: typeof fastBands) =>
+        bands.reduce((acc, b) => acc + b.rw * sc.w * b.scale * (b.rh * sc.h * b.scale), 0);
+      expect(calcArea(fastBands)).toBeLessThan(calcArea(deepBands) * 0.35);
+    }
+  });
+
+  it('converts composite RGBA band sheets directly to Gray8 across all filter modes with white padding', () => {
+    const w = 16;
+    const h = 24;
+    const rgba = new Uint8Array(w * h * 4);
+
+    const setPx = (x: number, y: number, r: number, g: number, b: number) => {
+      const i = (y * w + x) * 4;
+      rgba[i] = r;
+      rgba[i + 1] = g;
+      rgba[i + 2] = b;
+      rgba[i + 3] = 255;
+    };
+
+    // Band 0 (y=0..4): white_on_black_inv -> pure white pixel becomes 0 (ink), dark bg becomes 255
+    for (let y = 0; y < 4; y++) {
+      for (let x = 0; x < w; x++) setPx(x, y, 12, 18, 20);
+    }
+    setPx(3, 1, 248, 250, 246);
+
+    // Band 1 (y=6..10): sell_cyan_inv -> cyan text becomes 0 (ink), gold button bg becomes 255
+    for (let y = 6; y < 10; y++) {
+      for (let x = 0; x < w; x++) setPx(x, y, 238, 185, 16);
+    }
+    setPx(5, 8, 60, 232, 240);
+
+    // Band 2 (y=12..16): none -> BT.601 luma
+    for (let y = 12; y < 16; y++) {
+      for (let x = 0; x < w; x++) setPx(x, y, 100, 100, 100);
+    }
+
+    // Band 3 (y=18..22): adaptive_bright_inv -> bright text on dim glow becomes 0, dim glow stays 255
+    for (let y = 18; y < 22; y++) {
+      for (let x = 0; x < w; x++) setPx(x, y, 50, 90, 70);
+    }
+    setPx(8, 20, 235, 245, 240);
+
+    const scratch = new Uint8Array(w * h);
+    const out = convertSheetRgbaToGray8(
+      rgba,
+      w,
+      h,
+      [
+        { x: 0, y: 0, w, h: 4, filter: 'white_on_black_inv' },
+        { x: 0, y: 6, w, h: 4, filter: 'sell_cyan_inv' },
+        { x: 0, y: 12, w, h: 4, filter: 'none' },
+        { x: 0, y: 18, w, h: 4, filter: 'adaptive_bright_inv' },
+      ],
+      scratch
+    );
+
+    // Zero-allocation reuse check
+    expect(out.buffer).toBe(scratch.buffer);
+    // White padding rows between bands
+    expect(out[5 * w + 2]).toBe(255);
+    expect(out[11 * w + 2]).toBe(255);
+    // Band 0: white ink -> 0, dark bg -> 255
+    expect(out[1 * w + 3]).toBe(0);
+    expect(out[1 * w + 4]).toBe(255);
+    // Band 1: cyan text -> 0, gold button -> 255
+    expect(out[8 * w + 5]).toBe(0);
+    expect(out[8 * w + 6]).toBe(255);
+    // Band 2: luma (~100)
+    expect(out[14 * w + 4]).toBeGreaterThanOrEqual(98);
+    expect(out[14 * w + 4]).toBeLessThanOrEqual(101);
+    // Band 3: bright peak on dim glow -> 0, dim glow -> 255
+    expect(out[20 * w + 8]).toBe(0);
+    expect(out[20 * w + 1]).toBe(255);
+  });
+
+  it('enforces modal-over-HUD OCR priority queue and fast 65ms -> 180ms -> 450ms card retry escalation', () => {
+    expect(isHighPriorityScreenKind('droid_card')).toBe(true);
+    expect(isHighPriorityScreenKind('upgrade_modal')).toBe(true);
+    expect(isHighPriorityScreenKind('rebirth_modal')).toBe(true);
+    expect(isHighPriorityScreenKind('super_rebirth_modal')).toBe(true);
+    expect(isHighPriorityScreenKind('sell_modal')).toBe(false);
+    expect(isHighPriorityScreenKind('hud')).toBe(false);
+
+    const hudJob = { priority: 0, id: 'hud-1' };
+    const cardJob = { priority: 2, id: 'card-1' };
+    const cardJob2 = { priority: 2, id: 'card-2' };
+
+    // Modal immediately evicts queued HUD job
+    expect(selectQueuedOcrJob(hudJob, cardJob)).toBe(cardJob);
+    // HUD job NEVER overwrites queued modal job
+    expect(selectQueuedOcrJob(cardJob, hudJob)).toBe(cardJob);
+    // Newer modal job replaces older modal job (drop stale frames)
+    expect(selectQueuedOcrJob(cardJob, cardJob2)).toBe(cardJob2);
+
+    // Progressive retry schedule
+    expect(getCardRetryDelayMs(0)).toBe(65);
+    expect(getCardRetryDelayMs(1)).toBe(180);
+    expect(getCardRetryDelayMs(2)).toBe(450);
   });
 });

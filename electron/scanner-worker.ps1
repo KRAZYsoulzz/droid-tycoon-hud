@@ -57,6 +57,16 @@ public sealed class CalibratedAnchor {
     public double Threshold;
 }
 
+public sealed class RawOcrRequest {
+    public int Rid;
+    public int Width;
+    public int Height;
+    public byte[] GrayBytes;
+    public string[] BandNames;
+    public int[] BandYStart;
+    public int[] BandYEnd;
+}
+
 public sealed class ProbeDetection {
     public string ScreenKind;
     public string FrameHash;
@@ -70,6 +80,10 @@ public sealed class ProbeDetection {
     public double CardY0;
     public double CardX1;
     public double CardY1;
+    public double TopBtnX0;
+    public double TopBtnY0;
+    public double TopBtnX1;
+    public double TopBtnY1;
     public double SellBtnX0;
     public double SellBtnY0;
     public double SellBtnX1;
@@ -189,6 +203,17 @@ public static class FastOcrHelper {
         IntPtr hdc, IntPtr hbmp, uint uStartScan, uint cScanLines,
         [Out] byte[] lpvBits, ref BITMAPINFO lpbi, uint uUsage);
 
+    [DllImport("gdi32.dll")]
+    private static extern IntPtr CreateDIBSection(
+        IntPtr hdc, ref BITMAPINFO pbmi, uint iUsage,
+        out IntPtr ppvBits, IntPtr hSection, uint dwOffset);
+
+    private static readonly object _probeGdiLock = new object();
+    private static IntPtr _probeMemDc = IntPtr.Zero;
+    private static IntPtr _probeDib = IntPtr.Zero;
+    private static IntPtr _probeOldObj = IntPtr.Zero;
+    private static IntPtr _probeBits = IntPtr.Zero;
+
     public static void EnsureDpiAware() {
         try {
             if (!SetProcessDpiAwarenessContext(new IntPtr(-4))) {
@@ -210,35 +235,157 @@ public static class FastOcrHelper {
     }
 
     public static bool CaptureProbeRect(int srcX, int srcY, int srcW, int srcH, byte[] destBgr24) {
-        IntPtr screenDc = GetDC(IntPtr.Zero);
-        if (screenDc == IntPtr.Zero) return false;
-        IntPtr memDc = IntPtr.Zero;
-        IntPtr hBmp = IntPtr.Zero;
-        IntPtr oldObj = IntPtr.Zero;
-        try {
-            memDc = CreateCompatibleDC(screenDc);
-            hBmp = CreateCompatibleBitmap(screenDc, PROBE_W, PROBE_H);
-            oldObj = SelectObject(memDc, hBmp);
-            SetStretchBltMode(memDc, COLORONCOLOR);
-            bool ok = StretchBlt(memDc, 0, 0, PROBE_W, PROBE_H, screenDc, srcX, srcY, srcW, srcH, SRCCOPY);
-            if (!ok) return false;
-
-            BITMAPINFO bmi = new BITMAPINFO();
-            bmi.bmiHeader.biSize = (uint)Marshal.SizeOf(typeof(BITMAPINFOHEADER));
-            bmi.bmiHeader.biWidth = PROBE_W;
-            bmi.bmiHeader.biHeight = -PROBE_H; // top-down
-            bmi.bmiHeader.biPlanes = 1;
-            bmi.bmiHeader.biBitCount = 24;
-            bmi.bmiHeader.biCompression = 0; // BI_RGB
-
-            int rows = GetDIBits(memDc, hBmp, 0, (uint)PROBE_H, destBgr24, ref bmi, DIB_RGB_COLORS);
-            return rows > 0;
-        } finally {
-            if (oldObj != IntPtr.Zero && memDc != IntPtr.Zero) SelectObject(memDc, oldObj);
-            if (hBmp != IntPtr.Zero) DeleteObject(hBmp);
-            if (memDc != IntPtr.Zero) DeleteDC(memDc);
-            ReleaseDC(IntPtr.Zero, screenDc);
+        lock (_probeGdiLock) {
+            IntPtr screenDc = GetDC(IntPtr.Zero);
+            if (screenDc == IntPtr.Zero) return false;
+            try {
+                if (_probeMemDc == IntPtr.Zero || _probeDib == IntPtr.Zero || _probeBits == IntPtr.Zero) {
+                    _probeMemDc = CreateCompatibleDC(screenDc);
+                    BITMAPINFO bmi = new BITMAPINFO();
+                    bmi.bmiHeader.biSize = (uint)Marshal.SizeOf(typeof(BITMAPINFOHEADER));
+                    bmi.bmiHeader.biWidth = PROBE_W;
+                    bmi.bmiHeader.biHeight = -PROBE_H; // top-down
+                    bmi.bmiHeader.biPlanes = 1;
+                    bmi.bmiHeader.biBitCount = 24;
+                    bmi.bmiHeader.biCompression = 0; // BI_RGB
+                    _probeDib = CreateDIBSection(_probeMemDc, ref bmi, DIB_RGB_COLORS, out _probeBits, IntPtr.Zero, 0);
+                    if (_probeDib == IntPtr.Zero || _probeBits == IntPtr.Zero) {
+                        if (_probeMemDc != IntPtr.Zero) { DeleteDC(_probeMemDc); _probeMemDc = IntPtr.Zero; }
+                        return false;
+                    }
+                    _probeOldObj = SelectObject(_probeMemDc, _probeDib);
+                    SetStretchBltMode(_probeMemDc, COLORONCOLOR);
+                }
+                bool ok = StretchBlt(_probeMemDc, 0, 0, PROBE_W, PROBE_H, screenDc, srcX, srcY, srcW, srcH, SRCCOPY);
+                if (!ok) return false;
+                Marshal.Copy(_probeBits, destBgr24, 0, PROBE_W * PROBE_H * 3);
+                return true;
+            } finally {
+                ReleaseDC(IntPtr.Zero, screenDc);
+            }
         }
+    }
+
+    public static RawOcrRequest ParseRawGrayOcrLine(string line) {
+        // Format: RAWOCR|<rid>|<w>|<h>|<name:y0:y1;...>|<gray8Base64>
+        int p1 = line.IndexOf('|');
+        if (p1 < 0) return null;
+        int p2 = line.IndexOf('|', p1 + 1);
+        int p3 = p2 > 0 ? line.IndexOf('|', p2 + 1) : -1;
+        int p4 = p3 > 0 ? line.IndexOf('|', p3 + 1) : -1;
+        int p5 = p4 > 0 ? line.IndexOf('|', p4 + 1) : -1;
+        if (p5 < 0) return null;
+
+        var req = new RawOcrRequest();
+        req.Rid = int.Parse(line.Substring(p1 + 1, p2 - p1 - 1), CultureInfo.InvariantCulture);
+        req.Width = int.Parse(line.Substring(p2 + 1, p3 - p2 - 1), CultureInfo.InvariantCulture);
+        req.Height = int.Parse(line.Substring(p3 + 1, p4 - p3 - 1), CultureInfo.InvariantCulture);
+
+        string bandSpec = line.Substring(p4 + 1, p5 - p4 - 1);
+        string[] parts = bandSpec.Length > 0 ? bandSpec.Split(';') : new string[0];
+        var names = new List<string>(parts.Length);
+        var yStarts = new List<int>(parts.Length);
+        var yEnds = new List<int>(parts.Length);
+        for (int i = 0; i < parts.Length; i++) {
+            string part = parts[i];
+            if (string.IsNullOrEmpty(part)) continue;
+            int c1 = part.IndexOf(':');
+            int c2 = c1 > 0 ? part.IndexOf(':', c1 + 1) : -1;
+            if (c2 < 0) continue;
+            names.Add(part.Substring(0, c1));
+            yStarts.Add(int.Parse(part.Substring(c1 + 1, c2 - c1 - 1), CultureInfo.InvariantCulture));
+            yEnds.Add(int.Parse(part.Substring(c2 + 1), CultureInfo.InvariantCulture));
+        }
+        req.BandNames = names.ToArray();
+        req.BandYStart = yStarts.ToArray();
+        req.BandYEnd = yEnds.ToArray();
+        req.GrayBytes = Convert.FromBase64String(line.Substring(p5 + 1));
+        return req;
+    }
+
+    public static byte[] Gray8ToBgra32(byte[] gray) {
+        int n = gray.Length;
+        byte[] bgra = new byte[n * 4];
+        for (int i = 0, j = 0; i < n; i++, j += 4) {
+            byte v = gray[i];
+            bgra[j] = v;
+            bgra[j + 1] = v;
+            bgra[j + 2] = v;
+            bgra[j + 3] = 255;
+        }
+        return bgra;
+    }
+
+    public static string BuildOcrReplyJson(
+        int rid, long elapsedMs,
+        string[] bandNames, int[] bandYStart, int[] bandYEnd,
+        string[] lineTexts, double[] lineMidYs)
+    {
+        var buckets = new Dictionary<string, List<string>>(bandNames.Length);
+        var uniqueOrder = new List<string>(bandNames.Length);
+        for (int i = 0; i < bandNames.Length; i++) {
+            string bn = bandNames[i];
+            if (!buckets.ContainsKey(bn)) {
+                buckets[bn] = new List<string>(4);
+                uniqueOrder.Add(bn);
+            }
+        }
+
+        int lineCount = lineTexts != null ? lineTexts.Length : 0;
+        for (int li = 0; li < lineCount; li++) {
+            string raw = lineTexts[li];
+            if (string.IsNullOrEmpty(raw)) continue;
+            var cleanSb = new StringBuilder(raw.Length);
+            for (int ci = 0; ci < raw.Length; ci++) {
+                char c = raw[ci];
+                cleanSb.Append(c < 32 ? ' ' : c);
+            }
+            string txt = cleanSb.ToString().Trim();
+            if (txt.Length == 0) continue;
+
+            double midY = lineMidYs[li];
+            string assigned = null;
+            for (int bi = 0; bi < bandNames.Length; bi++) {
+                if (midY >= bandYStart[bi] && midY <= bandYEnd[bi]) {
+                    assigned = bandNames[bi];
+                    break;
+                }
+            }
+            if (assigned == null && bandNames.Length > 0) {
+                double bestDist = double.MaxValue;
+                for (int bi = 0; bi < bandNames.Length; bi++) {
+                    double bandMid = (bandYStart[bi] + bandYEnd[bi]) * 0.5;
+                    double dist = Math.Abs(midY - bandMid);
+                    if (dist < bestDist) {
+                        bestDist = dist;
+                        assigned = bandNames[bi];
+                    }
+                }
+            }
+            if (assigned != null) {
+                buckets[assigned].Add(txt);
+            }
+        }
+
+        var sb = new StringBuilder(256);
+        sb.Append("{\"ok\":true,\"_rid\":");
+        sb.Append(rid);
+        sb.Append(",\"elapsedMs\":");
+        sb.Append(elapsedMs);
+        sb.Append(",\"rois\":{");
+        for (int i = 0; i < uniqueOrder.Count; i++) {
+            if (i > 0) sb.Append(',');
+            string bn = uniqueOrder[i];
+            sb.Append('"').Append(EscapeJson(bn)).Append("\":[");
+            var list = buckets[bn];
+            for (int j = 0; j < list.Count; j++) {
+                if (j > 0) sb.Append(',');
+                sb.Append('"').Append(EscapeJson(list[j])).Append('"');
+            }
+            sb.Append(']');
+        }
+        sb.Append("}}");
+        return sb.ToString();
     }
 
     public static Bitmap CaptureRegionBitBlt(int srcX, int srcY, int srcW, int srcH) {
@@ -422,6 +569,7 @@ public static class FastOcrHelper {
         det.VisualVariant = "";
         det.VisualRarity = "";
         det.CardX0 = 0.14; det.CardY0 = 0.10; det.CardX1 = 0.86; det.CardY1 = 0.92;
+        det.TopBtnX0 = 0.52; det.TopBtnY0 = 0.17; det.TopBtnX1 = 0.84; det.TopBtnY1 = 0.25;
         det.SellBtnX0 = 0.52; det.SellBtnY0 = 0.64; det.SellBtnX1 = 0.84; det.SellBtnY1 = 0.74;
         det.CloseBtnX0 = 0.54; det.CloseBtnY0 = 0.76; det.CloseBtnX1 = 0.82; det.CloseBtnY1 = 0.86;
         det.SellConfirmX0 = 0.44; det.SellConfirmY0 = 0.56; det.SellConfirmX1 = 0.76; det.SellConfirmY1 = 0.82;
@@ -609,6 +757,10 @@ public static class FastOcrHelper {
 
             det.CardX0 = estCardX0; det.CardY0 = estCardY0;
             det.CardX1 = estCardX1; det.CardY1 = estCardY1;
+            det.TopBtnX0 = Math.Max(0.0, (double)topBar[2] / PROBE_W);
+            det.TopBtnY0 = Math.Max(0.0, (double)topBar[0] / PROBE_H);
+            det.TopBtnX1 = Math.Min(1.0, (double)topBar[3] / PROBE_W);
+            det.TopBtnY1 = Math.Min(1.0, (double)topBar[1] / PROBE_H);
             det.SellBtnX0 = Math.Max(0.0, (double)sellBar[2] / PROBE_W);
             det.SellBtnY0 = Math.Max(0.0, (double)sellBar[0] / PROBE_H);
             det.SellBtnX1 = Math.Min(1.0, (double)sellBar[3] / PROBE_W);
@@ -871,7 +1023,38 @@ public static class FastOcrHelper {
         return bs;
     }
 
-    // Builds 1-call Y-banded Droid Card sheet using DYNAMIC card bounding box (works at 1080p, 1440p, 4K, ANY HUD scale!)
+    // Stage 1 Turbo Fast-Pass Droid Card sheet (~10x fewer pixels than full 7-band sheet!)
+    public static BandSheet BuildDroidCardFastBandSheet(Bitmap src, int[] safeRect, ProbeDetection det) {
+        double cx0 = det != null ? det.CardX0 : 0.14;
+        double cy0 = det != null ? det.CardY0 : 0.10;
+        double cw  = det != null ? Math.Max(0.35, det.CardX1 - det.CardX0) : 0.72;
+        double ch  = det != null ? Math.Max(0.45, det.CardY1 - det.CardY0) : 0.82;
+
+        double topRx = det != null && det.TopBtnX1 > det.TopBtnX0 + 0.05 ? Math.Max(0.0, det.TopBtnX0 - 0.01) : (cx0 + cw * 0.50);
+        double topRy = det != null && det.TopBtnY1 > det.TopBtnY0 + 0.02 ? Math.Max(0.0, det.TopBtnY0 - 0.01) : (cy0 + ch * 0.08);
+        double topRw = det != null && det.TopBtnX1 > det.TopBtnX0 + 0.05 ? Math.Min(1.0 - topRx, Math.Max(0.18, (det.TopBtnX1 - det.TopBtnX0) + 0.02)) : (cw * 0.46);
+        double topRh = det != null && det.TopBtnY1 > det.TopBtnY0 + 0.02 ? Math.Min(1.0 - topRy, Math.Max(0.055, (det.TopBtnY1 - det.TopBtnY0) + 0.02)) : (ch * 0.10);
+
+        double sellRx = det != null && det.SellBtnX1 > det.SellBtnX0 + 0.05 ? Math.Max(0.0, det.SellBtnX0 - 0.012) : (cx0 + cw * 0.50);
+        double sellRy = det != null && det.SellBtnY1 > det.SellBtnY0 + 0.02 ? Math.Max(0.0, det.SellBtnY0 - 0.012) : (cy0 + ch * 0.65);
+        double sellRw = det != null && det.SellBtnX1 > det.SellBtnX0 + 0.05 ? Math.Min(1.0 - sellRx, Math.Max(0.18, (det.SellBtnX1 - det.SellBtnX0) + 0.024)) : (cw * 0.46);
+        double sellRh = det != null && det.SellBtnY1 > det.SellBtnY0 + 0.02 ? Math.Min(1.0 - sellRy, Math.Max(0.055, (det.SellBtnY1 - det.SellBtnY0) + 0.024)) : (ch * 0.12);
+
+        var cNameInv = CropSub(src, safeRect, cx0 + cw * 0.02, cy0 + ch * 0.185, cw * 0.43, ch * 0.12, 0.95, "white_on_black_inv");
+        var cTierRaw = CropSub(src, safeRect, cx0 + cw * 0.02, cy0 + ch * 0.285, cw * 0.43, ch * 0.085, 1.15, "none");
+        var cTopAct  = CropSub(src, safeRect, topRx, topRy, topRw, topRh, 1.0, "none");
+        var cSellRaw = CropSub(src, safeRect, sellRx, sellRy, sellRw, sellRh, 1.45, "none");
+        try {
+            return ComposeBandSheet(
+                new string[] { "droid_card_name", "droid_card_tier_raw", "droid_card_actions", "droid_card_sell_btn" },
+                new Bitmap[] { cNameInv, cTierRaw, cTopAct, cSellRaw }
+            );
+        } finally {
+            cNameInv.Dispose(); cTierRaw.Dispose(); cTopAct.Dispose(); cSellRaw.Dispose();
+        }
+    }
+
+    // Builds Stage 2 deep Y-banded Droid Card sheet using DYNAMIC card bounding box (works at 1080p, 1440p, 4K, ANY HUD scale!)
     public static BandSheet BuildDroidCardBandSheet(Bitmap src, int[] safeRect, ProbeDetection det, bool includeAdaptive) {
         double cx0 = det != null ? det.CardX0 : 0.14;
         double cy0 = det != null ? det.CardY0 : 0.10;
@@ -883,29 +1066,27 @@ public static class FastOcrHelper {
         double sellRw = det != null && det.SellBtnX1 > det.SellBtnX0 + 0.05 ? Math.Min(1.0 - sellRx, (det.SellBtnX1 - det.SellBtnX0) + 0.03) : (cw * 0.46);
         double sellRh = det != null && det.SellBtnY1 > det.SellBtnY0 + 0.02 ? Math.Min(1.0 - sellRy, (det.SellBtnY1 - det.SellBtnY0) + 0.03) : (ch * 0.15);
 
-        // Card-relative ROIs calibrated directly to measured full-res Droid Card geometry
-        var cNameInv = CropSub(src, safeRect, cx0 + cw * 0.02, cy0 + ch * 0.17, cw * 0.43, ch * 0.18, 1.75, "white_on_black_inv");
-        var cNameRaw = CropSub(src, safeRect, cx0 + cw * 0.02, cy0 + ch * 0.17, cw * 0.43, ch * 0.20, 1.45, "none");
-        var cMeta    = CropSub(src, safeRect, cx0 + cw * 0.02, cy0 + ch * 0.28, cw * 0.44, ch * 0.40, 1.45, "none");
-        var cAct     = CropSub(src, safeRect, cx0 + cw * 0.46, cy0 + ch * 0.07, cw * 0.52, ch * 0.86, 1.15, "none");
-        var cSellRaw = CropSub(src, safeRect, sellRx, sellRy, sellRw, sellRh, 2.0, "none");
-        var cSellCyn = CropSub(src, safeRect, sellRx, sellRy, sellRw, sellRh, 2.0, "sell_cyan_inv");
+        var cNameInv = CropSub(src, safeRect, cx0 + cw * 0.02, cy0 + ch * 0.18, cw * 0.43, ch * 0.16, 1.05, "white_on_black_inv");
+        var cNameRaw = CropSub(src, safeRect, cx0 + cw * 0.02, cy0 + ch * 0.18, cw * 0.43, ch * 0.18, 1.0, "none");
+        var cMeta    = CropSub(src, safeRect, cx0 + cw * 0.02, cy0 + ch * 0.28, cw * 0.44, ch * 0.39, 1.25, "none");
+        var cAct     = CropSub(src, safeRect, cx0 + cw * 0.46, cy0 + ch * 0.07, cw * 0.52, ch * 0.86, 0.95, "none");
+        var cSellCyn = CropSub(src, safeRect, sellRx, sellRy, sellRw, sellRh, 1.85, "sell_cyan_inv");
         Bitmap cAdap = includeAdaptive
-            ? CropSub(src, safeRect, cx0 + cw * 0.02, cy0 + ch * 0.27, cw * 0.43, ch * 0.12, 1.85, "adaptive_bright_inv")
+            ? CropSub(src, safeRect, cx0 + cw * 0.02, cy0 + ch * 0.27, cw * 0.43, ch * 0.115, 1.65, "adaptive_bright_inv")
             : null;
         try {
             if (cAdap != null) {
                 return ComposeBandSheet(
-                    new string[] { "droid_card_name", "droid_card_name_raw", "droid_card_meta", "droid_card_actions", "droid_card_sell_btn", "droid_card_sell_btn", "droid_card_tier_adaptive" },
-                    new Bitmap[] { cNameInv, cNameRaw, cMeta, cAct, cSellRaw, cSellCyn, cAdap }
+                    new string[] { "droid_card_name", "droid_card_name_raw", "droid_card_meta", "droid_card_actions", "droid_card_sell_btn", "droid_card_tier_adaptive" },
+                    new Bitmap[] { cNameInv, cNameRaw, cMeta, cAct, cSellCyn, cAdap }
                 );
             }
             return ComposeBandSheet(
-                new string[] { "droid_card_name", "droid_card_name_raw", "droid_card_meta", "droid_card_actions", "droid_card_sell_btn", "droid_card_sell_btn" },
-                new Bitmap[] { cNameInv, cNameRaw, cMeta, cAct, cSellRaw, cSellCyn }
+                new string[] { "droid_card_name", "droid_card_name_raw", "droid_card_meta", "droid_card_actions", "droid_card_sell_btn" },
+                new Bitmap[] { cNameInv, cNameRaw, cMeta, cAct, cSellCyn }
             );
         } finally {
-            cNameInv.Dispose(); cNameRaw.Dispose(); cMeta.Dispose(); cAct.Dispose(); cSellRaw.Dispose(); cSellCyn.Dispose();
+            cNameInv.Dispose(); cNameRaw.Dispose(); cMeta.Dispose(); cAct.Dispose(); cSellCyn.Dispose();
             if (cAdap != null) cAdap.Dispose();
         }
     }
@@ -1355,6 +1536,11 @@ public static class NativeStreamWatcher {
 
     // Latest-wins 1-slot OCR job queue
     private static OcrJob _pendingOcrJob = null;
+    private static volatile bool _forceDeepCardOnce = false;
+
+    public static void RequestDeepCardOcr() {
+        _forceDeepCardOnce = true;
+    }
 
     // Live state tracked by Thread 1 (also read by NativeInputHook dispatcher!)
     private static string _lastKind = "hud";
@@ -1774,31 +1960,34 @@ public static class NativeStreamWatcher {
                 bool kindChanged = (det.ScreenKind != _lastKind);
                 bool cardHashChanged = (det.ScreenKind == "droid_card" && det.FrameHash != _lastHash);
                 bool rbHashChanged = (det.ScreenKind == "rebirth_modal" && det.FrameHash != _lastHash);
+                bool deepEscalation = (det.ScreenKind == "droid_card" && _forceDeepCardOnce);
+                if (deepEscalation) _forceDeepCardOnce = false;
 
-                if (kindChanged || cardHashChanged || rbHashChanged) {
+                if (kindChanged || cardHashChanged || rbHashChanged || deepEscalation) {
                     string prevKind = _lastKind;
                     _prevKind = prevKind;
                     _lastKind = det.ScreenKind;
                     _lastHash = det.FrameHash;
 
-                    string transJson = string.Format(
-                        CultureInfo.InvariantCulture,
-                        "{{\"push\":true,\"event\":\"modal_transition\",\"screenKind\":\"{0}\",\"prevKind\":\"{1}\",\"frameHash\":\"{2}\",\"hudScale\":{3:0.00},\"visualVariant\":\"{4}\",\"confidence\":{5:0.00},\"usedTemplate\":{6},\"monitorLabel\":\"{7}\",\"width\":{8},\"height\":{9},\"ts\":{10}}}",
-                        FastOcrHelper.EscapeJson(det.ScreenKind),
-                        FastOcrHelper.EscapeJson(prevKind),
-                        FastOcrHelper.EscapeJson(det.FrameHash),
-                        det.HudScale,
-                        FastOcrHelper.EscapeJson(det.VisualVariant),
-                        det.Confidence,
-                        det.UsedTemplate ? "true" : "false",
-                        FastOcrHelper.EscapeJson(monLabel),
-                        monW, monH, nowMs
-                    );
-                    EmitLine(transJson);
+                    if (kindChanged || cardHashChanged || rbHashChanged) {
+                        string transJson = string.Format(
+                            CultureInfo.InvariantCulture,
+                            "{{\"push\":true,\"event\":\"modal_transition\",\"screenKind\":\"{0}\",\"prevKind\":\"{1}\",\"frameHash\":\"{2}\",\"hudScale\":{3:0.00},\"visualVariant\":\"{4}\",\"confidence\":{5:0.00},\"usedTemplate\":{6},\"monitorLabel\":\"{7}\",\"width\":{8},\"height\":{9},\"ts\":{10}}}",
+                            FastOcrHelper.EscapeJson(det.ScreenKind),
+                            FastOcrHelper.EscapeJson(prevKind),
+                            FastOcrHelper.EscapeJson(det.FrameHash),
+                            det.HudScale,
+                            FastOcrHelper.EscapeJson(det.VisualVariant),
+                            det.Confidence,
+                            det.UsedTemplate ? "true" : "false",
+                            FastOcrHelper.EscapeJson(monLabel),
+                            monW, monH, nowMs
+                        );
+                        EmitLine(transJson);
+                    }
 
                     // Enqueue high-res ROI-only OCR job on Thread 2 (NEVER blocks Thread 1!)
                     if (det.ScreenKind == "droid_card") {
-                        // Capture ONLY the localized Droid Card region via 1:1 BitBlt (~2-4ms!)
                         int capX = sx + Math.Max(0, (int)Math.Floor(sw * Math.Max(0.0, det.CardX0 - 0.02)));
                         int capY = sy + Math.Max(0, (int)Math.Floor(sh * Math.Max(0.0, det.CardY0 - 0.02)));
                         int capW = Math.Min(monX + monW - capX, (int)Math.Ceiling(sw * Math.Min(1.0, (det.CardX1 - det.CardX0) + 0.04)));
@@ -1814,11 +2003,18 @@ public static class NativeStreamWatcher {
                             localDet.CardY0 = (det.CardY0 - ryOff) / relH;
                             localDet.CardX1 = (det.CardX1 - rxOff) / relW;
                             localDet.CardY1 = (det.CardY1 - ryOff) / relH;
+                            localDet.TopBtnX0 = Math.Max(0.0, (det.TopBtnX0 - rxOff) / relW);
+                            localDet.TopBtnY0 = Math.Max(0.0, (det.TopBtnY0 - ryOff) / relH);
+                            localDet.TopBtnX1 = Math.Min(1.0, (det.TopBtnX1 - rxOff) / relW);
+                            localDet.TopBtnY1 = Math.Min(1.0, (det.TopBtnY1 - ryOff) / relH);
                             localDet.SellBtnX0 = Math.Max(0.0, (det.SellBtnX0 - rxOff) / relW);
                             localDet.SellBtnY0 = Math.Max(0.0, (det.SellBtnY0 - ryOff) / relH);
                             localDet.SellBtnX1 = Math.Min(1.0, (det.SellBtnX1 - rxOff) / relW);
                             localDet.SellBtnY1 = Math.Min(1.0, (det.SellBtnY1 - ryOff) / relH);
-                            var sheet = FastOcrHelper.BuildDroidCardBandSheet(cardRegion, localSafe, localDet, true);
+                            // Stage 1 Turbo Fast-Pass first (~10x fewer pixels); Stage 2 Deep Pass only on escalation!
+                            var sheet = deepEscalation
+                                ? FastOcrHelper.BuildDroidCardBandSheet(cardRegion, localSafe, localDet, true)
+                                : FastOcrHelper.BuildDroidCardFastBandSheet(cardRegion, localSafe, localDet);
                             var job = new OcrJob();
                             job.ScreenKind = "droid_card";
                             job.FrameHash = det.FrameHash;
@@ -1830,7 +2026,7 @@ public static class NativeStreamWatcher {
                             job.VisualRarity = det.VisualRarity;
                             job.EnqueuedTicks = Stopwatch.GetTimestamp();
                             job.Sheet = sheet;
-                            if (incImg) {
+                            if (incImg && deepEscalation) {
                                 job.CardImageBase64 = FastOcrHelper.CaptureCardJpegBase64(cardRegion, localSafe, localDet);
                             }
                             EnqueueOcrJob(job);
@@ -1922,6 +2118,125 @@ $ocrHelperScript = {
     $script:ocrEngine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
     if (-not $script:ocrEngine) {
         $script:ocrEngine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage([Windows.Globalization.Language]::new('en-US'))
+    }
+    $script:useDirectGray8 = $true
+
+    # Pre-warm WinRT OcrEngine DLLs & language model at boot so the very first droid card has 0ms cold-start!
+    if ($null -ne $script:ocrEngine) {
+        $warmBmp = $null
+        try {
+            $warmBytes = New-Object byte[] 256
+            $warmBuf = [Windows.Security.Cryptography.CryptographicBuffer]::CreateFromByteArray($warmBytes)
+            $warmBmp = [Windows.Graphics.Imaging.SoftwareBitmap]::CreateCopyFromBuffer(
+                $warmBuf,
+                [Windows.Graphics.Imaging.BitmapPixelFormat]::Gray8,
+                16,
+                16,
+                [Windows.Graphics.Imaging.BitmapAlphaMode]::Ignore
+            )
+            $tWarm = $script:asTaskOcr.Invoke($null, @($script:ocrEngine.RecognizeAsync($warmBmp)))
+            $tWarm.Wait(-1) | Out-Null
+        } catch {
+            $script:useDirectGray8 = $false
+            try {
+                if ($null -ne $warmBmp) { $warmBmp.Dispose(); $warmBmp = $null }
+                $warmBgra = [FastOcrHelper]::Gray8ToBgra32((New-Object byte[] 256))
+                $warmBuf2 = [Windows.Security.Cryptography.CryptographicBuffer]::CreateFromByteArray($warmBgra)
+                $warmBmp = [Windows.Graphics.Imaging.SoftwareBitmap]::CreateCopyFromBuffer(
+                    $warmBuf2,
+                    [Windows.Graphics.Imaging.BitmapPixelFormat]::Bgra8,
+                    16,
+                    16,
+                    [Windows.Graphics.Imaging.BitmapAlphaMode]::Premultiplied
+                )
+                $tWarm2 = $script:asTaskOcr.Invoke($null, @($script:ocrEngine.RecognizeAsync($warmBmp)))
+                $tWarm2.Wait(-1) | Out-Null
+            } catch { }
+        } finally {
+            if ($null -ne $warmBmp) { $warmBmp.Dispose() }
+        }
+    }
+
+    function Invoke-OcrRawGray8Json {
+        param([RawOcrRequest]$Req)
+        $sw = [System.Diagnostics.Stopwatch]::StartNew()
+        $swBmp = $null
+        try {
+            if ($null -ne $script:ocrEngine -and $Req.Width -gt 0 -and $Req.Height -gt 0) {
+                if ($script:useDirectGray8) {
+                    try {
+                        $ibuf = [Windows.Security.Cryptography.CryptographicBuffer]::CreateFromByteArray($Req.GrayBytes)
+                        $swBmp = [Windows.Graphics.Imaging.SoftwareBitmap]::CreateCopyFromBuffer(
+                            $ibuf,
+                            [Windows.Graphics.Imaging.BitmapPixelFormat]::Gray8,
+                            $Req.Width,
+                            $Req.Height,
+                            [Windows.Graphics.Imaging.BitmapAlphaMode]::Ignore
+                        )
+                    } catch {
+                        $script:useDirectGray8 = $false
+                        $swBmp = $null
+                    }
+                }
+                if ($null -eq $swBmp) {
+                    $bgra = [FastOcrHelper]::Gray8ToBgra32($Req.GrayBytes)
+                    $ibuf2 = [Windows.Security.Cryptography.CryptographicBuffer]::CreateFromByteArray($bgra)
+                    $swBmp = [Windows.Graphics.Imaging.SoftwareBitmap]::CreateCopyFromBuffer(
+                        $ibuf2,
+                        [Windows.Graphics.Imaging.BitmapPixelFormat]::Bgra8,
+                        $Req.Width,
+                        $Req.Height,
+                        [Windows.Graphics.Imaging.BitmapAlphaMode]::Premultiplied
+                    )
+                }
+
+                $t3 = $script:asTaskOcr.Invoke($null, @($script:ocrEngine.RecognizeAsync($swBmp)))
+                $t3.Wait(-1) | Out-Null
+                $ocrRes = $t3.Result
+                $lines = $ocrRes.Lines
+                $cnt = $lines.Count
+                $texts = New-Object string[] $cnt
+                $midYs = New-Object double[] $cnt
+                for ($li = 0; $li -lt $cnt; $li++) {
+                    $ln = $lines[$li]
+                    $texts[$li] = $ln.Text
+                    $words = $ln.Words
+                    $wc = $words.Count
+                    if ($wc -gt 0) {
+                        [double]$sumY = 0.0
+                        for ($wi = 0; $wi -lt $wc; $wi++) {
+                            $rect = $words[$wi].BoundingRect
+                            $sumY += ([double]$rect.Y + ([double]$rect.Height * 0.5))
+                        }
+                        $midYs[$li] = $sumY / [double]$wc
+                    } else {
+                        $midYs[$li] = 0.0
+                    }
+                }
+                $sw.Stop()
+                return [FastOcrHelper]::BuildOcrReplyJson(
+                    $Req.Rid,
+                    $sw.ElapsedMilliseconds,
+                    $Req.BandNames,
+                    $Req.BandYStart,
+                    $Req.BandYEnd,
+                    $texts,
+                    $midYs
+                )
+            }
+            $sw.Stop()
+            return [FastOcrHelper]::BuildOcrReplyJson(
+                $Req.Rid,
+                $sw.ElapsedMilliseconds,
+                $Req.BandNames,
+                $Req.BandYStart,
+                $Req.BandYEnd,
+                (New-Object string[] 0),
+                (New-Object double[] 0)
+            )
+        } finally {
+            if ($null -ne $swBmp) { $swBmp.Dispose() }
+        }
     }
 
     function Invoke-OcrBandSheet {
@@ -2240,11 +2555,41 @@ try {
         $trimmed = $line.Trim()
         if (-not $trimmed) { continue }
 
+        # Ultra-fast wire path: bypass ConvertFrom-Json & ConvertTo-Json completely for raw Gray8 OCR!
+        if ($trimmed.StartsWith('RAWOCR|')) {
+            try {
+                $rawReq = [FastOcrHelper]::ParseRawGrayOcrLine($trimmed)
+                if ($null -eq $rawReq) {
+                    [NativeStreamWatcher]::EmitLine('{"ok":false,"error":"Malformed RAWOCR frame"}')
+                } else {
+                    $replyJson = Invoke-OcrRawGray8Json -Req $rawReq
+                    [NativeStreamWatcher]::EmitLine($replyJson)
+                }
+            } catch {
+                $errMsg = [FastOcrHelper]::EscapeJson($_.Exception.Message)
+                [NativeStreamWatcher]::EmitLine("{`"ok`":false,`"error`":`"$errMsg`"}")
+            }
+            continue
+        }
+
+        $rid = -1
         try {
             $req = $trimmed | ConvertFrom-Json
+            if ($null -ne $req._rid) { $rid = [int]$req._rid }
             if ($req.cmd -eq 'exit') { break }
 
-            if ($req.cmd -eq 'start_stream') {
+            if ($req.cmd -eq 'ping') {
+                $reply = @{ ok = $true; warm = $true }
+                if ($rid -ge 0) { $reply['_rid'] = $rid }
+                [NativeStreamWatcher]::EmitLine(($reply | ConvertTo-Json -Compress))
+            }
+            elseif ($req.cmd -eq 'retry_card_deep') {
+                [NativeStreamWatcher]::RequestDeepCardOcr()
+                $reply = @{ ok = $true }
+                if ($rid -ge 0) { $reply['_rid'] = $rid }
+                [NativeStreamWatcher]::EmitLine(($reply | ConvertTo-Json -Compress))
+            }
+            elseif ($req.cmd -eq 'start_stream') {
                 $monIdx = if ($null -ne $req.monitorIndex) { [int]$req.monitorIndex } else { 0 }
                 $b = Resolve-MonitorBounds -MonitorIndex $monIdx -Bounds $req.bounds
                 $fps = if ($null -ne $req.fps) { [int]$req.fps } else { 30 }
@@ -2253,11 +2598,14 @@ try {
                 $label = if ($req.monitorLabel) { [string]$req.monitorLabel } else { "Display $($monIdx + 1) ($($b.w)x$($b.h))" }
                 [NativeStreamWatcher]::StartOrUpdateStream($b.x, $b.y, $b.w, $b.h, $label, $fps, $triggers, $incImg)
                 $reply = @{ ok = $true; streaming = ($fps -gt 0); fps = $fps; width = $b.w; height = $b.h }
+                if ($rid -ge 0) { $reply['_rid'] = $rid }
                 [NativeStreamWatcher]::EmitLine(($reply | ConvertTo-Json -Compress))
             }
             elseif ($req.cmd -eq 'stop_stream') {
                 [NativeStreamWatcher]::StopStream()
-                [NativeStreamWatcher]::EmitLine((@{ ok = $true; streaming = $false } | ConvertTo-Json -Compress))
+                $reply = @{ ok = $true; streaming = $false }
+                if ($rid -ge 0) { $reply['_rid'] = $rid }
+                [NativeStreamWatcher]::EmitLine(($reply | ConvertTo-Json -Compress))
             }
             elseif ($req.cmd -eq 'load_templates') {
                 [NativeStreamWatcher]::ClearTemplates()
@@ -2275,7 +2623,9 @@ try {
                         }
                     }
                 }
-                [NativeStreamWatcher]::EmitLine((@{ ok = $true; loaded = $loaded } | ConvertTo-Json -Compress))
+                $reply = @{ ok = $true; loaded = $loaded }
+                if ($rid -ge 0) { $reply['_rid'] = $rid }
+                [NativeStreamWatcher]::EmitLine(($reply | ConvertTo-Json -Compress))
             }
             elseif ($req.cmd -eq 'calibrate_anchor') {
                 $anchor = if ($req.anchor) { [string]$req.anchor } else { 'droid_card' }
@@ -2297,19 +2647,26 @@ try {
                         threshold = $tpl.Threshold
                     }
                 }
+                if ($rid -ge 0) { $reply['_rid'] = $rid }
                 [NativeStreamWatcher]::EmitLine(($reply | ConvertTo-Json -Compress -Depth 5))
             }
             elseif ($req.cmd -eq 'reset_calibration') {
                 [NativeStreamWatcher]::ClearTemplates()
-                [NativeStreamWatcher]::EmitLine((@{ ok = $true } | ConvertTo-Json -Compress))
+                $reply = @{ ok = $true }
+                if ($rid -ge 0) { $reply['_rid'] = $rid }
+                [NativeStreamWatcher]::EmitLine(($reply | ConvertTo-Json -Compress))
             }
             elseif ($req.cmd -eq 'start_input_hooks') {
                 [NativeInputHook]::Start($true)
-                [NativeStreamWatcher]::EmitLine((@{ ok = $true; hooks = $true } | ConvertTo-Json -Compress))
+                $reply = @{ ok = $true; hooks = $true }
+                if ($rid -ge 0) { $reply['_rid'] = $rid }
+                [NativeStreamWatcher]::EmitLine(($reply | ConvertTo-Json -Compress))
             }
             elseif ($req.cmd -eq 'stop_input_hooks') {
                 [NativeInputHook]::Stop()
-                [NativeStreamWatcher]::EmitLine((@{ ok = $true; hooks = $false } | ConvertTo-Json -Compress))
+                $reply = @{ ok = $true; hooks = $false }
+                if ($rid -ge 0) { $reply['_rid'] = $rid }
+                [NativeStreamWatcher]::EmitLine(($reply | ConvertTo-Json -Compress))
             }
             elseif ($req.cmd -eq 'ocr_band_sheet') {
                 $sw = [System.Diagnostics.Stopwatch]::StartNew()
@@ -2320,17 +2677,21 @@ try {
                     elapsedMs = $sw.ElapsedMilliseconds
                     rois = $rois
                 }
+                if ($rid -ge 0) { $reply['_rid'] = $rid }
                 [NativeStreamWatcher]::EmitLine(($reply | ConvertTo-Json -Compress -Depth 6))
             }
             elseif ($req.cmd -eq 'scan_file') {
                 if (-not (Test-Path $req.path)) {
-                    [NativeStreamWatcher]::EmitLine((@{ ok = $false; error = "File not found: $($req.path)" } | ConvertTo-Json -Compress))
+                    $errReply = @{ ok = $false; error = "File not found: $($req.path)" }
+                    if ($rid -ge 0) { $errReply['_rid'] = $rid }
+                    [NativeStreamWatcher]::EmitLine(($errReply | ConvertTo-Json -Compress))
                     continue
                 }
                 $bmp = [System.Drawing.Bitmap]::FromFile($req.path)
                 try {
                     $forceCard = [bool]($req.forceCardCheck)
                     $out = Analyze-StaticBitmap -Bitmap $bmp -ForceCardCheck $forceCard
+                    if ($rid -ge 0) { $out['_rid'] = $rid }
                     [NativeStreamWatcher]::EmitLine(($out | ConvertTo-Json -Compress -Depth 6))
                 } finally {
                     $bmp.Dispose()
@@ -2345,16 +2706,21 @@ try {
                     $incImg = [bool]($req.includeCardImage)
                     $skipHud = [bool]($req.skipHudOcr)
                     $out = Analyze-StaticBitmap -Bitmap $bmp -ForceCardCheck $forceCard -IncludeCardImage $incImg -SkipHudOcr $skipHud
+                    if ($rid -ge 0) { $out['_rid'] = $rid }
                     [NativeStreamWatcher]::EmitLine(($out | ConvertTo-Json -Compress -Depth 6))
                 } finally {
                     $bmp.Dispose()
                 }
             }
             else {
-                [NativeStreamWatcher]::EmitLine((@{ ok = $false; error = "Unknown cmd: $($req.cmd)" } | ConvertTo-Json -Compress))
+                $errReply = @{ ok = $false; error = "Unknown cmd: $($req.cmd)" }
+                if ($rid -ge 0) { $errReply['_rid'] = $rid }
+                [NativeStreamWatcher]::EmitLine(($errReply | ConvertTo-Json -Compress))
             }
         } catch {
-            [NativeStreamWatcher]::EmitLine((@{ ok = $false; error = $_.Exception.Message; stack = $_.ScriptStackTrace } | ConvertTo-Json -Compress))
+            $errReply = @{ ok = $false; error = $_.Exception.Message; stack = $_.ScriptStackTrace }
+            if ($rid -ge 0) { $errReply['_rid'] = $rid }
+            [NativeStreamWatcher]::EmitLine(($errReply | ConvertTo-Json -Compress))
         }
     }
 } finally {

@@ -514,12 +514,11 @@ export const CompactHud: React.FC<CompactHudProps> = ({
                 const isMet = slot.status === 'MET';
                 const isUpgrade = slot.status === 'UPGRADE_OWNED';
                 const vStyle = VARIANT_STYLES[slot.requiredTier];
+                const ownedStyle = slot.matchedOwned ? VARIANT_STYLES[slot.matchedOwned.variant] : null;
                 const hint = isMet
                   ? slot.fulfilledViaShortcut
                     ? `Via ${slot.fulfilledViaShortcut}`
                     : 'Ready'
-                  : isUpgrade && slot.matchedOwned
-                  ? `From ${VARIANT_STYLES[slot.matchedOwned.variant].label}`
                   : 'Needed';
 
                 return (
@@ -529,8 +528,8 @@ export const CompactHud: React.FC<CompactHudProps> = ({
                     title={
                       isMet
                         ? 'Click to unmark owned'
-                        : isUpgrade
-                        ? 'Click to mark upgraded'
+                        : isUpgrade && ownedStyle
+                        ? `Have ${ownedStyle.label} → Upgrade to ${vStyle.label}`
                         : 'Click to mark owned'
                     }
                     onClick={() => onFulfillRebirthReq(slot.droid, slot.requiredTier)}
@@ -548,17 +547,31 @@ export const CompactHud: React.FC<CompactHudProps> = ({
                         <span className="font-display truncate text-[11px] font-bold text-white">
                           {slot.droid}
                         </span>
-                        {isMet && <Check className="h-3 w-3 shrink-0 text-emerald-400" />}
+                        {isMet ? (
+                          <Check className="h-3 w-3 shrink-0 text-emerald-400" />
+                        ) : isUpgrade ? (
+                          <ArrowUp className="h-3 w-3 shrink-0 text-amber-300" />
+                        ) : null}
                       </div>
                       <div className="mt-1 flex items-center justify-between gap-1 text-[10px]">
-                        <span className={`font-semibold ${vStyle.text}`}>{vStyle.label}</span>
-                        <span
-                          className={`truncate font-semibold ${
-                            isMet ? 'text-emerald-300' : isUpgrade ? 'text-amber-200' : 'text-zinc-500'
-                          }`}
-                        >
-                          {hint}
-                        </span>
+                        {isUpgrade && ownedStyle ? (
+                          <span className="flex items-center gap-1 truncate font-semibold">
+                            <span className={ownedStyle.text}>{ownedStyle.label}</span>
+                            <span className="text-zinc-500" aria-hidden="true">→</span>
+                            <span className={vStyle.text}>{vStyle.label}</span>
+                          </span>
+                        ) : (
+                          <>
+                            <span className={`font-semibold ${vStyle.text}`}>{vStyle.label}</span>
+                            <span
+                              className={`truncate font-semibold ${
+                                isMet ? 'text-emerald-300' : 'text-zinc-500'
+                              }`}
+                            >
+                              {hint}
+                            </span>
+                          </>
+                        )}
                       </div>
                     </div>
                   </button>
@@ -694,6 +707,7 @@ export const CompactHud: React.FC<CompactHudProps> = ({
             .slice(0, 35)
             .map((need) => {
               const meta = GAME_DATA.droids[need.droidId];
+              const isUpgradeNeed = need.status === 'NEEDS_UPGRADE' && Boolean(need.bestOwnedVariant);
               return (
                 <div
                   key={need.droidId}
@@ -705,30 +719,52 @@ export const CompactHud: React.FC<CompactHudProps> = ({
                         {need.droidId}
                       </span>
                       {meta && <RarityBadge rarity={meta.rarity} />}
-                    </div>
-                    <div className="mt-1 flex items-center gap-1.5 text-[11px] text-zinc-400">
-                      <span className="font-mono-tabular font-semibold text-amber-300">
-                        Rebirth {need.firstNeededRb}
+                      <span className="font-mono-tabular text-[11px] font-semibold text-amber-300">
+                        RB {need.firstNeededRb}
                       </span>
-                      {need.forFusionOf.length > 0 && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span className="truncate text-fuchsia-300">
-                            Fuse to {need.forFusionOf.join(', ')}
-                          </span>
-                        </>
-                      )}
                     </div>
+                    {isUpgradeNeed && need.bestOwnedVariant ? (
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]">
+                        <span className="text-zinc-500">Have</span>
+                        <VariantBadge variant={need.bestOwnedVariant} />
+                        <span className="text-zinc-500" aria-hidden="true">→</span>
+                        <span className="text-zinc-500">Need</span>
+                        <VariantBadge variant={need.maxRequiredVariant} />
+                      </div>
+                    ) : (
+                      need.forFusionOf.length > 0 && (
+                        <div className="mt-1 truncate text-[11px] text-fuchsia-300">
+                          Fuse to {need.forFusionOf.join(', ')}
+                        </div>
+                      )
+                    )}
+                    {isUpgradeNeed && need.forFusionOf.length > 0 && (
+                      <div className="mt-0.5 truncate text-[11px] text-fuchsia-300">
+                        Fuse to {need.forFusionOf.join(', ')}
+                      </div>
+                    )}
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
-                    <VariantBadge variant={need.maxRequiredVariant} />
+                    {!isUpgradeNeed && <VariantBadge variant={need.maxRequiredVariant} />}
                     <button
                       type="button"
                       onClick={() => onFulfillRebirthReq(need.droidId, need.maxRequiredVariant)}
-                      title="Mark owned / upgrade"
-                      className="rounded-md border border-white/[0.10] bg-[#151923] p-1 text-zinc-300 hover:border-amber-400/60 hover:text-amber-300"
+                      title={
+                        isUpgradeNeed && need.bestOwnedVariant
+                          ? `Upgrade ${VARIANT_STYLES[need.bestOwnedVariant].label} → ${VARIANT_STYLES[need.maxRequiredVariant].label}`
+                          : 'Mark owned'
+                      }
+                      className={`rounded-md border p-1 transition-colors ${
+                        isUpgradeNeed
+                          ? 'border-amber-400/40 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20'
+                          : 'border-white/[0.10] bg-[#151923] text-zinc-300 hover:border-amber-400/60 hover:text-amber-300'
+                      }`}
                     >
-                      <Plus className="h-3.5 w-3.5" />
+                      {need.status === 'NEEDS_UPGRADE' ? (
+                        <ArrowUp className="h-3.5 w-3.5" />
+                      ) : (
+                        <Plus className="h-3.5 w-3.5" />
+                      )}
                     </button>
                   </div>
                 </div>
@@ -748,6 +784,10 @@ export const CompactHud: React.FC<CompactHudProps> = ({
             const nextVar = getNextVariant(item.variant);
             const isSell = verdict?.kind === 'SAFE_TO_SELL';
             const isUpgrade = verdict?.kind === 'KEEP_UPGRADE';
+            const needsHigher = Boolean(
+              verdict?.targetVariant &&
+                (VARIANT_RANK[verdict.targetVariant] ?? 1) > (VARIANT_RANK[item.variant] ?? 1)
+            );
 
             return (
               <div
@@ -774,6 +814,19 @@ export const CompactHud: React.FC<CompactHudProps> = ({
                       {item.location}
                     </span>
                   </div>
+                  {needsHigher && verdict?.targetVariant && (
+                    <div className="mt-0.5 flex items-center gap-1 text-[11px]">
+                      <span className="text-zinc-500">Have</span>
+                      <span className={`font-semibold ${VARIANT_STYLES[item.variant].text}`}>
+                        {VARIANT_STYLES[item.variant].label}
+                      </span>
+                      <span className="text-zinc-600" aria-hidden="true">→</span>
+                      <span className="text-zinc-500">Need</span>
+                      <span className={`font-semibold ${VARIANT_STYLES[verdict.targetVariant].text}`}>
+                        {VARIANT_STYLES[verdict.targetVariant].label}
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 <div className="flex items-center gap-1 shrink-0">

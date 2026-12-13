@@ -306,14 +306,17 @@ export function evaluateInventory(
       if (directNeed && !directReserved && !shortcutSatisfied.has(droidId)) {
         directReserved = true;
 
+        const haveLabel = VARIANT_STYLES[item.variant].label;
+
         if (directNeed.isCurrentRb && directNeed.currentRbTier) {
           const curRank = variantRank(directNeed.currentRbTier);
+          const curNeedLabel = VARIANT_STYLES[directNeed.currentRbTier].label;
           if (itemRank < curRank) {
             verdicts[item.uid] = {
               uid: item.uid,
               kind: 'KEEP_UPGRADE',
-              headline: `Upgrade to ${VARIANT_STYLES[directNeed.currentRbTier].label}`,
-              detail: `Needed at ${VARIANT_STYLES[directNeed.currentRbTier].label} for RB ${currentRebirth + 1} (Next!)`,
+              headline: `RB ${currentRebirth + 1} · Need ${curNeedLabel}`,
+              detail: `Have ${haveLabel} → Need ${curNeedLabel} for Rebirth ${currentRebirth + 1}`,
               targetRb: currentRebirth + 1,
               targetVariant: directNeed.currentRbTier,
               estimatedChips: chips,
@@ -322,11 +325,12 @@ export function evaluateInventory(
             continue;
           }
           if (itemRank < directNeed.maxRank) {
+            const maxNeedLabel = VARIANT_STYLES[directNeed.maxTier].label;
             verdicts[item.uid] = {
               uid: item.uid,
               kind: 'KEEP_CURRENT_RB',
-              headline: `Rebirth ${currentRebirth + 1} · Upgrade to ${VARIANT_STYLES[directNeed.maxTier].label}`,
-              detail: `Ready for RB ${currentRebirth + 1}; keep & upgrade to ${VARIANT_STYLES[directNeed.maxTier].label} for RB ${directNeed.maxTierRb}`,
+              headline: `RB ${currentRebirth + 1} ok · Need ${maxNeedLabel} (RB ${directNeed.maxTierRb})`,
+              detail: `Have ${haveLabel} (ready for RB ${currentRebirth + 1}) → Need ${maxNeedLabel} for RB ${directNeed.maxTierRb}`,
               targetRb: directNeed.maxTierRb,
               targetVariant: directNeed.maxTier,
               estimatedChips: chips,
@@ -348,11 +352,12 @@ export function evaluateInventory(
 
         // Not in current RB, but needed in a future RB
         if (itemRank < directNeed.maxRank) {
+          const maxNeedLabel = VARIANT_STYLES[directNeed.maxTier].label;
           verdicts[item.uid] = {
             uid: item.uid,
             kind: 'KEEP_UPGRADE',
-            headline: `Keep · Upgrade to ${VARIANT_STYLES[directNeed.maxTier].label}`,
-            detail: `RB ${directNeed.firstRb} needs ${VARIANT_STYLES[directNeed.maxTier].label} (max RB ${directNeed.maxTierRb}) — do NOT sell`,
+            headline: `RB ${directNeed.maxTierRb} · Need ${maxNeedLabel}`,
+            detail: `Have ${haveLabel} → Need ${maxNeedLabel} for RB ${directNeed.maxTierRb} (first needed RB ${directNeed.firstRb})`,
             targetRb: directNeed.maxTierRb,
             targetVariant: directNeed.maxTier,
             estimatedChips: chips,
@@ -377,16 +382,18 @@ export function evaluateInventory(
       // Priority 2: Fusion ingredient protection
       if (fusionReservedCount < fusionSlotsNeeded && primaryFusionInfo) {
         fusionReservedCount += 1;
+        const haveLabel = VARIANT_STYLES[item.variant].label;
         const needLabel = VARIANT_STYLES[primaryFusionInfo.targetTier].label;
-        const upgradeNote =
-          itemRank < primaryFusionInfo.targetRank
-            ? ` (upgrade to ${needLabel} before fusing)`
-            : '';
+        const needsUp = itemRank < primaryFusionInfo.targetRank;
         verdicts[item.uid] = {
           uid: item.uid,
           kind: 'KEEP_FUSION',
-          headline: `Fuse to ${primaryFusionInfo.fusionTarget}`,
-          detail: `Ingredient for ${primaryFusionInfo.fusionTarget} (RB ${primaryFusionInfo.rb})${upgradeNote}`,
+          headline: needsUp
+            ? `Fuse ${primaryFusionInfo.fusionTarget} · Need ${needLabel}`
+            : `Fuse to ${primaryFusionInfo.fusionTarget}`,
+          detail: needsUp
+            ? `Have ${haveLabel} → Need ${needLabel} to fuse ${primaryFusionInfo.fusionTarget} (RB ${primaryFusionInfo.rb})`
+            : `Ingredient for ${primaryFusionInfo.fusionTarget} (RB ${primaryFusionInfo.rb})`,
           targetRb: primaryFusionInfo.rb,
           targetVariant: primaryFusionInfo.targetTier,
           fusionTarget: primaryFusionInfo.fusionTarget,
@@ -482,11 +489,14 @@ export function evaluateInventory(
         const credits = meta?.sellCredits?.[best.variant] ?? 0;
         const meetsTier = variantRank(best.variant) >= reqRank;
 
+        const haveLabel = VARIANT_STYLES[best.variant].label;
         verdicts[best.uid] = {
           uid: best.uid,
           kind: 'KEEP_SUPER_REBIRTH',
-          headline: meetsTier ? 'Keep · Super Rebirth' : `Super Rebirth · Upgrade to ${reqVarLabel}`,
-          detail: `Needed for Super Rebirth #${superRebirth.superRebirthRank + 1} (${reqVarLabel} ${reqRarity})`,
+          headline: meetsTier ? 'Keep · Super Rebirth' : `Super RB · Need ${reqVarLabel}`,
+          detail: meetsTier
+            ? `Ready for Super Rebirth #${superRebirth.superRebirthRank + 1} (${reqVarLabel} ${reqRarity})`
+            : `Have ${haveLabel} → Need ${reqVarLabel} ${reqRarity} for Super Rebirth #${superRebirth.superRebirthRank + 1}`,
           targetVariant: superRebirth.requiredVariant,
           estimatedChips: chips,
           estimatedCredits: credits,

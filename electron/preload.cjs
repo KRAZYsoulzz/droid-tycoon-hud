@@ -15,6 +15,8 @@ contextBridge.exposeInMainWorld('droidHud', {
   stopStream: () => ipcRenderer.invoke('scanner:stop-stream'),
   getDesktopSource: (monitorIndex = -1) => ipcRenderer.invoke('scanner:get-desktop-source', monitorIndex),
   ocrBandSheet: (payload) => ipcRenderer.invoke('scanner:ocr-band-sheet', payload),
+  ocrRawBandSheet: (payload) => ipcRenderer.invoke('scanner:ocr-raw-band-sheet', payload),
+  retryCardDeep: () => ipcRenderer.invoke('scanner:retry-card-deep'),
   saveTemplate: (template) => ipcRenderer.invoke('scanner:save-template', template),
   startInputHooks: () => ipcRenderer.invoke('scanner:start-input-hooks'),
   stopInputHooks: () => ipcRenderer.invoke('scanner:stop-input-hooks'),

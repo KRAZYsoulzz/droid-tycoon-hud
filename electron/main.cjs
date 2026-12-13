@@ -7,8 +7,14 @@ let mainWindow = null;
 let isClickThrough = false;
 let currentMode = 'hud'; // 'hud' | 'deck'
 let scannerProc = null;
-let scannerQueue = [];
+let scannerReqSeq = 1;
+const pendingScannerMap = new Map();
+let scannerFallbackQueue = [];
 let scannerBuffer = '';
+
+// Coalesced async state persistence so disk writes never stall IPC during rapid scanning
+let pendingStateWrite = null;
+let stateWriteInFlight = false;
 
 const STATE_FILE = path.join(app.getPath('userData'), 'droid-tycoon-state.json');
 const BOUNDS_FILE = path.join(app.getPath('userData'), 'window-bounds.json');
@@ -28,11 +34,33 @@ function readJsonSafe(filePath, fallback) {
 function writeJsonSafe(filePath, data) {
   try {
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
-    fs.writeFileSync(filePath, JSON.stringify(data, null, 2), 'utf8');
+    fs.writeFileSync(filePath, JSON.stringify(data), 'utf8');
     return true;
   } catch {
     return false;
   }
+}
+
+async function flushStateWriteAsync() {
+  if (stateWriteInFlight || pendingStateWrite === null) return;
+  stateWriteInFlight = true;
+  while (pendingStateWrite !== null) {
+    const snapshot = pendingStateWrite;
+    pendingStateWrite = null;
+    try {
+      await fs.promises.mkdir(path.dirname(STATE_FILE), { recursive: true });
+      await fs.promises.writeFile(STATE_FILE, JSON.stringify(snapshot), 'utf8');
+    } catch {
+      // ignore transient write errors
+    }
+  }
+  stateWriteInFlight = false;
+}
+
+function scheduleStateWrite(data) {
+  pendingStateWrite = data;
+  void flushStateWriteAsync();
+  return true;
 }
 
 function resolveMonitorTarget(monitorIndex = -1) {
@@ -92,6 +120,22 @@ function getCalibrationSummary() {
   return summary;
 }
 
+function resolvePendingByRidOrFifo(parsed, fallbackErr) {
+  if (parsed && typeof parsed._rid === 'number' && pendingScannerMap.has(parsed._rid)) {
+    const entry = pendingScannerMap.get(parsed._rid);
+    pendingScannerMap.delete(parsed._rid);
+    const qIdx = scannerFallbackQueue.indexOf(entry);
+    if (qIdx !== -1) scannerFallbackQueue.splice(qIdx, 1);
+    entry.resolve(parsed);
+    return;
+  }
+  const entry = scannerFallbackQueue.shift();
+  if (entry) {
+    pendingScannerMap.delete(entry.rid);
+    entry.resolve(fallbackErr ?? parsed);
+  }
+}
+
 function ensureScannerWorker() {
   if (scannerProc && !scannerProc.killed) return scannerProc;
 
@@ -119,10 +163,7 @@ function ensureScannerWorker() {
       try {
         parsed = JSON.parse(trimmed);
       } catch (err) {
-        const pending = scannerQueue.shift();
-        if (pending) {
-          pending.resolve({ ok: false, error: `Invalid worker JSON: ${err.message}`, raw: trimmed });
-        }
+        resolvePendingByRidOrFifo(null, { ok: false, error: `Invalid worker JSON: ${err.message}`, raw: trimmed });
         continue;
       }
 
@@ -134,10 +175,7 @@ function ensureScannerWorker() {
         continue;
       }
 
-      const pending = scannerQueue.shift();
-      if (pending) {
-        pending.resolve(parsed);
-      }
+      resolvePendingByRidOrFifo(parsed, null);
     }
   });
 
@@ -149,41 +187,63 @@ function ensureScannerWorker() {
   });
 
   scannerProc.on('exit', () => {
-    while (scannerQueue.length > 0) {
-      const pending = scannerQueue.shift();
-      pending.resolve({ ok: false, error: 'Scanner worker exited unexpectedly' });
+    for (const entry of pendingScannerMap.values()) {
+      entry.resolve({ ok: false, error: 'Scanner worker exited unexpectedly' });
     }
+    pendingScannerMap.clear();
+    scannerFallbackQueue = [];
     scannerProc = null;
   });
 
   return scannerProc;
 }
 
-function sendScannerCommand(payload, timeoutMs = 8000) {
+function sendRawScannerLine(line, rid, timeoutMs = 6000) {
   return new Promise((resolve) => {
     const proc = ensureScannerWorker();
-    const timer = setTimeout(() => {
-      const idx = scannerQueue.findIndex((q) => q.resolve === resolve);
-      if (idx !== -1) scannerQueue.splice(idx, 1);
-      resolve({ ok: false, error: 'Scanner timeout' });
-    }, timeoutMs);
-
-    scannerQueue.push({
+    const entry = {
+      rid,
       resolve: (res) => {
         clearTimeout(timer);
         resolve(res);
       },
-    });
+    };
+    const timer = setTimeout(() => {
+      pendingScannerMap.delete(rid);
+      const qIdx = scannerFallbackQueue.indexOf(entry);
+      if (qIdx !== -1) scannerFallbackQueue.splice(qIdx, 1);
+      resolve({ ok: false, error: 'Scanner timeout' });
+    }, timeoutMs);
+
+    pendingScannerMap.set(rid, entry);
+    scannerFallbackQueue.push(entry);
 
     try {
-      proc.stdin.write(JSON.stringify(payload) + '\n');
+      proc.stdin.write(line + '\n');
     } catch (err) {
       clearTimeout(timer);
-      const idx = scannerQueue.findIndex((q) => q.resolve === resolve);
-      if (idx !== -1) scannerQueue.splice(idx, 1);
+      pendingScannerMap.delete(rid);
+      const qIdx = scannerFallbackQueue.indexOf(entry);
+      if (qIdx !== -1) scannerFallbackQueue.splice(qIdx, 1);
       resolve({ ok: false, error: err.message });
     }
   });
+}
+
+function sendScannerCommand(payload, timeoutMs = 8000) {
+  const rid = scannerReqSeq++;
+  const line = JSON.stringify({ ...payload, _rid: rid });
+  return sendRawScannerLine(line, rid, timeoutMs);
+}
+
+function prewarmScannerWorker() {
+  if (process.platform !== 'win32') return;
+  try {
+    ensureScannerWorker();
+    void sendScannerCommand({ cmd: 'ping' }, 15000);
+  } catch {
+    // ignore pre-warm failures on non-Windows dev environments
+  }
 }
 
 function createWindow() {
@@ -272,7 +332,7 @@ function registerShortcuts() {
 }
 
 ipcMain.handle('state:load', () => readJsonSafe(STATE_FILE, null));
-ipcMain.handle('state:save', (_, state) => writeJsonSafe(STATE_FILE, state));
+ipcMain.handle('state:save', (_, state) => scheduleStateWrite(state));
 
 ipcMain.handle('window:set-mode', (_, mode) => {
   if (!mainWindow) return;
@@ -450,6 +510,37 @@ ipcMain.handle('scanner:ocr-band-sheet', async (_, payload) => {
   );
 });
 
+// Zero-PNG, zero-ConvertFrom-Json direct Gray8 binary OCR fast path!
+ipcMain.handle('scanner:ocr-raw-band-sheet', async (_, payload) => {
+  if (
+    !payload ||
+    !payload.grayBytes ||
+    typeof payload.width !== 'number' ||
+    typeof payload.height !== 'number' ||
+    !Array.isArray(payload.bands)
+  ) {
+    return { ok: false, error: 'Invalid raw Gray8 OCR payload' };
+  }
+  const w = Math.max(1, Math.floor(payload.width));
+  const h = Math.max(1, Math.floor(payload.height));
+  const buf = Buffer.isBuffer(payload.grayBytes)
+    ? payload.grayBytes
+    : Buffer.from(payload.grayBytes.buffer, payload.grayBytes.byteOffset, payload.grayBytes.byteLength);
+  if (buf.length < w * h) {
+    return { ok: false, error: 'Truncated Gray8 buffer' };
+  }
+  const rid = scannerReqSeq++;
+  const bandSpec = payload.bands
+    .map((b) => `${String(b.name).replace(/[|;:]/g, '')}:${Math.round(b.yStart)}:${Math.round(b.yEnd)}`)
+    .join(';');
+  const b64 = buf.subarray(0, w * h).toString('base64');
+  return sendRawScannerLine(`RAWOCR|${rid}|${w}|${h}|${bandSpec}|${b64}`, rid, 6000);
+});
+
+ipcMain.handle('scanner:retry-card-deep', async () => {
+  return sendScannerCommand({ cmd: 'retry_card_deep' }, 3000);
+});
+
 ipcMain.handle('scanner:save-template', async (_, template) => {
   if (!template?.name || !template?.resKey || !template?.meanRgb || !template?.mask) {
     return { ok: false, error: 'Invalid template payload' };
@@ -617,10 +708,16 @@ ipcMain.handle('scanner:monitors', () => {
 app.whenReady().then(() => {
   createWindow();
   registerShortcuts();
+  // Immediately pre-warm PowerShell + C# Add-Type + WinRT OcrEngine in the background (0ms first-card cold start!)
+  prewarmScannerWorker();
 });
 
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
+  if (pendingStateWrite !== null) {
+    writeJsonSafe(STATE_FILE, pendingStateWrite);
+    pendingStateWrite = null;
+  }
   if (scannerProc && !scannerProc.killed) {
     try {
       scannerProc.stdin.write(JSON.stringify({ cmd: 'exit' }) + '\n');

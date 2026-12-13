@@ -404,8 +404,12 @@ export const RebirthRoadmapView: React.FC<RebirthRoadmapViewProps> = ({
                               {req.droid}
                             </div>
                             {needsUpgrade && owned && (
-                              <div className="font-mono-tabular text-[10px] font-medium text-amber-300">
-                                {VARIANT_STYLES[owned.variant].short} → {vStyle.short}
+                              <div className="text-[10px] font-semibold">
+                                <span className="text-zinc-500">Have </span>
+                                <span className={VARIANT_STYLES[owned.variant].text}>
+                                  {VARIANT_STYLES[owned.variant].label}
+                                </span>
+                                <span className="text-zinc-500"> →</span>
                               </div>
                             )}
                           </div>

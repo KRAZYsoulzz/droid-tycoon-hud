@@ -184,11 +184,11 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
   const recentVerdict = mostRecentScanned ? verdicts[mostRecentScanned.uid] : null;
 
   return (
-    <div className="space-y-5">
-      {/* TOP GLANCE STRIP: Next Rebirth 3-Slot Action Board (8 cols) + Safe-to-Sell & Last Scan Spotlight (4 cols) */}
-      <div className="grid grid-cols-12 gap-4 items-stretch">
+    <div className="grid grid-cols-12 gap-5 items-start">
+      {/* LEFT MAIN WORKSPACE (8 cols): Next Rebirth + Quick Add + Base Roster */}
+      <div className="col-span-12 xl:col-span-8 space-y-4">
         {/* Next Rebirth Target Board */}
-        <section className="carbon-panel col-span-12 xl:col-span-8 flex flex-col justify-between rounded-xl p-4">
+        <section className="carbon-panel flex flex-col justify-between rounded-xl p-4">
           {nextRb.step ? (
             <>
               <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
@@ -225,9 +225,9 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
                 ) : (
                   <div className="flex items-center gap-2 text-xs text-zinc-400 whitespace-nowrap">
                     <Sparkles className="h-3.5 w-3.5 text-violet-400" />
-                    <span>Super Rebirth {state.superRebirth.superRebirthRank + 1}:</span>
+                    <span>SRB {state.superRebirth.superRebirthRank + 1}:</span>
                     <span className={`font-mono-tabular font-semibold ${superRbRankMet ? 'text-emerald-400' : 'text-zinc-200'}`}>
-                      Rebirth {state.currentRebirth}/{state.superRebirth.requiredRebirthRank}
+                      RB {state.currentRebirth}/{state.superRebirth.requiredRebirthRank}
                     </span>
                     {state.superRebirth.requiredVariant && state.superRebirth.requiredRarity && (
                       <span className="inline-flex items-center gap-1 font-semibold">
@@ -250,13 +250,7 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
                   const isUpgrade = slot.status === 'UPGRADE_OWNED';
                   const vStyle = VARIANT_STYLES[slot.requiredTier];
                   const meta = GAME_DATA.droids[slot.droid];
-                  const actionHint = isMet
-                    ? slot.fulfilledViaShortcut
-                      ? `Via ${slot.fulfilledViaShortcut}`
-                      : 'Ready'
-                    : isUpgrade && slot.matchedOwned
-                    ? `↑ ${VARIANT_STYLES[slot.matchedOwned.variant].short}`
-                    : '+ Add';
+                  const ownedStyle = slot.matchedOwned ? VARIANT_STYLES[slot.matchedOwned.variant] : null;
 
                   return (
                     <button
@@ -265,8 +259,8 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
                       title={
                         isMet
                           ? 'Click to unmark owned'
-                          : isUpgrade
-                          ? 'Click to mark upgraded'
+                          : isUpgrade && ownedStyle
+                          ? `Have ${ownedStyle.label} → Upgrade to ${vStyle.label}`
                           : 'Click to mark owned'
                       }
                       onClick={() => onFulfillRebirthReq(slot.droid, slot.requiredTier)}
@@ -281,9 +275,12 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
                       <div className={`h-[3px] w-full ${vStyle.bar}`} aria-hidden="true" />
                       <div className="p-2.5">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="font-display truncate text-[15px] font-bold text-white">
-                            {slot.droid}
-                          </span>
+                          <div className="flex items-baseline gap-1.5 min-w-0">
+                            <span className="font-display truncate text-[15px] font-bold text-white">
+                              {slot.droid}
+                            </span>
+                            {meta && <RarityBadge rarity={meta.rarity} compact />}
+                          </div>
                           {isMet ? (
                             <Check className="h-4 w-4 shrink-0 text-emerald-400" />
                           ) : isUpgrade ? (
@@ -292,18 +289,31 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
                             <Plus className="h-3.5 w-3.5 shrink-0 text-zinc-500 group-hover:text-amber-300" />
                           )}
                         </div>
-                        <div className="mt-1.5 flex items-center justify-between gap-2 text-xs">
-                          <div className="flex items-center gap-1.5 min-w-0">
-                            <VariantBadge variant={slot.requiredTier} compact />
-                            {meta && <RarityBadge rarity={meta.rarity} compact />}
-                          </div>
-                          <span
-                            className={`text-[11px] font-semibold shrink-0 ${
-                              isMet ? 'text-emerald-300' : isUpgrade ? 'text-amber-200' : 'text-rose-300'
-                            }`}
-                          >
-                            {actionHint}
-                          </span>
+                        <div className="mt-1.5 flex items-center justify-between gap-1.5 text-xs">
+                          {isUpgrade && ownedStyle ? (
+                            <div className="flex items-center gap-1 min-w-0 flex-wrap">
+                              <span className={`text-[11px] font-semibold ${ownedStyle.text}`}>
+                                {ownedStyle.label}
+                              </span>
+                              <span className="text-[10px] text-zinc-500" aria-hidden="true">→</span>
+                              <VariantBadge variant={slot.requiredTier} compact />
+                            </div>
+                          ) : (
+                            <>
+                              <VariantBadge variant={slot.requiredTier} compact />
+                              <span
+                                className={`text-[11px] font-semibold shrink-0 ${
+                                  isMet ? 'text-emerald-300' : 'text-rose-300'
+                                }`}
+                              >
+                                {isMet
+                                  ? slot.fulfilledViaShortcut
+                                    ? `Via ${slot.fulfilledViaShortcut}`
+                                    : 'Ready'
+                                  : '+ Add'}
+                              </span>
+                            </>
+                          )}
                         </div>
                       </div>
                     </button>
@@ -325,59 +335,6 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
           )}
         </section>
 
-        {/* Safe-to-Sell & Last Activity Glance Panel */}
-        <section className="carbon-panel col-span-12 xl:col-span-4 flex flex-col justify-between rounded-xl p-4">
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <div className="text-xs font-medium text-zinc-400">Safe to Sell</div>
-              <div className="mt-1 flex items-baseline gap-2.5">
-                <span
-                  className={`font-mono-tabular text-3xl font-bold leading-none ${
-                    safeToSell.length > 0 ? 'text-emerald-400' : 'text-zinc-500'
-                  }`}
-                >
-                  {safeToSell.length}
-                </span>
-                <span className="font-mono-tabular text-xs font-semibold text-zinc-400">
-                  {safeToSell.length > 0 ? 'Safe to clear' : 'None'}
-                </span>
-              </div>
-            </div>
-
-            {safeToSell.length > 0 && (
-              <button
-                type="button"
-                onClick={() => onSellAllSafe(safeToSell.map((i) => i.uid))}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-bold text-[#090A0D] whitespace-nowrap transition-colors hover:bg-emerald-400"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                Clear Sold
-              </button>
-            )}
-          </div>
-
-          <div className="mt-3 border-t border-white/[0.075] pt-2.5">
-            {mostRecentScanned && recentVerdict ? (
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <span className="text-[11px] text-zinc-500 shrink-0">Latest:</span>
-                  <span className="font-display truncate text-xs font-bold text-white">
-                    {mostRecentScanned.droidId}
-                  </span>
-                  <VariantBadge variant={mostRecentScanned.variant} compact />
-                </div>
-                <VerdictBadge verdict={recentVerdict} compact />
-              </div>
-            ) : (
-              <div className="text-xs text-zinc-500">Ready for scan</div>
-            )}
-          </div>
-        </section>
-      </div>
-
-      {/* MAIN WORKSPACE SPLIT: Base Roster (8 cols) + Needed Queue & Sell Guard (4 cols) */}
-      <div className="grid grid-cols-12 gap-5 items-start">
-        <div className="col-span-12 xl:col-span-8 space-y-4">
           {/* Quick-Add Strip */}
           <section className="carbon-panel rounded-xl p-3.5 space-y-2.5">
             <form onSubmit={handleQuickAddSubmit} className="flex flex-wrap items-center gap-2">
@@ -585,11 +542,11 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
             ) : invView === 'table' ? (
               <table className="w-full table-fixed text-left text-xs">
                 <colgroup>
-                  <col className="w-[28%]" />
+                  <col className="w-[25%]" />
                   <col className="w-[23%]" />
-                  <col className="w-[24%]" />
+                  <col className="w-[30%]" />
                   <col className="w-[15%]" />
-                  <col className="w-[10%]" />
+                  <col className="w-[7%]" />
                 </colgroup>
                 <thead>
                   <tr className="border-b border-white/[0.075] bg-[#0E1015] text-[11px] font-medium text-zinc-500">
@@ -597,7 +554,7 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
                     <th className="px-2 py-2 font-medium">Tier</th>
                     <th className="px-2 py-2 font-medium">Verdict</th>
                     <th className="px-2 py-2 font-medium">Slot</th>
-                    <th className="py-2 pl-2 pr-3 text-right font-medium">Sell</th>
+                    <th className="py-2 pl-1 pr-3 text-right font-medium"></th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/[0.055]">
@@ -608,6 +565,10 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
                     const nextVar = getNextVariant(item.variant);
                     const isSell = verdict?.kind === 'SAFE_TO_SELL';
                     const isUpgrade = verdict?.kind === 'KEEP_UPGRADE';
+                    const needsHigher = Boolean(
+                      verdict?.targetVariant &&
+                        (VARIANT_RANK[verdict.targetVariant] ?? 1) > (VARIANT_RANK[item.variant] ?? 1)
+                    );
                     const incomeVal = meta?.income?.[item.variant];
                     const incomeLabel =
                       typeof incomeVal === 'number'
@@ -670,6 +631,19 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
 
                         <td className="px-2 py-2">
                           {verdict && <VerdictBadge verdict={verdict} />}
+                          {needsHigher && verdict?.targetVariant && (
+                            <div className="mt-0.5 flex items-center gap-1 truncate text-[11px]">
+                              <span className="text-zinc-500">Have</span>
+                              <span className={`font-semibold ${VARIANT_STYLES[item.variant].text}`}>
+                                {VARIANT_STYLES[item.variant].label}
+                              </span>
+                              <span className="text-zinc-600" aria-hidden="true">→</span>
+                              <span className="text-zinc-500">Need</span>
+                              <span className={`font-semibold ${VARIANT_STYLES[verdict.targetVariant].text}`}>
+                                {VARIANT_STYLES[verdict.targetVariant].label}
+                              </span>
+                            </div>
+                          )}
                         </td>
 
                         <td className="px-2 py-2">
@@ -688,7 +662,7 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
                           </select>
                         </td>
 
-                        <td className="py-2 pl-2 pr-3 text-right">
+                        <td className="py-2 pl-1 pr-3 text-right">
                           <button
                             type="button"
                             onClick={() => onRemoveDroid(item.uid)}
@@ -715,6 +689,10 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
                   const nextVar = getNextVariant(item.variant);
                   const vStyle = VARIANT_STYLES[item.variant];
                   const isSell = verdict?.kind === 'SAFE_TO_SELL';
+                  const needsHigher = Boolean(
+                    verdict?.targetVariant &&
+                      (VARIANT_RANK[verdict.targetVariant] ?? 1) > (VARIANT_RANK[item.variant] ?? 1)
+                  );
 
                   return (
                     <div
@@ -767,8 +745,19 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
                         </div>
 
                         {verdict && (
-                          <div className="border-t border-white/[0.06] pt-2">
+                          <div className="border-t border-white/[0.06] pt-2 space-y-1">
                             <VerdictBadge verdict={verdict} />
+                            {needsHigher && verdict.targetVariant && (
+                              <div className="flex items-center gap-1 text-[11px]">
+                                <span className="text-zinc-500">Have</span>
+                                <span className={`font-semibold ${vStyle.text}`}>{vStyle.label}</span>
+                                <span className="text-zinc-600" aria-hidden="true">→</span>
+                                <span className="text-zinc-500">Need</span>
+                                <span className={`font-semibold ${VARIANT_STYLES[verdict.targetVariant].text}`}>
+                                  {VARIANT_STYLES[verdict.targetVariant].label}
+                                </span>
+                              </div>
+                            )}
                           </div>
                         )}
                       </div>
@@ -780,8 +769,50 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
           </section>
         </div>
 
-        {/* RIGHT STICKY RAIL: Needed Queue + Sell Guard Rules */}
+        {/* RIGHT STICKY RAIL: Compact Safe-to-Sell Bar + Needed Queue + Sell Guard Rules */}
         <div className="col-span-12 xl:col-span-4 space-y-4">
+          {/* Compact Safe-to-Sell & Last Activity Strip */}
+          <section className="carbon-panel rounded-xl px-3.5 py-2.5 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-baseline gap-2">
+                <span className="text-xs font-medium text-zinc-400">Safe to Sell</span>
+                <span
+                  className={`font-mono-tabular text-lg font-bold leading-none ${
+                    safeToSell.length > 0 ? 'text-emerald-400' : 'text-zinc-500'
+                  }`}
+                >
+                  {safeToSell.length}
+                </span>
+              </div>
+
+              {safeToSell.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => onSellAllSafe(safeToSell.map((i) => i.uid))}
+                  className="inline-flex items-center gap-1 rounded-md bg-emerald-500 px-2.5 py-1 text-[11px] font-bold text-[#090A0D] whitespace-nowrap transition-colors hover:bg-emerald-400"
+                >
+                  <Trash2 className="h-3 w-3" />
+                  Clear Sold
+                </button>
+              ) : (
+                <span className="text-[11px] text-zinc-500">None</span>
+              )}
+            </div>
+
+            {mostRecentScanned && recentVerdict && (
+              <div className="flex items-center justify-between gap-2 border-t border-white/[0.06] pt-2">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="text-[11px] text-zinc-500 shrink-0">Latest:</span>
+                  <span className="font-display truncate text-xs font-bold text-white">
+                    {mostRecentScanned.droidId}
+                  </span>
+                  <VariantBadge variant={mostRecentScanned.variant} compact />
+                </div>
+                <VerdictBadge verdict={recentVerdict} compact />
+              </div>
+            )}
+          </section>
+
           {/* Upcoming Path Needs */}
           <section className="carbon-panel overflow-hidden rounded-xl">
             <div className="flex items-baseline justify-between border-b border-white/[0.075] bg-[#10131A] px-4 py-2.5">
@@ -799,50 +830,65 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
               ) : (
                 remainingNeeds.slice(0, 35).map((need) => {
                   const meta = GAME_DATA.droids[need.droidId];
+                  const isUpgradeNeed = need.status === 'NEEDS_UPGRADE' && Boolean(need.bestOwnedVariant);
                   return (
                     <div
                       key={need.droidId}
                       className="flex items-center justify-between gap-2.5 px-4 py-2.5 transition-colors hover:bg-white/[0.03]"
                     >
-                      <div className="min-w-0 flex-1">
+                      <div className="min-w-0 flex-1 space-y-1">
                         <div className="flex items-center gap-2">
                           <span className="font-display truncate text-[13px] font-bold text-white">
                             {need.droidId}
                           </span>
                           {meta && <RarityBadge rarity={meta.rarity} compact />}
-                        </div>
-                        <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-zinc-500">
-                          <span className="font-mono-tabular font-semibold text-amber-300">
+                          <span className="font-mono-tabular text-[11px] font-semibold text-amber-300">
                             RB {need.firstNeededRb}
                           </span>
-                          {need.status === 'NEEDS_UPGRADE' && need.bestOwnedVariant && (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span className="text-amber-200">
-                                Own {VARIANT_STYLES[need.bestOwnedVariant].short}
-                              </span>
-                            </>
-                          )}
-                          {need.forFusionOf.length > 0 && (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span className="truncate text-fuchsia-300">
-                                Fuse {need.forFusionOf.join(', ')}
-                              </span>
-                            </>
-                          )}
                         </div>
+
+                        {isUpgradeNeed && need.bestOwnedVariant ? (
+                          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                            <span className="text-zinc-500">Have</span>
+                            <VariantBadge variant={need.bestOwnedVariant} compact />
+                            <span className="text-zinc-500" aria-hidden="true">→</span>
+                            <span className="text-zinc-500">Need</span>
+                            <VariantBadge variant={need.maxRequiredVariant} compact />
+                          </div>
+                        ) : (
+                          need.forFusionOf.length > 0 && (
+                            <div className="truncate text-[11px] text-fuchsia-300">
+                              Fuse {need.forFusionOf.join(', ')}
+                            </div>
+                          )
+                        )}
+
+                        {isUpgradeNeed && need.forFusionOf.length > 0 && (
+                          <div className="truncate text-[11px] text-fuchsia-300">
+                            Fuse {need.forFusionOf.join(', ')}
+                          </div>
+                        )}
                       </div>
 
                       <div className="flex items-center gap-2 shrink-0">
-                        <VariantBadge variant={need.maxRequiredVariant} compact />
+                        {!isUpgradeNeed && (
+                          <VariantBadge variant={need.maxRequiredVariant} compact />
+                        )}
                         <button
                           type="button"
                           onClick={() =>
                             onFulfillRebirthReq(need.droidId, need.maxRequiredVariant)
                           }
-                          title="Mark owned / upgrade to required tier"
-                          className="rounded-md border border-white/[0.10] bg-[#191D26] p-1.5 text-zinc-300 transition-colors hover:border-amber-400/60 hover:text-amber-300"
+                          title={
+                            isUpgradeNeed && need.bestOwnedVariant
+                              ? `Upgrade ${VARIANT_STYLES[need.bestOwnedVariant].label} → ${VARIANT_STYLES[need.maxRequiredVariant].label}`
+                              : 'Mark owned'
+                          }
+                          className={`rounded-md border p-1.5 transition-colors ${
+                            isUpgradeNeed
+                              ? 'border-amber-400/40 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20'
+                              : 'border-white/[0.10] bg-[#191D26] text-zinc-300 hover:border-amber-400/60 hover:text-amber-300'
+                          }`}
                         >
                           {need.status === 'NEEDS_UPGRADE' ? (
                             <ArrowUp className="h-3.5 w-3.5" />
@@ -954,7 +1000,6 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
             </div>
           </section>
         </div>
-      </div>
     </div>
   );
 };

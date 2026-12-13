@@ -32,6 +32,7 @@ export interface ProbeDetection {
   visualVariant: string;
   usedTemplate: boolean;
   cardRect: RectNorm;
+  topBtnRect: RectNorm;
   sellBtnRect: RectNorm;
   closeBtnRect: RectNorm;
   sellConfirmRect: RectNorm;
@@ -70,6 +71,31 @@ export interface BandSpec {
   name: string;
   yStart: number;
   yEnd: number;
+}
+
+export type BandFilterMode =
+  | 'none'
+  | 'white_on_black_inv'
+  | 'white_soft_inv'
+  | 'sell_cyan_inv'
+  | 'adaptive_bright_inv';
+
+export interface BandCropSpec {
+  name: string;
+  rx: number;
+  ry: number;
+  rw: number;
+  rh: number;
+  scale: number;
+  filter: BandFilterMode;
+}
+
+export interface GrayBandRegion {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  filter: BandFilterMode;
 }
 
 export function getModalSafeRect(w: number, h: number): SafeRect {
@@ -375,6 +401,11 @@ interface YellowBar {
   x1: number;
 }
 
+// Module-level reusable scratch buffers (zero heap allocations per 30-60 FPS probe frame!)
+const _rowYel = new Int32Array(PROBE_H);
+const _rowX0 = new Int32Array(PROBE_H);
+const _rowX1 = new Int32Array(PROBE_H);
+
 /**
  * Mathematically verified Droid Card Button-Stack Locator.
  * Measures the vertically aligned right-side yellow action buttons (rgb ~ 234,178,0)
@@ -385,6 +416,7 @@ function locateDroidCardByButtonStack(probe: Uint8ClampedArray | Uint8Array): {
   found: boolean;
   alignedCount: number;
   cardRect: RectNorm;
+  topBtnRect: RectNorm;
   sellBtnRect: RectNorm;
   closeBtnRect: RectNorm;
   hudScale: number;
@@ -394,10 +426,12 @@ function locateDroidCardByButtonStack(probe: Uint8ClampedArray | Uint8Array): {
   const yMin = Math.floor(PROBE_H * 0.05);
   const yMax = Math.floor(PROBE_H * 0.89);
 
-  const rowYel = new Int32Array(PROBE_H);
-  const rowX0 = new Int32Array(PROBE_H);
-  const rowX1 = new Int32Array(PROBE_H);
-  rowX0.fill(PROBE_W);
+  _rowYel.fill(0, yMin, yMax);
+  _rowX0.fill(PROBE_W, yMin, yMax);
+  _rowX1.fill(0, yMin, yMax);
+  const rowYel = _rowYel;
+  const rowX0 = _rowX0;
+  const rowX1 = _rowX1;
 
   for (let y = yMin; y < yMax; y++) {
     const ro = y * PROBE_W * 4;
@@ -470,6 +504,13 @@ function locateDroidCardByButtonStack(probe: Uint8ClampedArray | Uint8Array): {
   const estCardY0 = Math.max(0, topBar.y0 / PROBE_H - estCh * 0.0929);
   const estCardY1 = Math.min(1, estCardY0 + estCh);
 
+  const topBtnRect: RectNorm = {
+    x0: Math.max(0, topBar.x0 / PROBE_W),
+    y0: Math.max(0, topBar.y0 / PROBE_H),
+    x1: Math.min(1, topBar.x1 / PROBE_W),
+    y1: Math.min(1, topBar.y1 / PROBE_H),
+  };
+
   // Locate gray CLOSE button directly below sellBar
   const sellBtnRect: RectNorm = {
     x0: Math.max(0, sellBar.x0 / PROBE_W),
@@ -521,6 +562,7 @@ function locateDroidCardByButtonStack(probe: Uint8ClampedArray | Uint8Array): {
     found: true,
     alignedCount: aligned.length,
     cardRect: { x0: estCardX0, y0: estCardY0, x1: estCardX1, y1: estCardY1 },
+    topBtnRect,
     sellBtnRect,
     closeBtnRect,
     hudScale,
@@ -554,6 +596,7 @@ export function detectScreenFromProbeRgba(
     visualVariant: '',
     usedTemplate: false,
     cardRect: { x0: 0.14, y0: 0.10, x1: 0.86, y1: 0.92 },
+    topBtnRect: { x0: 0.52, y0: 0.17, x1: 0.84, y1: 0.25 },
     sellBtnRect: { x0: 0.52, y0: 0.64, x1: 0.84, y1: 0.74 },
     closeBtnRect: { x0: 0.54, y0: 0.76, x1: 0.82, y1: 0.86 },
     sellConfirmRect: { x0: 0.44, y0: 0.56, x1: 0.76, y1: 0.82 },
@@ -718,6 +761,7 @@ export function detectScreenFromProbeRgba(
     det.screenKind = 'droid_card';
     det.alignedButtons = stackLoc.alignedCount;
     det.cardRect = stackLoc.cardRect;
+    det.topBtnRect = stackLoc.topBtnRect;
     det.sellBtnRect = stackLoc.sellBtnRect;
     det.closeBtnRect = stackLoc.closeBtnRect;
     det.hudScale = stackLoc.hudScale;
@@ -997,4 +1041,263 @@ export function filterImageData(
     data[i + 2] = outV;
     data[i + 3] = 255;
   }
+}
+
+export function isHighPriorityScreenKind(kind: string): boolean {
+  return (
+    kind === 'droid_card' ||
+    kind === 'upgrade_modal' ||
+    kind === 'rebirth_modal' ||
+    kind === 'super_rebirth_modal'
+  );
+}
+
+/**
+ * Stage 1 Turbo Fast-Pass ROIs for a Droid Card (~10x fewer pixels than the full 7-band sheet!).
+ * Captures ONLY:
+ *   1. Droid Name (white_on_black_inv)
+ *   2. Variant + Rarity strip directly beneath name (raw luma)
+ *   3. Top action button (WORK xx/xx or SWAP x/x) for instant owner verification
+ *   4. Bottom SELL button (SELL 665 / SELL 1.07B) for instant sell-value variant cross-check
+ */
+export function getCardFastPassBands(det: ProbeDetection): BandCropSpec[] {
+  const c = det.cardRect;
+  const cw = Math.max(0.35, c.x1 - c.x0);
+  const ch = Math.max(0.45, c.y1 - c.y0);
+
+  const tb = det.topBtnRect;
+  const topRx = Math.max(0, tb.x0 - 0.01);
+  const topRy = Math.max(0, tb.y0 - 0.01);
+  const topRw = Math.min(1 - topRx, Math.max(0.18, tb.x1 - tb.x0 + 0.02));
+  const topRh = Math.min(1 - topRy, Math.max(0.055, tb.y1 - tb.y0 + 0.02));
+
+  const sb = det.sellBtnRect;
+  const sellRx = Math.max(0, sb.x0 - 0.012);
+  const sellRy = Math.max(0, sb.y0 - 0.012);
+  const sellRw = Math.min(1 - sellRx, Math.max(0.18, sb.x1 - sb.x0 + 0.024));
+  const sellRh = Math.min(1 - sellRy, Math.max(0.055, sb.y1 - sb.y0 + 0.024));
+
+  return [
+    {
+      name: 'droid_card_name',
+      rx: c.x0 + cw * 0.02,
+      ry: c.y0 + ch * 0.185,
+      rw: cw * 0.43,
+      rh: ch * 0.12,
+      scale: 0.92,
+      filter: 'white_on_black_inv',
+    },
+    {
+      name: 'droid_card_tier_raw',
+      rx: c.x0 + cw * 0.02,
+      ry: c.y0 + ch * 0.285,
+      rw: cw * 0.43,
+      rh: ch * 0.085,
+      scale: 1.15,
+      filter: 'none',
+    },
+    {
+      name: 'droid_card_actions',
+      rx: topRx,
+      ry: topRy,
+      rw: topRw,
+      rh: topRh,
+      scale: 1.0,
+      filter: 'none',
+    },
+    {
+      name: 'droid_card_sell_btn',
+      rx: sellRx,
+      ry: sellRy,
+      rw: sellRw,
+      rh: sellRh,
+      scale: 1.45,
+      filter: 'none',
+    },
+  ];
+}
+
+/**
+ * Stage 2 Deep Fallback ROIs — ONLY invoked if Stage 1 Fast Pass could not resolve
+ * droidId, variant, or owner controls (e.g., heavily glowing Kyber/Galactic/Rainbow text or fade-in frame).
+ */
+export function getCardDeepPassBands(det: ProbeDetection): BandCropSpec[] {
+  const c = det.cardRect;
+  const cw = Math.max(0.35, c.x1 - c.x0);
+  const ch = Math.max(0.45, c.y1 - c.y0);
+
+  const sb = det.sellBtnRect;
+  const sellRx = Math.max(0, sb.x0 - 0.015);
+  const sellRy = Math.max(0, sb.y0 - 0.015);
+  const sellRw = Math.min(1 - sellRx, Math.max(0.18, sb.x1 - sb.x0 + 0.03));
+  const sellRh = Math.min(1 - sellRy, Math.max(0.06, sb.y1 - sb.y0 + 0.03));
+
+  return [
+    {
+      name: 'droid_card_name',
+      rx: c.x0 + cw * 0.02,
+      ry: c.y0 + ch * 0.18,
+      rw: cw * 0.43,
+      rh: ch * 0.16,
+      scale: 1.05,
+      filter: 'white_on_black_inv',
+    },
+    {
+      name: 'droid_card_name_raw',
+      rx: c.x0 + cw * 0.02,
+      ry: c.y0 + ch * 0.18,
+      rw: cw * 0.43,
+      rh: ch * 0.18,
+      scale: 1.0,
+      filter: 'none',
+    },
+    {
+      name: 'droid_card_meta',
+      rx: c.x0 + cw * 0.02,
+      ry: c.y0 + ch * 0.28,
+      rw: cw * 0.44,
+      rh: ch * 0.39,
+      scale: 1.25,
+      filter: 'none',
+    },
+    {
+      name: 'droid_card_tier_adaptive',
+      rx: c.x0 + cw * 0.02,
+      ry: c.y0 + ch * 0.27,
+      rw: cw * 0.43,
+      rh: ch * 0.115,
+      scale: 1.65,
+      filter: 'adaptive_bright_inv',
+    },
+    {
+      name: 'droid_card_sell_btn',
+      rx: sellRx,
+      ry: sellRy,
+      rw: sellRw,
+      rh: sellRh,
+      scale: 1.85,
+      filter: 'sell_cyan_inv',
+    },
+    {
+      name: 'droid_card_actions',
+      rx: c.x0 + cw * 0.46,
+      ry: c.y0 + ch * 0.07,
+      rw: cw * 0.52,
+      rh: ch * 0.86,
+      scale: 0.95,
+      filter: 'none',
+    },
+  ];
+}
+
+/**
+ * Single-pass RGBA -> Gray8 band-sheet converter with per-band thresholding.
+ * Eliminates intermediate canvas allocations, putImageData(), and PNG zlib compression!
+ * Output is a compact 1-byte-per-pixel Gray8 buffer ready for zero-decode WinRT SoftwareBitmap.
+ */
+export function convertSheetRgbaToGray8(
+  rgba: Uint8ClampedArray | Uint8Array,
+  sheetW: number,
+  sheetH: number,
+  regions: GrayBandRegion[],
+  reuseOut?: Uint8Array
+): Uint8Array {
+  const total = sheetW * sheetH;
+  const out = reuseOut && reuseOut.length >= total ? reuseOut.subarray(0, total) : new Uint8Array(total);
+  // White padding background so WinRT OcrEngine sees clean inter-band margins
+  out.fill(255);
+
+  for (const reg of regions) {
+    const x0 = Math.max(0, Math.min(sheetW, reg.x));
+    const y0 = Math.max(0, Math.min(sheetH, reg.y));
+    const x1 = Math.max(x0, Math.min(sheetW, reg.x + reg.w));
+    const y1 = Math.max(y0, Math.min(sheetH, reg.y + reg.h));
+    const rw = x1 - x0;
+    const rh = y1 - y0;
+    if (rw <= 0 || rh <= 0) continue;
+
+    if (reg.filter === 'none') {
+      for (let y = y0; y < y1; y++) {
+        let outIdx = y * sheetW + x0;
+        let inIdx = outIdx * 4;
+        for (let x = 0; x < rw; x++, outIdx++, inIdx += 4) {
+          out[outIdx] = (77 * rgba[inIdx] + 150 * rgba[inIdx + 1] + 29 * rgba[inIdx + 2]) >> 8;
+        }
+      }
+    } else if (reg.filter === 'sell_cyan_inv') {
+      for (let y = y0; y < y1; y++) {
+        let outIdx = y * sheetW + x0;
+        let inIdx = outIdx * 4;
+        for (let x = 0; x < rw; x++, outIdx++, inIdx += 4) {
+          const r = rgba[inIdx];
+          const g = rgba[inIdx + 1];
+          const b = rgba[inIdx + 2];
+          out[outIdx] = g >= 150 && b >= 155 && r <= 155 && b - r >= 38 ? 0 : 255;
+        }
+      }
+    } else if (reg.filter === 'white_on_black_inv' || reg.filter === 'white_soft_inv') {
+      const threshold = reg.filter === 'white_on_black_inv' ? 196 : 172;
+      const maxDiff = reg.filter === 'white_on_black_inv' ? 58 : 70;
+      for (let y = y0; y < y1; y++) {
+        let outIdx = y * sheetW + x0;
+        let inIdx = outIdx * 4;
+        for (let x = 0; x < rw; x++, outIdx++, inIdx += 4) {
+          const r = rgba[inIdx];
+          const g = rgba[inIdx + 1];
+          const b = rgba[inIdx + 2];
+          const maxC = r >= g ? (r >= b ? r : b) : g >= b ? g : b;
+          const minC = r <= g ? (r <= b ? r : b) : g <= b ? g : b;
+          out[outIdx] = minC >= threshold && maxC - minC <= maxDiff ? 0 : 255;
+        }
+      }
+    } else if (reg.filter === 'adaptive_bright_inv') {
+      const radius = 14;
+      const delta = 24;
+      const minFloor = 100;
+      const val = new Uint8Array(rw * rh);
+      const strideI = rw + 1;
+      const integ = new Int32Array(strideI * (rh + 1));
+
+      for (let ly = 0; ly < rh; ly++) {
+        let rowSum = 0;
+        let inIdx = ((y0 + ly) * sheetW + x0) * 4;
+        const valRow = ly * rw;
+        const intCur = (ly + 1) * strideI;
+        const intPrev = ly * strideI;
+        for (let lx = 0; lx < rw; lx++, inIdx += 4) {
+          const r = rgba[inIdx];
+          const g = rgba[inIdx + 1];
+          const b = rgba[inIdx + 2];
+          const maxC = r >= g ? (r >= b ? r : b) : g >= b ? g : b;
+          val[valRow + lx] = maxC;
+          rowSum += maxC;
+          integ[intCur + lx + 1] = integ[intPrev + lx + 1] + rowSum;
+        }
+      }
+
+      for (let ly = 0; ly < rh; ly++) {
+        const ay0 = ly > radius ? ly - radius : 0;
+        const ay1 = ly + radius < rh ? ly + radius : rh - 1;
+        const outRow = (y0 + ly) * sheetW + x0;
+        const valRow = ly * rw;
+        const rowIntTop = ay0 * strideI;
+        const rowIntBot = (ay1 + 1) * strideI;
+        const hSpan = ay1 - ay0 + 1;
+        for (let lx = 0; lx < rw; lx++) {
+          const ax0 = lx > radius ? lx - radius : 0;
+          const ax1 = lx + radius < rw ? lx + radius : rw - 1;
+          const area = (ax1 - ax0 + 1) * hSpan;
+          const sum =
+            integ[rowIntBot + ax1 + 1] -
+            integ[rowIntTop + ax1 + 1] -
+            integ[rowIntBot + ax0] +
+            integ[rowIntTop + ax0];
+          const cur = val[valRow + lx];
+          out[outRow + lx] = cur >= minFloor && cur * area >= sum + delta * area ? 0 : 255;
+        }
+      }
+    }
+  }
+
+  return out;
 }

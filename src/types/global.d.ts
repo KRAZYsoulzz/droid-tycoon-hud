@@ -121,6 +121,13 @@ export interface DroidHudBridge {
     pngBase64: string;
     bands: Array<{ name: string; yStart: number; yEnd: number }>;
   }) => Promise<{ ok: boolean; elapsedMs?: number; rois?: Record<string, string[]>; error?: string }>;
+  ocrRawBandSheet?: (payload: {
+    width: number;
+    height: number;
+    grayBytes: Uint8Array;
+    bands: Array<{ name: string; yStart: number; yEnd: number }>;
+  }) => Promise<{ ok: boolean; elapsedMs?: number; rois?: Record<string, string[]>; error?: string }>;
+  retryCardDeep?: () => Promise<{ ok: boolean }>;
   saveTemplate?: (template: SerializedTemplate) => Promise<{ ok: boolean; calibration?: CalibrationSummary; error?: string }>;
   startInputHooks?: () => Promise<{ ok: boolean; hooks?: boolean }>;
   stopInputHooks?: () => Promise<{ ok: boolean; hooks?: boolean }>;

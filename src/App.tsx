@@ -83,6 +83,7 @@ export function App() {
   const scanInFlightRef = useRef(false);
   const decisionInFlightRef = useRef(false);
   const lastDecisionHashRef = useRef<string | null>(null);
+  const lastNativeDeepHashRef = useRef<string | null>(null);
 
   // Auto-dismiss undo notice after 14 seconds
   useEffect(() => {
@@ -459,12 +460,16 @@ export function App() {
   );
 
   const processScanResult = useCallback(
-    (res: OcrScanOutput, isManual: boolean, fromPushStream = false): { needsDecisionFallback: boolean } => {
+    (
+      res: OcrScanOutput,
+      isManual: boolean,
+      fromPushStream = false
+    ): { needsDecisionFallback: boolean; cardResolved: boolean } => {
       if (!res.ok) {
         if (isManual && res.error) {
           pushDetection({ type: 'error', summary: `Scan failed: ${res.error}` });
         }
-        return { needsDecisionFallback: false };
+        return { needsDecisionFallback: false, cardResolved: false };
       }
 
       setLastScanInfo({
@@ -689,7 +694,7 @@ export function App() {
               rawLines: parsed.rawSummary,
             });
           }
-          return { needsDecisionFallback: true };
+          return { needsDecisionFallback: true, cardResolved: false };
         }
 
         commitDetectedCard(
@@ -703,10 +708,11 @@ export function App() {
           card.detectedLocation ?? 'work',
           res.frameHash
         );
+        return { needsDecisionFallback: false, cardResolved: Boolean(card.hasOwnerControls) };
       } else {
         lastCardKeyRef.current = null;
         if (res.screenKind === 'droid_card') {
-          return { needsDecisionFallback: true };
+          return { needsDecisionFallback: true, cardResolved: false };
         }
         if (isManual && parsed.rawSummary.length === 0) {
           const nonEmptyRois = Object.entries(res.rois ?? {})
@@ -726,7 +732,7 @@ export function App() {
         }
       }
 
-      return { needsDecisionFallback: false };
+      return { needsDecisionFallback: false, cardResolved: false };
     },
     [
       addDroidFromScan,
@@ -782,6 +788,7 @@ export function App() {
       if (ev.event === 'modal_transition') {
         if (ev.screenKind === 'hud') {
           lastCardKeyRef.current = null;
+          lastNativeDeepHashRef.current = null;
         }
         setLastScanInfo({
           monitorLabel: ev.monitorLabel || 'Primary Display',
@@ -823,7 +830,15 @@ export function App() {
       }
 
       if (ev.event === 'ocr_result') {
-        const { needsDecisionFallback } = processScanResult(ev, false, true);
+        const { needsDecisionFallback, cardResolved } = processScanResult(ev, false, true);
+        if (ev.screenKind === 'droid_card') {
+          if (wgcWatcherRef.current?.isRunning()) {
+            wgcWatcherRef.current.markCardOcrOutcome(ev.frameHash, cardResolved);
+          } else if (!cardResolved && ev.frameHash && ev.frameHash !== lastNativeDeepHashRef.current) {
+            lastNativeDeepHashRef.current = ev.frameHash;
+            void window.droidHud?.retryCardDeep?.();
+          }
+        }
         if (needsDecisionFallback) {
           triggerDecisionFallback(ev, false);
         }
