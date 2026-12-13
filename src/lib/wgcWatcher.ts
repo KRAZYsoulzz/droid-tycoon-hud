@@ -1562,7 +1562,13 @@ export class WgcLiveWatcher {
         res.resizedImageHeight || height
       );
       const rois = hudUpdateToRois(hud);
-      if (Object.keys(rois).length === 0) return;
+      if (Object.keys(rois).length === 0) {
+        recordDiag('warn', 'ocr', 'HUD crop OCR returned empty ROIs', {
+          elapsedMs: res.elapsedMs ?? 0,
+          rawTexts: res.texts.map((t: { text?: string }) => t?.text || '').filter(Boolean).slice(0, 12),
+        });
+        return;
+      }
 
       this.opts.onEvent({
         push: true,
