@@ -3,6 +3,7 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const { spawn } = require('child_process');
+const { Worker } = require('worker_threads');
 let autoUpdater = null;
 try {
   ({ autoUpdater } = require('electron-updater'));
@@ -958,6 +959,162 @@ ipcMain.handle('diag:open-logs-folder', async () => {
   }
 });
 
+let paddleWorker = null;
+let paddleReqSeq = 1;
+const pendingPaddleMap = new Map();
+let paddleStatus = {
+  ready: false,
+  loading: false,
+  error: null,
+  initMs: 0,
+  engine: 'paddle_onnx',
+};
+
+function ensurePaddleWorker() {
+  if (paddleWorker) return paddleWorker;
+  paddleStatus = { ...paddleStatus, loading: true, error: null };
+  const workerDir = __dirname
+    .replace(/app\.asar([\\/]?)$/i, 'app.asar.unpacked$1')
+    .replace(/app\.asar([\\/])/i, 'app.asar.unpacked$1');
+  const workerPath = path.join(workerDir, 'paddle-worker.mjs');
+  appendDiagLog('info', 'worker', 'Spawning PaddleOCR ONNX worker thread', { workerPath });
+
+  try {
+    paddleWorker = new Worker(workerPath);
+  } catch (err) {
+    paddleStatus = {
+      ready: false,
+      loading: false,
+      error: err?.message || 'Failed to spawn PaddleOCR worker',
+      initMs: 0,
+      engine: 'paddle_onnx',
+    };
+    appendDiagLog('error', 'worker', 'PaddleOCR worker spawn failed', { error: paddleStatus.error });
+    return null;
+  }
+
+  paddleWorker.on('message', (msg) => {
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.event === 'ready') {
+      paddleStatus = {
+        ready: Boolean(msg.ok),
+        loading: false,
+        error: msg.ok ? null : (msg.error || 'PaddleOCR init failed'),
+        initMs: msg.initMs || 0,
+        engine: 'paddle_onnx',
+      };
+      appendDiagLog(
+        msg.ok ? 'info' : 'error',
+        'worker',
+        msg.ok
+          ? `PaddleOCR ONNX ready in ${msg.initMs}ms`
+          : `PaddleOCR ONNX failed to initialize: ${paddleStatus.error}`,
+        msg.modelsDir ? { modelsDir: msg.modelsDir } : undefined
+      );
+      return;
+    }
+    if (typeof msg.id === 'number' && pendingPaddleMap.has(msg.id)) {
+      const entry = pendingPaddleMap.get(msg.id);
+      pendingPaddleMap.delete(msg.id);
+      entry.resolve(msg);
+    }
+  });
+
+  paddleWorker.on('error', (err) => {
+    const msg = err?.message || String(err);
+    paddleStatus = { ready: false, loading: false, error: msg, initMs: 0, engine: 'paddle_onnx' };
+    appendDiagLog('error', 'worker', 'PaddleOCR worker error', { error: msg });
+  });
+
+  paddleWorker.on('exit', (code) => {
+    appendDiagLog(code === 0 ? 'info' : 'warn', 'worker', `PaddleOCR worker exited (${code})`);
+    for (const entry of pendingPaddleMap.values()) {
+      entry.resolve({ ok: false, error: 'PaddleOCR worker exited' });
+    }
+    pendingPaddleMap.clear();
+    paddleWorker = null;
+    if (code !== 0) {
+      paddleStatus = {
+        ...paddleStatus,
+        ready: false,
+        loading: false,
+        error: paddleStatus.error || `PaddleOCR worker exited (${code})`,
+      };
+    }
+  });
+
+  return paddleWorker;
+}
+
+function sendPaddleCommand(payload, timeoutMs = 8000) {
+  return new Promise((resolve) => {
+    const worker = ensurePaddleWorker();
+    if (!worker) {
+      resolve({ ok: false, error: paddleStatus.error || 'PaddleOCR unavailable' });
+      return;
+    }
+    if (!paddleStatus.ready) {
+      resolve({ ok: false, error: paddleStatus.error || 'PaddleOCR still warming up' });
+      return;
+    }
+    const id = paddleReqSeq++;
+    const timer = setTimeout(() => {
+      pendingPaddleMap.delete(id);
+      resolve({ ok: false, error: 'PaddleOCR timeout' });
+    }, timeoutMs);
+    pendingPaddleMap.set(id, {
+      resolve: (res) => {
+        clearTimeout(timer);
+        resolve(res);
+      },
+    });
+    try {
+      const transferList =
+        payload?.rgbaBytes instanceof Uint8Array &&
+        payload.rgbaBytes.byteOffset === 0 &&
+        payload.rgbaBytes.byteLength === payload.rgbaBytes.buffer.byteLength
+          ? [payload.rgbaBytes.buffer]
+          : undefined;
+      worker.postMessage({ ...payload, id }, transferList);
+    } catch (err) {
+      clearTimeout(timer);
+      pendingPaddleMap.delete(id);
+      resolve({ ok: false, error: err?.message || 'Failed to dispatch PaddleOCR job' });
+    }
+  });
+}
+
+ipcMain.handle('scanner:paddle-status', () => {
+  return { ...paddleStatus };
+});
+
+ipcMain.handle('scanner:ocr-paddle-raw', async (_, payload) => {
+  if (!payload || !payload.rgbaBytes || typeof payload.width !== 'number' || typeof payload.height !== 'number') {
+    return { ok: false, error: 'Invalid PaddleOCR RGBA payload' };
+  }
+  const bytes = Buffer.isBuffer(payload.rgbaBytes)
+    ? new Uint8Array(payload.rgbaBytes.buffer, payload.rgbaBytes.byteOffset, payload.rgbaBytes.byteLength)
+    : payload.rgbaBytes instanceof Uint8Array
+    ? payload.rgbaBytes
+    : new Uint8Array(payload.rgbaBytes);
+  return sendPaddleCommand(
+    {
+      cmd: 'detect_rgba',
+      width: Math.max(1, Math.floor(payload.width)),
+      height: Math.max(1, Math.floor(payload.height)),
+      rgbaBytes: bytes,
+    },
+    8000
+  );
+});
+
+ipcMain.handle('scanner:ocr-paddle-file', async (_, filePath, maxWidth = 960) => {
+  if (!filePath || typeof filePath !== 'string') {
+    return { ok: false, error: 'Missing filePath' };
+  }
+  return sendPaddleCommand({ cmd: 'detect_file', filePath, maxWidth }, 10000);
+});
+
 app.whenReady().then(() => {
   const displays = screen.getAllDisplays().map((d) => `${d.bounds.width}x${d.bounds.height}@${d.scaleFactor}x`);
   appendDiagLog('info', 'runtime', `App ready v${app.getVersion()}`, {
@@ -966,8 +1123,9 @@ app.whenReady().then(() => {
   });
   createWindow();
   registerShortcuts();
-  // Immediately pre-warm PowerShell + C# Add-Type + WinRT OcrEngine in the background (0ms first-card cold start!)
+  // Immediately pre-warm PowerShell + WinRT OcrEngine AND local PaddleOCR PP-OCRv4 ONNX worker!
   prewarmScannerWorker();
+  ensurePaddleWorker();
   setupAutoUpdater();
   if (app.isPackaged && autoUpdater && !process.env.VITE_DEV_SERVER_URL) {
     setTimeout(() => {
@@ -981,6 +1139,14 @@ app.on('will-quit', () => {
   if (pendingStateWrite !== null) {
     writeJsonSafe(STATE_FILE, pendingStateWrite);
     pendingStateWrite = null;
+  }
+  if (paddleWorker) {
+    try {
+      void paddleWorker.terminate();
+    } catch {
+      // ignore
+    }
+    paddleWorker = null;
   }
   if (scannerProc && !scannerProc.killed) {
     try {

@@ -1,0 +1,451 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import sharp from 'sharp';
+import Ocr from '@gutenye/ocr-node';
+import { describe, expect, it } from 'vitest';
+import {
+  hudUpdateToRois,
+  parseHudCropFromTextBoxes,
+  parseTextFirstFrame,
+  stripRightButtonTokens,
+  type OcrTextBox,
+} from '../textFirstParser';
+import {
+  CENTER_GRID_LEN,
+  HUD_GRID_LEN,
+  computeGridHash,
+  computeGridMeanAbsDiff,
+  sampleCenterLumaGrid,
+  sampleHudLumaGrid,
+} from '../wgcWatcher';
+import { PROBE_H, PROBE_W } from '../frameDetector';
+import {
+  createDemoBaseInventory,
+  createInitialState,
+  stripLegacyDemoSeedOnDesktop,
+} from '../../store/useTrackerStore';
+
+function box(x0: number, y0: number, x1: number, y1: number, text: string, mean = 0.96): OcrTextBox {
+  return {
+    text,
+    mean,
+    box: [
+      [x0, y0],
+      [x1, y0],
+      [x1, y1],
+      [x0, y1],
+    ],
+  };
+}
+
+describe('Text-First PaddleOCR ONNX Parser & PS5 Controller Triggers', () => {
+  it('runs real end-to-end PaddleOCR ONNX on actual Fortnite MOUSE Droid Card screenshot (zero RGB gatekeeper)', async () => {
+    const imgPath = path.resolve(
+      process.cwd(),
+      'public/assets/aistudio/_EF65C9BA-0417-4E28-98F3-7642034B17A4__aacab5b0.png'
+    );
+    expect(fs.existsSync(imgPath)).toBe(true);
+
+    // Downsample to 640px RGBA exactly as WgcLiveWatcher does in production
+    const { data, info } = await sharp(imgPath)
+      .resize({ width: 640, withoutEnlargement: true })
+      .ensureAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+
+    const ocr = await Ocr.create();
+    const raw = (await ocr.detect({
+      data: new Uint8Array(data.buffer, data.byteOffset, data.byteLength),
+      width: info.width,
+      height: info.height,
+    })) as unknown as {
+      texts: OcrTextBox[];
+      resizedImageWidth: number;
+      resizedImageHeight: number;
+    };
+
+    expect(Array.isArray(raw.texts) && raw.texts.length >= 6).toBe(true);
+
+    const built = parseTextFirstFrame(
+      raw.texts,
+      raw.resizedImageWidth || info.width,
+      raw.resizedImageHeight || info.height,
+      { frameHash: 'real-mouse-e2e', monitorLabel: 'Test Fixture' }
+    );
+
+    expect(built.screenKind).toBe('droid_card');
+    expect(built.parsed.modal?.kind).toBe('droid_card');
+    if (built.parsed.modal?.kind === 'droid_card') {
+      expect(built.parsed.modal.droidId).toBe('MOUSE');
+      expect(built.parsed.modal.variant).toBe('BASE');
+      expect(built.parsed.modal.hasOwnerControls).toBe(true);
+      expect(built.parsed.modal.workUsed).toBe(29);
+      expect(built.parsed.modal.workMax).toBe(33);
+      expect(built.parsed.modal.loungeUsed).toBe(4);
+      expect(built.parsed.modal.loungeMax).toBe(11);
+    }
+  }, 20000);
+
+  it('passes all 7 real PC+PS5 controller screenshots end-to-end through PaddleOCR ONNX (Super Rebirth, Rebirth, Sell, HUD, Upgrade, Base, BB-8 Card)', async () => {
+    const ocr = await Ocr.create();
+    const runFull = async (rel: string, width = 640) => {
+      const fullPath = path.resolve(process.cwd(), rel);
+      expect(fs.existsSync(fullPath)).toBe(true);
+      const { data, info } = await sharp(fullPath)
+        .resize({ width, withoutEnlargement: true })
+        .ensureAlpha()
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      const raw = (await ocr.detect({
+        data: new Uint8Array(data.buffer, data.byteOffset, data.byteLength),
+        width: info.width,
+        height: info.height,
+      })) as unknown as {
+        texts: OcrTextBox[];
+        resizedImageWidth: number;
+        resizedImageHeight: number;
+      };
+      return parseTextFirstFrame(
+        raw.texts,
+        raw.resizedImageWidth || info.width,
+        raw.resizedImageHeight || info.height
+      );
+    };
+
+    // 1. Super Rebirth (640px fast pass detects modal + rank/variant/nova; 960px retry fills small LEGENDARY rarity)
+    const srbFast = await runFull('public/assets/aistudio/dd4d1859-78ab-4a14-8d9c-55318d6f0454_513d630d.jpg', 640);
+    expect(srbFast.screenKind).toBe('super_rebirth_modal');
+    const srb = await runFull('public/assets/aistudio/dd4d1859-78ab-4a14-8d9c-55318d6f0454_513d630d.jpg', 960);
+    expect(srb.screenKind).toBe('super_rebirth_modal');
+    if (srb.parsed.modal?.kind === 'super_rebirth_modal') {
+      expect(srb.parsed.modal.requiredRebirthRank).toBe(12);
+      expect(srb.parsed.modal.requiredVariant).toBe('RAINBOW');
+      expect(srb.parsed.modal.requiredRarity).toBe('LEGENDARY');
+      expect(srb.parsed.modal.novaReward).toBe(2);
+    }
+
+    // 2. Rebirth Rank 10 / Path 6
+    const rb = await runFull('public/assets/aistudio/3cdb614f-5498-4905-80c7-85cf06f99614_bfd8785d.jpg');
+    expect(rb.screenKind).toBe('rebirth_modal');
+    if (rb.parsed.modal?.kind === 'rebirth_modal') {
+      expect(rb.parsed.modal.cycleId).toBe('RBC6');
+      expect(rb.parsed.modal.targetRank).toBe(10);
+    }
+
+    // 3. Sell Confirmation Modal
+    const sell = await runFull('public/assets/aistudio/0bbc4368-1b26-48d2-9aa0-45fefd6f16e9_da444b52.jpg');
+    expect(sell.screenKind).toBe('sell_modal');
+
+    // 4. World HUD (exact production bottom-left crop: x 0..38%, y 66..98% @ 880px)
+    const hudPath = path.resolve(
+      process.cwd(),
+      'public/assets/aistudio/8108268a-4625-4422-8351-3600b32a0532_e5cd08fa.jpg'
+    );
+    const hudMeta = await sharp(hudPath).metadata();
+    const vw = hudMeta.width!;
+    const vh = hudMeta.height!;
+    const hsy = Math.floor(vh * 0.66);
+    const hudImg = await sharp(hudPath)
+      .extract({
+        left: 0,
+        top: hsy,
+        width: Math.ceil(vw * 0.38),
+        height: Math.min(vh - hsy, Math.ceil(vh * 0.32)),
+      })
+      .resize({ width: 880, withoutEnlargement: true })
+      .ensureAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    const hudRaw = (await ocr.detect({
+      data: new Uint8Array(hudImg.data.buffer, hudImg.data.byteOffset, hudImg.data.byteLength),
+      width: hudImg.info.width,
+      height: hudImg.info.height,
+    })) as unknown as {
+      texts: OcrTextBox[];
+      resizedImageWidth: number;
+      resizedImageHeight: number;
+    };
+    const hud = parseHudCropFromTextBoxes(
+      hudRaw.texts,
+      hudRaw.resizedImageWidth || hudImg.info.width,
+      hudRaw.resizedImageHeight || hudImg.info.height
+    );
+    expect(hud.creditsText).toBe('218.83B');
+    expect(hud.upgradeChipsText).toBe('17.73K');
+    expect(hud.novaCrystalsText).toBe('3.13K');
+    expect(hud.rebirthLevel).toBe(9);
+    expect(hud.kyberCrystalsText).toBe('18');
+    expect(hud.companions).toContain('CHOPPER');
+    expect(hud.companions).toContain('BB-8');
+
+    // 5. Upgrade Modal (640px fast pass detects J09-4MN + 6000 chips; 960px retry reads BESKAR tier)
+    const upgFast = await runFull('public/assets/aistudio/ee528123-43df-471e-adb4-68d2503308dd_40fd2459.jpg', 640);
+    expect(upgFast.screenKind).toBe('upgrade_modal');
+    const upg = await runFull('public/assets/aistudio/ee528123-43df-471e-adb4-68d2503308dd_40fd2459.jpg', 960);
+    expect(upg.screenKind).toBe('upgrade_modal');
+    if (upg.parsed.modal?.kind === 'upgrade_modal') {
+      expect(upg.parsed.modal.droidId).toBe('J09-4MN');
+      expect(upg.parsed.modal.fromVariant).toBe('RAINBOW');
+      expect(upg.parsed.modal.toVariant).toBe('BESKAR');
+      expect(upg.parsed.modal.chipCost).toBe(6000);
+    }
+
+    // 6. Base World View (must NOT false-trigger any modal!)
+    const base = await runFull('public/assets/aistudio/c67bcc3a-40b3-423a-a876-83fbffa20372_d24bd047.jpg');
+    expect(base.screenKind).toBe('hud');
+
+    // 7. BB-8 Owned Droid Card (Iconic with RETURN button, large HUD scale)
+    const bb8 = await runFull('public/assets/aistudio/08898501-6413-4442-8b5b-048b8c2fd1b0_c7adc436.jpg');
+    expect(bb8.screenKind).toBe('droid_card');
+    if (bb8.parsed.modal?.kind === 'droid_card') {
+      expect(bb8.parsed.modal.droidId).toBe('BB-8');
+      expect(bb8.parsed.modal.variant).toBe('BASE');
+      expect(bb8.parsed.modal.hasOwnerControls).toBe(true);
+      expect(bb8.parsed.modal.workUsed).toBe(11);
+      expect(bb8.parsed.modal.workMax).toBe(18);
+      expect(bb8.parsed.modal.loungeUsed).toBe(3);
+      expect(bb8.parsed.modal.loungeMax).toBe(9);
+    }
+  }, 30000);
+
+  it('parses PS5 DualSense controller Droid Card with PlayStation glyphs and zero KB+M keys', () => {
+    const W = 640;
+    const H = 360;
+    const boxes: OcrTextBox[] = [
+      box(360, 42, 540, 68, 'X WORK 18/25'),
+      box(80, 72, 260, 108, 'GONK L1 SWAP 2/2'),
+      box(80, 112, 230, 134, 'GALACTIC LEGENDARY'),
+      box(360, 118, 535, 144, 'FUSION 1/3'),
+      box(360, 158, 535, 184, 'LOUNGE 3/9'),
+      box(80, 198, 250, 222, 'DROID PERK'),
+      box(360, 200, 535, 226, 'CUSTOMIZE'),
+      box(360, 238, 445, 264, 'SELL'),
+      box(460, 238, 540, 264, '2.45M'),
+      box(360, 278, 535, 304, 'O CLOSE'),
+      box(70, 326, 210, 350, 'BB-8 CHOPPER'),
+    ];
+
+    const built = parseTextFirstFrame(boxes, W, H, { frameHash: 'ps5-gonk' });
+    expect(built.screenKind).toBe('droid_card');
+    expect(built.parsed.modal?.kind).toBe('droid_card');
+    if (built.parsed.modal?.kind === 'droid_card') {
+      expect(built.parsed.modal.droidId).toBe('GONK');
+      expect(built.parsed.modal.variant).toBe('GALACTIC');
+      expect(built.parsed.modal.hasOwnerControls).toBe(true);
+      expect(built.parsed.modal.workUsed).toBe(18);
+      expect(built.parsed.modal.workMax).toBe(25);
+      expect(built.parsed.modal.loungeUsed).toBe(3);
+      expect(built.parsed.modal.loungeMax).toBe(9);
+    }
+    expect(stripRightButtonTokens('GONK L1 SWAP 2/2')).toBe('GONK');
+    expect(stripRightButtonTokens('R2-D2 O CLOSE')).toBe('R2-D2');
+  });
+
+  it('classifies sell_modal, droid_sold, upgrade_modal, rebirth_modal, super_rebirth_modal, and rejects world HUD text', () => {
+    const W = 640;
+    const H = 360;
+
+    const sellModal = parseTextFirstFrame(
+      [
+        box(200, 80, 440, 115, 'SELL DROID?'),
+        box(140, 140, 500, 175, 'Are you sure you want to sell this droid?'),
+        box(160, 230, 280, 265, 'O CLOSE'),
+        box(360, 230, 480, 265, 'X CONFIRM'),
+      ],
+      W,
+      H
+    );
+    expect(sellModal.screenKind).toBe('sell_modal');
+
+    const soldToast = parseTextFirstFrame(
+      [box(210, 120, 430, 160, 'DROID SOLD!'), box(240, 170, 400, 200, '+665')],
+      W,
+      H
+    );
+    expect(soldToast.screenKind).toBe('droid_sold');
+
+    const upgradeModal = parseTextFirstFrame(
+      [
+        box(200, 40, 440, 75, 'UPGRADE DROID?'),
+        box(140, 190, 280, 220, 'R2-D2'),
+        box(140, 225, 280, 250, 'GOLD EPIC'),
+        box(360, 190, 500, 220, 'R2-D2'),
+        box(360, 225, 500, 250, 'DIAMOND EPIC'),
+        box(250, 275, 390, 305, '450'),
+      ],
+      W,
+      H
+    );
+    expect(upgradeModal.screenKind).toBe('upgrade_modal');
+
+    const rebirthModal = parseTextFirstFrame(
+      [
+        box(40, 20, 180, 50, 'REBIRTH'),
+        box(190, 20, 310, 50, 'RANK 14'),
+        box(480, 20, 600, 50, 'PATH 6'),
+      ],
+      W,
+      H
+    );
+    expect(rebirthModal.screenKind).toBe('rebirth_modal');
+
+    const superRbModal = parseTextFirstFrame(
+      [
+        box(200, 45, 440, 80, 'SUPER REBIRTH'),
+        box(500, 70, 580, 95, '33'),
+        box(80, 160, 220, 190, 'RANK 12'),
+        box(260, 160, 400, 190, 'GAIN 2x NOVA'),
+      ],
+      W,
+      H
+    );
+    expect(superRbModal.screenKind).toBe('super_rebirth_modal');
+
+    const worldHud = parseTextFirstFrame(
+      [
+        box(40, 280, 180, 310, 'PRESS SQUARE TO INTERACT'),
+        box(250, 310, 360, 340, 'MOUSE'),
+      ],
+      W,
+      H
+    );
+    expect(worldHud.screenKind).toBe('hud');
+  });
+
+  it('reads HUD currencies across 60%, 80%, and 100% scales without Auto-Sync', () => {
+    for (const s of [0.6, 0.8, 1.0]) {
+      const W = 512;
+      const H = 220;
+      const baseY = Math.round(H * (1 - 0.52 * s));
+      const boxes: OcrTextBox[] = [
+        box(
+          Math.round(28 * s),
+          baseY,
+          Math.round(170 * s),
+          baseY + Math.round(44 * s),
+          '15.26T'
+        ),
+        box(
+          Math.round(190 * s),
+          baseY + Math.round(2 * s),
+          Math.round(270 * s),
+          baseY + Math.round(20 * s),
+          '74.02K'
+        ),
+        box(
+          Math.round(290 * s),
+          baseY + Math.round(2 * s),
+          Math.round(355 * s),
+          baseY + Math.round(20 * s),
+          '895'
+        ),
+        box(
+          Math.round(190 * s),
+          baseY + Math.round(26 * s),
+          Math.round(240 * s),
+          baseY + Math.round(44 * s),
+          '27'
+        ),
+        box(
+          Math.round(290 * s),
+          baseY + Math.round(26 * s),
+          Math.round(345 * s),
+          baseY + Math.round(44 * s),
+          '21'
+        ),
+        box(20, H - 28, 180, H - 8, 'BB-8 CHOPPER'),
+      ];
+
+      const hud = parseHudCropFromTextBoxes(boxes, W, H);
+      expect(hud.creditsText).toBe('15.26T');
+      expect(hud.upgradeChipsText).toBe('74.02K');
+      expect(hud.novaCrystalsText).toBe('895');
+      expect(hud.rebirthLevel).toBe(27);
+      expect(hud.kyberCrystalsText).toBe('21');
+      expect(hud.companions).toEqual(['BB-8', 'CHOPPER']);
+
+      const rois = hudUpdateToRois(hud);
+      expect(rois.hud_credits).toEqual(['15.26T']);
+      expect(rois.hud_row_top).toEqual(['74.02K 895']);
+      expect(rois.hud_row_bot).toEqual(['27 21']);
+    }
+  });
+
+  it('detects center-screen modal luma jump and stabilizes perceptual hash when static', () => {
+    const frameA = new Uint8ClampedArray(PROBE_W * PROBE_H * 4);
+    const frameB = new Uint8ClampedArray(PROBE_W * PROBE_H * 4);
+    for (let i = 0; i < frameA.length; i += 4) {
+      frameA[i] = 30;
+      frameA[i + 1] = 30;
+      frameA[i + 2] = 30;
+      frameA[i + 3] = 255;
+      frameB[i] = 180;
+      frameB[i + 1] = 180;
+      frameB[i + 2] = 180;
+      frameB[i + 3] = 255;
+    }
+
+    const gA = new Uint8Array(CENTER_GRID_LEN);
+    const gB = new Uint8Array(CENTER_GRID_LEN);
+    const gB2 = new Uint8Array(CENTER_GRID_LEN);
+    sampleCenterLumaGrid(frameA, gA);
+    sampleCenterLumaGrid(frameB, gB);
+    sampleCenterLumaGrid(frameB, gB2);
+
+    expect(computeGridMeanAbsDiff(gA, gB)).toBeGreaterThan(100);
+    expect(computeGridMeanAbsDiff(gB, gB2)).toBe(0);
+    expect(computeGridHash(gA)).not.toBe(computeGridHash(gB));
+    expect(computeGridHash(gB)).toBe(computeGridHash(gB2));
+
+    const hA = new Uint8Array(HUD_GRID_LEN);
+    const hB = new Uint8Array(HUD_GRID_LEN);
+    sampleHudLumaGrid(frameA, hA);
+    sampleHudLumaGrid(frameB, hB);
+    expect(computeGridHash(hA)).not.toBe(computeGridHash(hB));
+  });
+
+  it('starts fresh Electron desktop empty and strips legacy auto-seeded demo droids while keeping real OCR droids', () => {
+    const desktopInitial = createInitialState(true);
+    expect(desktopInitial.inventory.length).toBe(0);
+    expect(Object.keys(desktopInitial.droidex).length).toBe(0);
+    expect(desktopInitial.currentRebirth).toBe(0);
+    expect(desktopInitial.telemetry.creditsText).toBe('—');
+
+    const webPreviewInitial = createInitialState(false);
+    expect(webPreviewInitial.inventory.length).toBe(12);
+
+    const realDroid = {
+      uid: 'real-1',
+      droidId: 'MOUSE',
+      variant: 'GOLD' as const,
+      location: 'work' as const,
+      addedAt: 1000,
+      updatedAt: 1000,
+      source: 'ocr-card' as const,
+    };
+    const migrated = stripLegacyDemoSeedOnDesktop(
+      {
+        scannerPresetVersion: 7,
+        inventory: [...createDemoBaseInventory(), realDroid],
+        currentRebirth: 5,
+        telemetry: {
+          creditsText: '2.4M',
+          upgradeChipsText: '120',
+          kyberCrystalsText: '3',
+          novaCrystalsText: '10',
+          rebirthLevel: 5,
+          workSlotsUsed: 5,
+          workSlotsMax: 10,
+          loungeSlotsUsed: 0,
+          loungeSlotsMax: 5,
+          companions: [],
+          lastUpdatedAt: 1000,
+        },
+      },
+      true
+    );
+    expect(migrated.inventory?.length).toBe(1);
+    expect(migrated.inventory?.[0].uid).toBe('real-1');
+    expect(migrated.telemetry?.creditsText).toBe('2.4M');
+  });
+});

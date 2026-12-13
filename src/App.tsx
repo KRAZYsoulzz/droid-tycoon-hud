@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CommandDeck, type DeckTab } from './components/CommandDeck';
 import { CompactHud } from './components/CompactHud';
-import { GAME_DATA, VARIANT_RANK, VARIANT_STYLES, getNextVariant } from './data';
+import { GAME_DATA, VARIANT_RANK, VARIANT_STYLES, getNextVariant, getPreviousVariant, parseCompactNumber } from './data';
 import { parseScannerFrame, type OcrScanOutput } from './lib/ocrParser';
 import { evaluateInventory, getUpcomingNeeds } from './lib/sellAdvisor';
 import {
@@ -9,10 +9,12 @@ import {
   onDroidCardResolved,
   onInputSignal,
   onModalTransition,
+  verifyUpgradeOutcome,
   type SellMachineAction,
   type SellMachineState,
 } from './lib/sellStateMachine';
 import { WgcLiveWatcher } from './lib/wgcWatcher';
+import { parseTextFirstFrame } from './lib/textFirstParser';
 import {
   diagLogger,
   formatDiagnosticSummaryText,
@@ -23,7 +25,14 @@ import {
 } from './lib/diagnostics';
 import { useTrackerStore } from './store/useTrackerStore';
 import type { CycleId, DroidLocation, KyberColor, OwnedDroid, UndoableNotice, VariantId } from './types/game';
-import type { CalibrationSummary, ScannerPushEvent, StreamMetricsEvent, UpdateStatusEvent } from './types/global';
+import type {
+  CalibrationSummary,
+  PaddleStatusResult,
+  ScannerPushEvent,
+  StreamMetricsEvent,
+  UpdateStatusEvent,
+  VisionInspectionResult,
+} from './types/global';
 
 function getInitialMode(): 'hud' | 'deck' {
   if (typeof window !== 'undefined') {
@@ -86,6 +95,9 @@ export function App() {
   const [lastHudOcrDebug, setLastHudOcrDebug] = useState<LastOcrDebugSnapshot | null>(null);
   const [exportingBugReport, setExportingBugReport] = useState(false);
   const [bugReportNotice, setBugReportNotice] = useState<string | null>(null);
+  const [paddleStatus, setPaddleStatus] = useState<PaddleStatusResult | null>(null);
+  const [visionInspection, setVisionInspection] = useState<VisionInspectionResult | null>(null);
+  const [inspectingVision, setInspectingVision] = useState(false);
 
   const sellMachineRef = useRef<SellMachineState>(createInitialSellMachineState());
   const wgcWatcherRef = useRef<WgcLiveWatcher | null>(null);
@@ -93,7 +105,15 @@ export function App() {
   const lastRebirthKeyRef = useRef<string | null>(null);
   const lastSuperKeyRef = useRef<string | null>(null);
   const pendingHudRbRef = useRef<{ value: number; count: number } | null>(null);
-  const pendingUpgradeRef = useRef<{ droidId: string; fromVariant: VariantId; toVariant: VariantId } | null>(null);
+  const pendingUpgradeRef = useRef<{
+    droidId: string;
+    fromVariant: VariantId;
+    toVariant: VariantId;
+    chipCost: number | null;
+    preChips: number | null;
+    closedAt: number | null;
+    fallbackTimerId?: number;
+  } | null>(null);
   const scanInFlightRef = useRef(false);
   const decisionInFlightRef = useRef(false);
   const lastDecisionHashRef = useRef<string | null>(null);
@@ -242,6 +262,8 @@ export function App() {
           setUndoNotice({
             id: `${Date.now()}`,
             kind: 'removed',
+            titleLabel: 'Sold & Removed',
+            source: 'scan',
             message: `Sold & removed ${match.droidId} (${VARIANT_STYLES[match.variant].label})`,
             droidId: match.droidId,
             variant: match.variant,
@@ -293,6 +315,8 @@ export function App() {
         setUndoNotice({
           id: `${Date.now()}`,
           kind: 'removed',
+          titleLabel: 'Removed from Base',
+          source: 'manual',
           message: `Removed ${item.droidId} (${VARIANT_STYLES[item.variant].label})`,
           droidId: item.droidId,
           variant: item.variant,
@@ -302,6 +326,66 @@ export function App() {
       }
     },
     [state.inventory, removeDroid]
+  );
+
+  const handleAddDroidWithNotice = useCallback(
+    (droidId: string, variant: VariantId, location: DroidLocation = 'work') => {
+      addDroid(droidId, variant, location, 'manual');
+      setUndoNotice({
+        id: `${Date.now()}`,
+        kind: 'added',
+        titleLabel: 'Added to Base',
+        source: 'manual',
+        message: `Added ${droidId} (${VARIANT_STYLES[variant].label})`,
+        droidId,
+        variant,
+        timestamp: Date.now(),
+      });
+    },
+    [addDroid]
+  );
+
+  const handleUpgradeDroidWithNotice = useCallback(
+    (uid: string) => {
+      const item = state.inventory.find((i) => i.uid === uid);
+      if (!item) return;
+      const nextVar = getNextVariant(item.variant);
+      if (!nextVar) return;
+      stepUpgradeDroid(uid);
+      setUndoNotice({
+        id: `${Date.now()}`,
+        kind: 'upgraded',
+        titleLabel: 'Tier Upgraded',
+        source: 'manual',
+        message: `Upgraded ${item.droidId} (${VARIANT_STYLES[item.variant].label} → ${VARIANT_STYLES[nextVar].label})`,
+        droidId: item.droidId,
+        variant: nextVar,
+        prevVariant: item.variant,
+        timestamp: Date.now(),
+      });
+    },
+    [state.inventory, stepUpgradeDroid]
+  );
+
+  const handleUpdateVariantWithNotice = useCallback(
+    (uid: string, nextVariant: VariantId) => {
+      const item = state.inventory.find((i) => i.uid === uid);
+      updateDroidVariant(uid, nextVariant, 'manual');
+      if (item && item.variant !== nextVariant) {
+        setUndoNotice({
+          id: `${Date.now()}`,
+          kind: 'upgraded',
+          titleLabel: 'Tier Updated',
+          source: 'manual',
+          message: `Updated ${item.droidId} (${VARIANT_STYLES[item.variant].label} → ${VARIANT_STYLES[nextVariant].label})`,
+          droidId: item.droidId,
+          variant: nextVariant,
+          prevVariant: item.variant,
+          timestamp: Date.now(),
+        });
+      }
+    },
+    [state.inventory, updateDroidVariant]
   );
 
   const handleFulfillRebirthReq = useCallback(
@@ -317,6 +401,8 @@ export function App() {
         setUndoNotice({
           id: `${Date.now()}`,
           kind: 'removed',
+          titleLabel: 'Removed from Base',
+          source: 'manual',
           message: `Unmarked ${directMet.droidId} (${VARIANT_STYLES[directMet.variant].label})`,
           droidId: directMet.droidId,
           variant: directMet.variant,
@@ -336,6 +422,8 @@ export function App() {
         setUndoNotice({
           id: `${Date.now()}`,
           kind: 'removed',
+          titleLabel: 'Removed from Base',
+          source: 'manual',
           message: `Unmarked ${shortcutMet.droidId} (${VARIANT_STYLES[shortcutMet.variant].label})`,
           droidId: shortcutMet.droidId,
           variant: shortcutMet.variant,
@@ -351,6 +439,8 @@ export function App() {
         setUndoNotice({
           id: `${Date.now()}`,
           kind: 'upgraded',
+          titleLabel: 'Tier Upgraded',
+          source: 'manual',
           message: `Upgraded ${droidId} (${VARIANT_STYLES[ownedLower.variant].label} → ${VARIANT_STYLES[requiredTier].label})`,
           droidId,
           variant: requiredTier,
@@ -361,6 +451,8 @@ export function App() {
         setUndoNotice({
           id: `${Date.now()}`,
           kind: 'added',
+          titleLabel: 'Added to Base',
+          source: 'manual',
           message: `Added ${droidId} (${VARIANT_STYLES[requiredTier].label})`,
           droidId,
           variant: requiredTier,
@@ -423,6 +515,8 @@ export function App() {
         setUndoNotice({
           id: `${Date.now()}`,
           kind: 'added',
+          titleLabel: 'Logged to Base',
+          source: 'scan',
           message: `Logged ${droidId} (${VARIANT_STYLES[variant].label})`,
           droidId,
           variant,
@@ -509,7 +603,10 @@ export function App() {
       res: OcrScanOutput,
       isManual: boolean,
       fromPushStream = false,
-      ocrMeta?: { mode?: 'raw_gray8' | 'png' | 'native'; stage?: 'fast' | 'deep' | 'hud' | 'manual' }
+      ocrMeta?: {
+        mode?: 'raw_gray8' | 'png' | 'native' | 'paddle_onnx';
+        stage?: 'fast' | 'deep' | 'hud' | 'manual' | 'text_first';
+      }
     ): { needsDecisionFallback: boolean; cardResolved: boolean; cardDiagnostic: string | null } => {
       if (!res.ok) {
         recordDiag('error', 'ocr', res.error || 'OCR scan failed', {
@@ -601,6 +698,42 @@ export function App() {
             });
           }
         }
+
+        // Chip-drop verification for a recently closed Upgrade Modal (catches PS5 B-CLOSE cancels!)
+        if (parsed.hud.upgradeChipsText && pendingUpgradeRef.current?.closedAt) {
+          const pending = pendingUpgradeRef.current;
+          const postChips = parseCompactNumber(parsed.hud.upgradeChipsText);
+          const outcome = verifyUpgradeOutcome(pending.preChips, pending.chipCost, postChips);
+          if (outcome === 'confirmed') {
+            if (pending.fallbackTimerId) window.clearTimeout(pending.fallbackTimerId);
+            pendingUpgradeRef.current = null;
+            if (state.autoApplyUpgrades) {
+              promoteDroidByNameAndVariant(pending.droidId, pending.fromVariant, pending.toVariant);
+              setUndoNotice({
+                id: `${Date.now()}`,
+                kind: 'upgraded',
+                titleLabel: 'Tier Upgraded',
+                source: 'scan',
+                message: `Upgraded ${pending.droidId} to ${VARIANT_STYLES[pending.toVariant].label}`,
+                droidId: pending.droidId,
+                variant: pending.toVariant,
+                prevVariant: pending.fromVariant,
+                timestamp: Date.now(),
+              });
+              pushDetection({
+                type: 'upgrade_modal',
+                summary: `Auto-Promoted (Chips verified): ${pending.droidId} (${pending.fromVariant} -> ${pending.toVariant})`,
+              });
+            }
+          } else if (outcome === 'cancelled') {
+            if (pending.fallbackTimerId) window.clearTimeout(pending.fallbackTimerId);
+            pendingUpgradeRef.current = null;
+            pushDetection({
+              type: 'upgrade_modal',
+              summary: `Upgrade Cancelled (Chips unchanged): ${pending.droidId}`,
+            });
+          }
+        }
       }
 
       // 2-frame debounce on HUD rebirth rank
@@ -641,31 +774,72 @@ export function App() {
         });
       }
 
-      // Commit or cancel a pending Upgrade when the modal closes
-      if (pendingUpgradeRef.current && parsed.modal?.kind !== 'upgrade_modal') {
+      // Commit or cancel a pending Upgrade when the modal closes (if not already waiting on chip verification)
+      if (pendingUpgradeRef.current && !pendingUpgradeRef.current.closedAt && parsed.modal?.kind !== 'upgrade_modal') {
         const pending = pendingUpgradeRef.current;
-        pendingUpgradeRef.current = null;
-
         const returnedToUnupgradedCard =
           parsed.modal?.kind === 'droid_card' &&
           parsed.modal.droidId === pending.droidId &&
           parsed.modal.variant === pending.fromVariant;
 
-        if (!returnedToUnupgradedCard && state.autoApplyUpgrades) {
-          promoteDroidByNameAndVariant(pending.droidId, pending.fromVariant, pending.toVariant);
-          setUndoNotice({
-            id: `${Date.now()}`,
-            kind: 'upgraded',
-            message: `Upgraded ${pending.droidId} to ${VARIANT_STYLES[pending.toVariant].label}`,
-            droidId: pending.droidId,
-            variant: pending.toVariant,
-            prevVariant: pending.fromVariant,
-            timestamp: Date.now(),
-          });
-          pushDetection({
-            type: 'upgrade_modal',
-            summary: `Auto-Promoted: ${pending.droidId} -> ${pending.toVariant}`,
-          });
+        if (returnedToUnupgradedCard) {
+          if (pending.fallbackTimerId) window.clearTimeout(pending.fallbackTimerId);
+          pendingUpgradeRef.current = null;
+        } else {
+          const canVerifyChips =
+            pending.preChips != null &&
+            pending.chipCost != null &&
+            pending.chipCost >= Math.max(20, pending.preChips * 0.015) &&
+            Boolean(wgcWatcherRef.current?.isRunning() && wgcWatcherRef.current?.isPaddleReady());
+
+          if (canVerifyChips) {
+            pending.closedAt = Date.now();
+            wgcWatcherRef.current?.triggerImmediateHudRefresh();
+            pending.fallbackTimerId = window.setTimeout(() => {
+              const cur = pendingUpgradeRef.current;
+              if (!cur || cur !== pending) return;
+              pendingUpgradeRef.current = null;
+              if (state.autoApplyUpgrades) {
+                promoteDroidByNameAndVariant(cur.droidId, cur.fromVariant, cur.toVariant);
+                setUndoNotice({
+                  id: `${Date.now()}`,
+                  kind: 'upgraded',
+                  titleLabel: 'Tier Upgraded',
+                  source: 'scan',
+                  message: `Upgraded ${cur.droidId} to ${VARIANT_STYLES[cur.toVariant].label}`,
+                  droidId: cur.droidId,
+                  variant: cur.toVariant,
+                  prevVariant: cur.fromVariant,
+                  timestamp: Date.now(),
+                });
+                pushDetection({
+                  type: 'upgrade_modal',
+                  summary: `Auto-Promoted: ${cur.droidId} (${cur.fromVariant} -> ${cur.toVariant})`,
+                });
+              }
+            }, 1600);
+          } else {
+            if (pending.fallbackTimerId) window.clearTimeout(pending.fallbackTimerId);
+            pendingUpgradeRef.current = null;
+            if (state.autoApplyUpgrades) {
+              promoteDroidByNameAndVariant(pending.droidId, pending.fromVariant, pending.toVariant);
+              setUndoNotice({
+                id: `${Date.now()}`,
+                kind: 'upgraded',
+                titleLabel: 'Tier Upgraded',
+                source: 'scan',
+                message: `Upgraded ${pending.droidId} to ${VARIANT_STYLES[pending.toVariant].label}`,
+                droidId: pending.droidId,
+                variant: pending.toVariant,
+                prevVariant: pending.fromVariant,
+                timestamp: Date.now(),
+              });
+              pushDetection({
+                type: 'upgrade_modal',
+                summary: `Auto-Promoted: ${pending.droidId} (${pending.fromVariant} -> ${pending.toVariant})`,
+              });
+            }
+          }
         }
       }
 
@@ -759,13 +933,23 @@ export function App() {
             ? sellMachineRef.current.activeCard.variant
             : null;
         const existing = state.inventory.find((i) => i.droidId === droidId);
-        const resolvedFrom = fromVariant ?? viewedVariant ?? existing?.variant ?? 'BASE';
+        const inferredFromTo = toVariant ? getPreviousVariant(toVariant) : null;
+        const resolvedFrom = fromVariant ?? inferredFromTo ?? viewedVariant ?? existing?.variant ?? 'BASE';
         const resolvedTo = toVariant ?? getNextVariant(resolvedFrom) ?? 'GOLD';
+        const prevPending = pendingUpgradeRef.current;
+        if (prevPending?.fallbackTimerId) window.clearTimeout(prevPending.fallbackTimerId);
+        const preChips =
+          prevPending?.droidId === droidId && prevPending.preChips != null
+            ? prevPending.preChips
+            : parseCompactNumber(state.telemetry.upgradeChipsText);
 
         pendingUpgradeRef.current = {
           droidId,
           fromVariant: resolvedFrom,
           toVariant: resolvedTo,
+          chipCost: chipCost ?? prevPending?.chipCost ?? null,
+          preChips,
+          closedAt: null,
         };
 
         pushDetection({
@@ -873,6 +1057,7 @@ export function App() {
       state.currentRebirth,
       state.cycleId,
       state.inventory,
+      state.telemetry.upgradeChipsText,
       state.visitingMode,
       upcomingNeeds,
       updateSuperRebirth,
@@ -933,25 +1118,67 @@ export function App() {
           at: ev.ts || Date.now(),
         });
 
-        // Commit pending upgrade immediately on transition out of upgrade_modal
-        if (pendingUpgradeRef.current && ev.screenKind !== 'upgrade_modal' && ev.screenKind !== 'droid_card') {
+        // Verify or commit pending upgrade when exiting upgrade_modal
+        if (
+          pendingUpgradeRef.current &&
+          !pendingUpgradeRef.current.closedAt &&
+          ev.screenKind !== 'upgrade_modal' &&
+          ev.screenKind !== 'droid_card'
+        ) {
           const pending = pendingUpgradeRef.current;
-          pendingUpgradeRef.current = null;
-          if (state.autoApplyUpgrades) {
-            promoteDroidByNameAndVariant(pending.droidId, pending.fromVariant, pending.toVariant);
-            setUndoNotice({
-              id: `${Date.now()}`,
-              kind: 'upgraded',
-              message: `Upgraded ${pending.droidId} to ${VARIANT_STYLES[pending.toVariant].label}`,
-              droidId: pending.droidId,
-              variant: pending.toVariant,
-              prevVariant: pending.fromVariant,
-              timestamp: Date.now(),
-            });
-            pushDetection({
-              type: 'upgrade_modal',
-              summary: `Auto-Promoted: ${pending.droidId} -> ${pending.toVariant}`,
-            });
+          const canVerifyChips =
+            pending.preChips != null &&
+            pending.chipCost != null &&
+            pending.chipCost >= Math.max(20, pending.preChips * 0.015) &&
+            Boolean(wgcWatcherRef.current?.isRunning() && wgcWatcherRef.current?.isPaddleReady());
+
+          if (canVerifyChips) {
+            pending.closedAt = Date.now();
+            wgcWatcherRef.current?.triggerImmediateHudRefresh();
+            pending.fallbackTimerId = window.setTimeout(() => {
+              const cur = pendingUpgradeRef.current;
+              if (!cur || cur !== pending) return;
+              pendingUpgradeRef.current = null;
+              if (state.autoApplyUpgrades) {
+                promoteDroidByNameAndVariant(cur.droidId, cur.fromVariant, cur.toVariant);
+                setUndoNotice({
+                  id: `${Date.now()}`,
+                  kind: 'upgraded',
+                  titleLabel: 'Tier Upgraded',
+                  source: 'scan',
+                  message: `Upgraded ${cur.droidId} to ${VARIANT_STYLES[cur.toVariant].label}`,
+                  droidId: cur.droidId,
+                  variant: cur.toVariant,
+                  prevVariant: cur.fromVariant,
+                  timestamp: Date.now(),
+                });
+                pushDetection({
+                  type: 'upgrade_modal',
+                  summary: `Auto-Promoted: ${cur.droidId} (${cur.fromVariant} -> ${cur.toVariant})`,
+                });
+              }
+            }, 1600);
+          } else {
+            if (pending.fallbackTimerId) window.clearTimeout(pending.fallbackTimerId);
+            pendingUpgradeRef.current = null;
+            if (state.autoApplyUpgrades) {
+              promoteDroidByNameAndVariant(pending.droidId, pending.fromVariant, pending.toVariant);
+              setUndoNotice({
+                id: `${Date.now()}`,
+                kind: 'upgraded',
+                titleLabel: 'Tier Upgraded',
+                source: 'scan',
+                message: `Upgraded ${pending.droidId} to ${VARIANT_STYLES[pending.toVariant].label}`,
+                droidId: pending.droidId,
+                variant: pending.toVariant,
+                prevVariant: pending.fromVariant,
+                timestamp: Date.now(),
+              });
+              pushDetection({
+                type: 'upgrade_modal',
+                summary: `Auto-Promoted: ${pending.droidId} (${pending.fromVariant} -> ${pending.toVariant})`,
+              });
+            }
           }
         }
 
@@ -1022,6 +1249,15 @@ export function App() {
       scanInFlightRef.current = true;
       setIsScanning(true);
       try {
+        // When live WGC + PaddleOCR ONNX is active, run an immediate color-independent Text-First pass!
+        if (
+          isManual &&
+          wgcWatcherRef.current?.isRunning() &&
+          wgcWatcherRef.current?.isPaddleReady()
+        ) {
+          const handled = await wgcWatcherRef.current.scanNowTextFirst();
+          if (handled) return;
+        }
         const wantFallbackImage = Boolean(state.geminiDecisionEnabled && hasGeminiKey);
         const res = await window.droidHud.scanScreen(
           state.selectedMonitor,
@@ -1056,12 +1292,30 @@ export function App() {
     if (!filePath) return;
     setIsScanning(true);
     try {
+      // Prefer Text-First PaddleOCR ONNX on screenshot files when ready
+      if (window.droidHud.ocrPaddleFile && paddleStatus?.ready) {
+        const paddleRes = await window.droidHud.ocrPaddleFile(filePath, 960);
+        if (paddleRes?.ok && Array.isArray(paddleRes.texts) && paddleRes.texts.length > 0) {
+          const built = parseTextFirstFrame(
+            paddleRes.texts,
+            paddleRes.resizedImageWidth || 960,
+            paddleRes.resizedImageHeight || 540,
+            {
+              elapsedMs: paddleRes.elapsedMs ?? 0,
+              frameHash: `file-${Date.now().toString(36)}`,
+              monitorLabel: 'Test Image',
+            }
+          );
+          processScanResult(built.scan, true, false, { mode: 'paddle_onnx', stage: 'manual' });
+          return;
+        }
+      }
       const res = await window.droidHud.scanFile(filePath);
       processScanResult(res, true, false);
     } finally {
       setIsScanning(false);
     }
-  }, [processScanResult, pushDetection]);
+  }, [paddleStatus?.ready, processScanResult, pushDetection]);
 
   const handleCalibrateAnchor = useCallback(
     async (anchor: 'droid_card' | 'sell_modal' | 'droid_sold') => {
@@ -1170,6 +1424,40 @@ export function App() {
     await window.droidHud?.installUpdate?.();
   }, []);
 
+  const handleInspectVision = useCallback(async () => {
+    const watcher = wgcWatcherRef.current;
+    if (!watcher?.isRunning()) {
+      setVisionInspection({
+        ok: false,
+        error: 'Turn Live Watcher ON (with the game visible on Target Monitor) to inspect live bounding boxes.',
+        ts: Date.now(),
+        width: 0,
+        height: 0,
+        elapsedMs: 0,
+        screenKind: 'hud',
+        fullBoxCount: 0,
+        hudBoxCount: 0,
+        modalSummary: null,
+        hudSummary: null,
+        detectedWords: [],
+      });
+      return;
+    }
+    setInspectingVision(true);
+    try {
+      const res = await watcher.inspectLiveVision();
+      setVisionInspection(res);
+      if (res.ok) {
+        pushDetection({
+          type: 'hud',
+          summary: `Vision Check (${res.elapsedMs}ms): ${res.screenKind} · ${res.fullBoxCount} frame / ${res.hudBoxCount} HUD boxes`,
+        });
+      }
+    } finally {
+      setInspectingVision(false);
+    }
+  }, [pushDetection]);
+
   const buildBugReportBundle = useCallback(async (): Promise<BugReportBundle> => {
     let appInfo: BugReportBundle['appInfo'] = {
       version: 'web-preview',
@@ -1188,6 +1476,21 @@ export function App() {
     let lastProbe: LiveProbeSnapshot | null = null;
     if (wgcWatcherRef.current?.isRunning()) {
       lastProbe = wgcWatcherRef.current.captureDebugSnapshot();
+      // Attach crisp PaddleOCR bounding-box highlight overlay to the exported Bug Report when active!
+      if (lastProbe && wgcWatcherRef.current.isPaddleReady()) {
+        try {
+          const vision = await wgcWatcherRef.current.inspectLiveVision();
+          if (vision.ok && vision.annotatedPngDataUrl) {
+            lastProbe = {
+              ...lastProbe,
+              screenKind: vision.screenKind,
+              annotatedProbePngDataUrl: vision.annotatedPngDataUrl,
+            };
+          }
+        } catch {
+          // keep baseline probe snapshot
+        }
+      }
     } else if (window.droidHud?.captureNativeDebugSnapshot) {
       try {
         const snap = await window.droidHud.captureNativeDebugSnapshot(state.selectedMonitor);
@@ -1340,6 +1643,18 @@ export function App() {
     bridge.hasGeminiKey?.().then((ok) => setHasGeminiKey(Boolean(ok)));
     bridge.getCalibration?.().then((cal) => setCalibrationSummary(cal || {}));
 
+    let paddleTimer: number | null = null;
+    const pollPaddle = () => {
+      bridge.getPaddleStatus?.().then((st) => {
+        if (!st) return;
+        setPaddleStatus(st);
+        if (st.loading && !st.ready && !st.error) {
+          paddleTimer = window.setTimeout(pollPaddle, 1200);
+        }
+      });
+    };
+    pollPaddle();
+
     const offClick = bridge.onClickThroughChanged((val) => setIsClickThrough(val));
     const offScan = bridge.onTriggerScan(() => runLiveScanRef.current(true));
     const offMode = bridge.onToggleMode(() => handleToggleMode());
@@ -1347,6 +1662,7 @@ export function App() {
     const offUpd = bridge.onUpdaterStatus?.((ev) => setUpdateStatus(ev));
 
     return () => {
+      if (paddleTimer) window.clearTimeout(paddleTimer);
       offClick?.();
       offScan?.();
       offMode?.();
@@ -1467,6 +1783,8 @@ export function App() {
         setUndoNotice({
           id: `${Date.now()}`,
           kind: 'removed_bulk',
+          titleLabel: 'Cleared Safe-to-Sell',
+          source: 'manual',
           message: `Removed ${removedItems.length} safe-to-sell droid${removedItems.length === 1 ? '' : 's'}`,
           removedItems,
           timestamp: Date.now(),
@@ -1483,6 +1801,8 @@ export function App() {
     setUndoNotice({
       id: `${Date.now()}`,
       kind: 'removed_bulk',
+      titleLabel: 'Cleared Base Log',
+      source: 'manual',
       message: `Cleared all ${removedItems.length} droids from base log`,
       removedItems,
       timestamp: Date.now(),
@@ -1497,7 +1817,9 @@ export function App() {
         setUndoNotice({
           id: `${Date.now()}`,
           kind: 'rebirth',
-          message: `Completed Rebirth · Advanced RB ${prev} → RB ${nextRb}`,
+          titleLabel: 'Rebirth Complete',
+          source: 'manual',
+          message: `Advanced RB ${prev} → RB ${nextRb}`,
           prevRebirth: prev,
           timestamp: Date.now(),
         });
@@ -1546,11 +1868,11 @@ export function App() {
           onCompleteRebirth={handleCompleteRebirth}
           onUpdateSuperRebirth={updateSuperRebirth}
           onPerformSuperRebirth={handlePerformSuperRebirth}
-          onAddDroid={(d, v, loc) => addDroid(d, v, loc, 'manual')}
+          onAddDroid={handleAddDroidWithNotice}
           onFulfillRebirthReq={handleFulfillRebirthReq}
-          onUpdateVariant={(uid, v) => updateDroidVariant(uid, v, 'manual')}
+          onUpdateVariant={handleUpdateVariantWithNotice}
           onUpdateLocation={updateDroidLocation}
-          onUpgradeDroid={stepUpgradeDroid}
+          onUpgradeDroid={handleUpgradeDroidWithNotice}
           onRemoveDroid={handleRemoveWithUndo}
           onSellAllSafe={handleSellAllSafe}
           onToggleDroidex={toggleDroidexVariant}
@@ -1567,6 +1889,10 @@ export function App() {
           onInstallUpdate={handleInstallUpdate}
           lastCardOcrDebug={lastCardOcrDebug}
           lastHudOcrDebug={lastHudOcrDebug}
+          paddleStatus={paddleStatus}
+          visionInspection={visionInspection}
+          inspectingVision={inspectingVision}
+          onInspectVision={handleInspectVision}
           exportingBugReport={exportingBugReport}
           bugReportNotice={bugReportNotice}
           onExportBugReport={handleExportBugReport}
@@ -1614,9 +1940,9 @@ export function App() {
         onChangeRebirth={setCurrentRebirth}
         onCompleteRebirth={handleCompleteRebirth}
         onUpdateAdvisorOptions={updateAdvisorOptions}
-        onAddDroid={(d, v) => addDroid(d, v, 'work', 'manual')}
+        onAddDroid={(d, v) => handleAddDroidWithNotice(d, v, 'work')}
         onFulfillRebirthReq={handleFulfillRebirthReq}
-        onUpgradeDroid={stepUpgradeDroid}
+        onUpgradeDroid={handleUpgradeDroidWithNotice}
         onRemoveDroid={handleRemoveWithUndo}
         onSellAllSafe={handleSellAllSafe}
         onMinimize={() => window.droidHud?.minimize()}

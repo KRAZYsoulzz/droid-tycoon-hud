@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GAME_DATA } from '../../data';
+import { GAME_DATA, formatChipCost, getUpgradeChipsNeeded } from '../../data';
 import { DEFAULT_ADVISOR_OPTIONS, evaluateInventory, getNextRebirthProgress, getUpcomingNeeds } from '../sellAdvisor';
 import type { OwnedDroid } from '../../types/game';
 
@@ -158,5 +158,59 @@ describe('sellAdvisor', () => {
     const need = needs.find((n) => n.droidId === targetReq.droid)!;
     expect(need).toBeDefined();
     expect(need.status).toBe('READY');
+  });
+
+  it('calculates exact single-step and cumulative multi-step upgrade chip costs by rarity', () => {
+    // Verified directly against in-game Upgrade modal screenshot (J09-4MN Legendary Rainbow -> Beskar = 6,000)
+    expect(getUpgradeChipsNeeded('J09-4MN', 'RAINBOW', 'BESKAR')).toBe(6000);
+    expect(getUpgradeChipsNeeded('MOUSE', 'BASE', 'GOLD')).toBe(10);
+    expect(getUpgradeChipsNeeded('MYTHIC', 'STELLAR', 'KYBER')).toBe(110000);
+
+    // Cumulative multi-step totals
+    expect(getUpgradeChipsNeeded('COMMON', 'BASE', 'RAINBOW')).toBe(10 + 25 + 40);
+    expect(getUpgradeChipsNeeded('EPIC', 'BASE', 'BESKAR')).toBe(120 + 180 + 240 + 2000);
+    expect(getUpgradeChipsNeeded('LEGENDARY', 'BASE', 'BESKAR')).toBe(400 + 1200 + 2500 + 6000);
+    expect(getUpgradeChipsNeeded('MYTHIC', 'BASE', 'KYBER')).toBe(
+      4000 + 8000 + 14000 + 30000 + 60000 + 90000 + 110000
+    );
+
+    // Non-upgradeable & edge cases
+    expect(getUpgradeChipsNeeded('ICONIC', 'BASE', 'GOLD')).toBeNull();
+    expect(getUpgradeChipsNeeded('LEGENDARY', 'BESKAR', 'BESKAR')).toBeNull();
+    expect(getUpgradeChipsNeeded('LEGENDARY', 'KYBER', 'BESKAR')).toBeNull();
+    expect(getUpgradeChipsNeeded('LEGENDARY', 'BASE', 'SCOURGE')).toBeNull();
+  });
+
+  it('formats upgrade chip costs cleanly for UI badges', () => {
+    expect(formatChipCost(75)).toBe('75 chips');
+    expect(formatChipCost(6000)).toBe('6K chips');
+    expect(formatChipCost(10100)).toBe('10.1K chips');
+    expect(formatChipCost(1200000)).toBe('1.2M chips');
+  });
+
+  it('populates upgradeChipsNeeded across evaluateInventory, getNextRebirthProgress, and getUpcomingNeeds', () => {
+    // J09-4MN (Legendary) at RAINBOW on RBC1 at RB 9 needs upgrade to KYBER: 6,000 + 16,000 + 24,000 + 30,000 = 76,000
+    const inv: OwnedDroid[] = [mkDroid('j09', 'J09-4MN', 'RAINBOW')];
+    const verdicts = evaluateInventory(inv, 'RBC1', 9, DEFAULT_ADVISOR_OPTIONS);
+    expect(verdicts['j09'].kind).toBe('KEEP_UPGRADE');
+    expect(verdicts['j09'].upgradeChipsNeeded).toBe(76000);
+
+    const needs = getUpcomingNeeds(inv, 'RBC1', 9, 'all');
+    const j09Need = needs.find((n) => n.droidId === 'J09-4MN');
+    expect(j09Need?.status).toBe('NEEDS_UPGRADE');
+    expect(j09Need?.upgradeChipsNeeded).toBe(76000);
+
+    // Find any step on RBC1 requiring a non-BASE tier to verify getNextRebirthProgress.slots[].upgradeChipsNeeded
+    const stepWithUpgrade = GAME_DATA.cycles[0].steps.find((s) =>
+      s.reqs.some((r) => r.tier !== 'BASE' && GAME_DATA.droids[r.droid]?.rarity !== 'ICONIC')
+    )!;
+    const req = stepWithUpgrade.reqs.find(
+      (r) => r.tier !== 'BASE' && GAME_DATA.droids[r.droid]?.rarity !== 'ICONIC'
+    )!;
+    const expectedChips = getUpgradeChipsNeeded(req.droid, 'BASE', req.tier);
+    const prog = getNextRebirthProgress([mkDroid('low', req.droid, 'BASE')], 'RBC1', stepWithUpgrade.from);
+    const slot = prog.slots.find((s) => s.droid === req.droid)!;
+    expect(slot.status).toBe('UPGRADE_OWNED');
+    expect(slot.upgradeChipsNeeded).toBe(expectedChips);
   });
 });

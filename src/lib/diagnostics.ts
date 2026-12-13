@@ -26,8 +26,8 @@ export interface LastOcrDebugSnapshot {
   ts: number;
   screenKind: string;
   elapsedMs: number;
-  mode?: 'raw_gray8' | 'png' | 'native';
-  stage?: 'fast' | 'deep' | 'hud' | 'manual';
+  mode?: 'raw_gray8' | 'png' | 'native' | 'paddle_onnx';
+  stage?: 'fast' | 'deep' | 'hud' | 'manual' | 'text_first';
   frameHash?: string;
   rois: Record<string, string[]>;
   cardDiagnostic?: string | null;

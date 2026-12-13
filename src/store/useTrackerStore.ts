@@ -76,7 +76,54 @@ export function createDemoBaseInventory(): OwnedDroid[] {
   ];
 }
 
-export function createInitialState(): TrackerState {
+export function createInitialState(isElectronOverride?: boolean): TrackerState {
+  const isElectronEnv =
+    typeof isElectronOverride === 'boolean'
+      ? isElectronOverride
+      : typeof window !== 'undefined' && Boolean(window.droidHud?.isElectron);
+
+  if (isElectronEnv) {
+    return {
+      cycleId: 'RBC6',
+      currentRebirth: 0,
+      superRebirth: DEFAULT_SUPER_REBIRTH,
+      inventory: [],
+      droidex: {},
+      scourgedex: [],
+      advisorOptions: DEFAULT_ADVISOR_OPTIONS,
+      telemetry: {
+        creditsText: '—',
+        upgradeChipsText: '—',
+        kyberCrystalsText: '—',
+        novaCrystalsText: '—',
+        rebirthLevel: 0,
+        workSlotsUsed: 0,
+        workSlotsMax: 0,
+        loungeSlotsUsed: 0,
+        loungeSlotsMax: 0,
+        companions: [],
+        lastUpdatedAt: null,
+      },
+      alerts: [],
+      detectionLog: [],
+      overlayOpacity: 0.92,
+      autoScanEnabled: true,
+      scanIntervalMs: 70,
+      streamFps: 30,
+      captureEngine: 'wgc',
+      inputTriggersEnabled: true,
+      autoApplyCardAdds: true,
+      autoApplyUpgrades: true,
+      autoRemoveSold: true,
+      autoSyncRebirthScreen: true,
+      visitingMode: false,
+      selectedMonitor: -1,
+      scannerPresetVersion: 8,
+      geminiDecisionEnabled: false,
+      hideFromCapture: false,
+    };
+  }
+
   const demo = createDemoBaseInventory();
   const droidex: Record<string, VariantId[]> = {};
   for (const item of demo) {
@@ -106,7 +153,7 @@ export function createInitialState(): TrackerState {
     alerts: [],
     detectionLog: [],
     overlayOpacity: 0.92,
-    autoScanEnabled: typeof window !== 'undefined' && Boolean(window.droidHud?.isElectron),
+    autoScanEnabled: false,
     scanIntervalMs: 70,
     streamFps: 30,
     captureEngine: 'wgc',
@@ -117,9 +164,48 @@ export function createInitialState(): TrackerState {
     autoSyncRebirthScreen: true,
     visitingMode: false,
     selectedMonitor: -1,
-    scannerPresetVersion: 7,
+    scannerPresetVersion: 8,
     geminiDecisionEnabled: false,
     hideFromCapture: false,
+  };
+}
+
+/**
+ * Strips auto-seeded demo droids from older desktop saves (v1..v7) while keeping every
+ * user-scanned or manually added droid untouched.
+ */
+export function stripLegacyDemoSeedOnDesktop(
+  parsed: Partial<TrackerState>,
+  isElectronEnv: boolean
+): Partial<TrackerState> {
+  if (!isElectronEnv || (parsed.scannerPresetVersion ?? 1) >= 8) return parsed;
+  if (!Array.isArray(parsed.inventory)) return parsed;
+  const hasAutoDemo = parsed.inventory.some((d) => d.source === 'demo' && d.uid.startsWith('demo-'));
+  if (!hasAutoDemo) return parsed;
+  const cleanedInv = parsed.inventory.filter((d) => !(d.source === 'demo' && d.uid.startsWith('demo-')));
+  const isUntouchedDemoTelemetry = parsed.telemetry?.creditsText === '15.26T';
+  return {
+    ...parsed,
+    inventory: cleanedInv,
+    ...(cleanedInv.length === 0 ? { droidex: {} } : {}),
+    ...(isUntouchedDemoTelemetry
+      ? {
+          currentRebirth: 0,
+          telemetry: {
+            creditsText: '—',
+            upgradeChipsText: '—',
+            kyberCrystalsText: '—',
+            novaCrystalsText: '—',
+            rebirthLevel: 0,
+            workSlotsUsed: 0,
+            workSlotsMax: 0,
+            loungeSlotsUsed: 0,
+            loungeSlotsMax: 0,
+            companions: [],
+            lastUpdatedAt: null,
+          },
+        }
+      : {}),
   };
 }
 
@@ -143,9 +229,10 @@ export function useTrackerStore() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
-        const parsed = JSON.parse(raw) as Partial<TrackerState>;
-        const needsPresetMigrate = (parsed.scannerPresetVersion ?? 1) < 7;
+        const rawParsed = JSON.parse(raw) as Partial<TrackerState>;
         const isElectronEnv = typeof window !== 'undefined' && Boolean(window.droidHud?.isElectron);
+        const parsed = stripLegacyDemoSeedOnDesktop(rawParsed, isElectronEnv);
+        const needsPresetMigrate = (rawParsed.scannerPresetVersion ?? 1) < 8;
         return {
           ...initial,
           ...parsed,
@@ -166,7 +253,7 @@ export function useTrackerStore() {
             needsPresetMigrate && parsed.selectedMonitor === 0
               ? -1
               : (parsed.selectedMonitor ?? initial.selectedMonitor),
-          scannerPresetVersion: 7,
+          scannerPresetVersion: 8,
         };
       }
     } catch {
@@ -188,8 +275,9 @@ export function useTrackerStore() {
     bridge.loadState().then((saved) => {
       if (!active) return;
       if (saved && typeof saved === 'object') {
-        const parsed = saved as Partial<TrackerState>;
-        const needsPresetMigrate = (parsed.scannerPresetVersion ?? 1) < 7;
+        const rawParsed = saved as Partial<TrackerState>;
+        const parsed = stripLegacyDemoSeedOnDesktop(rawParsed, true);
+        const needsPresetMigrate = (rawParsed.scannerPresetVersion ?? 1) < 8;
         setState((prev) => ({
           ...prev,
           ...parsed,
@@ -210,7 +298,7 @@ export function useTrackerStore() {
             needsPresetMigrate && parsed.selectedMonitor === 0
               ? -1
               : (parsed.selectedMonitor ?? prev.selectedMonitor),
-          scannerPresetVersion: 7,
+          scannerPresetVersion: 8,
         }));
       }
       setHydratedFromElectron(true);

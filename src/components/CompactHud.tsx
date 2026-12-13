@@ -13,7 +13,6 @@ import {
   Search,
   ShieldAlert,
   Trash2,
-  Undo2,
   Unlock,
   X,
 } from 'lucide-react';
@@ -25,6 +24,7 @@ import {
   VARIANT_ORDER,
   VARIANT_RANK,
   VARIANT_STYLES,
+  formatChipCost,
   getNextVariant,
 } from '../data';
 import { getNextRebirthProgress, getUpcomingNeeds } from '../lib/sellAdvisor';
@@ -38,6 +38,7 @@ import type {
   VariantId,
 } from '../types/game';
 import type { StreamMetricsEvent, UpdateStatusEvent } from '../types/global';
+import { ActionAlertBanner } from './ActionAlertBanner';
 import { BrandMark, RarityBadge, VariantBadge, VerdictBadge } from './Badges';
 
 interface CompactHudProps {
@@ -379,27 +380,12 @@ export const CompactHud: React.FC<CompactHudProps> = ({
       )}
 
       {undoNotice && (
-        <div className="flex items-center justify-between gap-2 border-b border-white/[0.09] bg-[#151A24] px-3.5 py-1.5 text-[11px]">
-          <span className="truncate font-medium text-zinc-100">{undoNotice.message}</span>
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={onUndoNotice}
-              className="inline-flex items-center gap-1 font-semibold text-amber-300 hover:underline"
-            >
-              <Undo2 className="h-3 w-3" />
-              Undo
-            </button>
-            <button
-              type="button"
-              onClick={onDismissUndo}
-              aria-label="Dismiss"
-              className="text-zinc-400 hover:text-white"
-            >
-              <X className="h-3 w-3" />
-            </button>
-          </div>
-        </div>
+        <ActionAlertBanner
+          notice={undoNotice}
+          onUndo={onUndoNotice}
+          onDismiss={onDismissUndo}
+          compact
+        />
       )}
 
       {latestAlert && Date.now() - latestAlert.timestamp < 120_000 && (
@@ -548,7 +534,11 @@ export const CompactHud: React.FC<CompactHudProps> = ({
                       isMet
                         ? 'Click to unmark owned'
                         : isUpgrade && ownedStyle
-                        ? `Have ${ownedStyle.label} → Upgrade to ${vStyle.label}`
+                        ? `Have ${ownedStyle.label} → Upgrade to ${vStyle.label}${
+                            typeof slot.upgradeChipsNeeded === 'number'
+                              ? ` (${slot.upgradeChipsNeeded.toLocaleString()} chips)`
+                              : ''
+                          }`
                         : 'Click to mark owned'
                     }
                     onClick={() => onFulfillRebirthReq(slot.droid, slot.requiredTier)}
@@ -574,11 +564,21 @@ export const CompactHud: React.FC<CompactHudProps> = ({
                       </div>
                       <div className="mt-1 flex items-center justify-between gap-1 text-[10px]">
                         {isUpgrade && ownedStyle ? (
-                          <span className="flex items-center gap-1 truncate font-semibold">
-                            <span className={ownedStyle.text}>{ownedStyle.label}</span>
-                            <span className="text-zinc-500" aria-hidden="true">→</span>
-                            <span className={vStyle.text}>{vStyle.label}</span>
-                          </span>
+                          <div className="min-w-0 w-full space-y-0.5">
+                            <div className="flex items-center gap-1 truncate font-semibold">
+                              <span className={ownedStyle.text}>{ownedStyle.short}</span>
+                              <span className="text-zinc-500" aria-hidden="true">→</span>
+                              <span className={vStyle.text}>{vStyle.short}</span>
+                            </div>
+                            {typeof slot.upgradeChipsNeeded === 'number' && (
+                              <div
+                                className="font-mono-tabular truncate text-[10px] font-semibold text-sky-300"
+                                title={`${slot.upgradeChipsNeeded.toLocaleString()} upgrade chips needed`}
+                              >
+                                {formatChipCost(slot.upgradeChipsNeeded)}
+                              </div>
+                            )}
+                          </div>
                         ) : (
                           <>
                             <span className={`font-semibold ${vStyle.text}`}>{vStyle.label}</span>
@@ -743,12 +743,23 @@ export const CompactHud: React.FC<CompactHudProps> = ({
                       </span>
                     </div>
                     {isUpgradeNeed && need.bestOwnedVariant ? (
-                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]">
+                      <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px]">
                         <span className="text-zinc-500">Have</span>
                         <VariantBadge variant={need.bestOwnedVariant} />
                         <span className="text-zinc-500" aria-hidden="true">→</span>
                         <span className="text-zinc-500">Need</span>
                         <VariantBadge variant={need.maxRequiredVariant} />
+                        {typeof need.upgradeChipsNeeded === 'number' && (
+                          <>
+                            <span className="text-zinc-600" aria-hidden="true">·</span>
+                            <span
+                              className="font-mono-tabular font-semibold text-sky-300"
+                              title={`${need.upgradeChipsNeeded.toLocaleString()} upgrade chips needed`}
+                            >
+                              {formatChipCost(need.upgradeChipsNeeded)}
+                            </span>
+                          </>
+                        )}
                       </div>
                     ) : (
                       need.forFusionOf.length > 0 && (
@@ -770,7 +781,11 @@ export const CompactHud: React.FC<CompactHudProps> = ({
                       onClick={() => onFulfillRebirthReq(need.droidId, need.maxRequiredVariant)}
                       title={
                         isUpgradeNeed && need.bestOwnedVariant
-                          ? `Upgrade ${VARIANT_STYLES[need.bestOwnedVariant].label} → ${VARIANT_STYLES[need.maxRequiredVariant].label}`
+                          ? `Upgrade ${VARIANT_STYLES[need.bestOwnedVariant].label} → ${VARIANT_STYLES[need.maxRequiredVariant].label}${
+                              typeof need.upgradeChipsNeeded === 'number'
+                                ? ` (${need.upgradeChipsNeeded.toLocaleString()} chips)`
+                                : ''
+                            }`
                           : 'Mark owned'
                       }
                       className={`rounded-md border p-1 transition-colors ${
@@ -834,7 +849,7 @@ export const CompactHud: React.FC<CompactHudProps> = ({
                     </span>
                   </div>
                   {needsHigher && verdict?.targetVariant && (
-                    <div className="mt-0.5 flex items-center gap-1 text-[11px]">
+                    <div className="mt-0.5 flex flex-wrap items-center gap-x-1 gap-y-0.5 text-[11px]">
                       <span className="text-zinc-500">Have</span>
                       <span className={`font-semibold ${VARIANT_STYLES[item.variant].text}`}>
                         {VARIANT_STYLES[item.variant].label}
@@ -844,6 +859,17 @@ export const CompactHud: React.FC<CompactHudProps> = ({
                       <span className={`font-semibold ${VARIANT_STYLES[verdict.targetVariant].text}`}>
                         {VARIANT_STYLES[verdict.targetVariant].label}
                       </span>
+                      {typeof verdict.upgradeChipsNeeded === 'number' && (
+                        <>
+                          <span className="text-zinc-600" aria-hidden="true">·</span>
+                          <span
+                            className="font-mono-tabular font-semibold text-sky-300"
+                            title={`${verdict.upgradeChipsNeeded.toLocaleString()} upgrade chips needed`}
+                          >
+                            {formatChipCost(verdict.upgradeChipsNeeded)}
+                          </span>
+                        </>
+                      )}
                     </div>
                   )}
                 </div>

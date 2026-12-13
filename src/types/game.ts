@@ -141,6 +141,7 @@ export interface SellVerdict {
   targetRb?: number;
   targetVariant?: VariantId;
   fusionTarget?: string;
+  upgradeChipsNeeded?: number;
   estimatedChips: number;
   estimatedCredits: number;
 }
@@ -152,6 +153,7 @@ export interface RebirthSlotStatus {
   status: 'MET' | 'UPGRADE_OWNED' | 'MISSING';
   matchedOwned?: OwnedDroid;
   fulfilledViaShortcut?: string;
+  upgradeChipsNeeded?: number;
 }
 
 export interface UpcomingNeed {
@@ -162,6 +164,7 @@ export interface UpcomingNeed {
   forFusionOf: string[];
   bestOwnedVariant: VariantId | null;
   status: 'READY' | 'NEEDS_UPGRADE' | 'MISSING';
+  upgradeChipsNeeded?: number;
 }
 
 export interface DetectionEvent {
@@ -176,6 +179,8 @@ export interface UndoableNotice {
   id: string;
   kind: 'added' | 'removed' | 'removed_bulk' | 'upgraded' | 'rebirth';
   message: string;
+  titleLabel?: string;
+  source?: 'scan' | 'manual';
   droidId?: string;
   variant?: VariantId;
   removedItem?: OwnedDroid;

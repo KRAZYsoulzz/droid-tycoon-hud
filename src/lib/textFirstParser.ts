@@ -1,0 +1,636 @@
+import {
+  extractHudCountOrMetric,
+  extractHudRowTokens,
+  matchDroidName,
+  parseScannerFrame,
+  type OcrScanOutput,
+  type ParsedFrameResult,
+  type ParsedHudUpdate,
+} from './ocrParser';
+
+export interface OcrTextBox {
+  text: string;
+  mean?: number;
+  /** 4-point polygon [[x0,y0],[x1,y1],[x2,y2],[x3,y3]] in pixel coordinates */
+  box: number[][];
+}
+
+export interface SpatialLine {
+  text: string;
+  cleanText: string;
+  confidence: number;
+  nx0: number;
+  ny0: number;
+  nx1: number;
+  ny1: number;
+  cx: number;
+  cy: number;
+  w: number;
+  h: number;
+}
+
+export interface TextFirstBuildResult {
+  screenKind:
+    | 'droid_card'
+    | 'sell_modal'
+    | 'droid_sold'
+    | 'upgrade_modal'
+    | 'rebirth_modal'
+    | 'super_rebirth_modal'
+    | 'hud';
+  scan: OcrScanOutput;
+  parsed: ParsedFrameResult;
+  matchedControls: string[];
+}
+
+const OWNER_CONTROL_PATTERNS: Array<{ key: string; re: RegExp }> = [
+  { key: 'WORK', re: /\bW[O0Q]RK\b/i },
+  { key: 'SWAP', re: /\bSW[A4]P\b/i },
+  { key: 'FUSION', re: /\bFUSI[O0]N\b/i },
+  { key: 'LOUNGE', re: /\bL[O0]UNGE\b/i },
+  { key: 'CUSTOMIZE', re: /\bCUST[O0]M[I1]ZE\b/i },
+  { key: 'SELL', re: /\b[S5][E3]LL\b/i },
+  { key: 'RETURN', re: /\bR[E3]TURN\b/i },
+  { key: 'CLOSE', re: /\bCL[O0]SE\b/i },
+];
+
+function normalizeBox(item: OcrTextBox, imgW: number, imgH: number): SpatialLine | null {
+  const raw = String(item?.text ?? '').trim();
+  if (!raw || !Array.isArray(item.box) || item.box.length < 2) return null;
+  const w = Math.max(1, imgW);
+  const h = Math.max(1, imgH);
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const pt of item.box) {
+    if (!Array.isArray(pt) || pt.length < 2) continue;
+    const x = Number(pt[0]);
+    const y = Number(pt[1]);
+    if (Number.isFinite(x) && Number.isFinite(y)) {
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+  }
+  if (!Number.isFinite(minX) || !Number.isFinite(minY)) return null;
+  const nx0 = Math.max(0, Math.min(1, minX / w));
+  const ny0 = Math.max(0, Math.min(1, minY / h));
+  const nx1 = Math.max(nx0, Math.min(1, maxX / w));
+  const ny1 = Math.max(ny0, Math.min(1, maxY / h));
+  // Strip CJK/symbol noise that multilingual PP-OCRv4 can hallucinate on game icons (e.g. "六", "点", "天鱼")
+  const cleanText = raw
+    .replace(/[^\x20-\x7E]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleanText) return null;
+  return {
+    text: raw,
+    cleanText,
+    confidence: typeof item.mean === 'number' ? item.mean : 0.9,
+    nx0,
+    ny0,
+    nx1,
+    ny1,
+    cx: (nx0 + nx1) / 2,
+    cy: (ny0 + ny1) / 2,
+    w: nx1 - nx0,
+    h: ny1 - ny0,
+  };
+}
+
+/**
+ * Strips right-column action button labels when PaddleOCR horizontally merges
+ * a left-side Droid Name with a right-side button on the same row (e.g. "MOUSE SWAP 2/2" -> "MOUSE").
+ */
+export function stripRightButtonTokens(line: string): string {
+  return line
+    .replace(
+      /\b(?:(?:[CVXFEOBAY0Q]|L[12BT]|R[12BT]|ESC)\s+)?(?:W[O0Q]RK|SW[A4]P|FUSI[O0]N|L[O0]UNGE|CUST[O0]M[I1]ZE|[S5][E3]LL|R[E3]TURN|CL[O0]SE)(?:\s+\d+\s*\/\s*\d+)?\b/gi,
+      ' '
+    )
+    .replace(/\b(?:DROID\s+PERK|VISIT\s+SCANNER|COMPANIONS|SLOT\s*\d+|PICKAXE|KAXE)\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function findMatchedControls(lines: SpatialLine[]): { keys: string[]; controlLines: SpatialLine[] } {
+  const keys = new Set<string>();
+  const controlLines: SpatialLine[] = [];
+  for (const line of lines) {
+    let hit = false;
+    for (const pat of OWNER_CONTROL_PATTERNS) {
+      if (pat.re.test(line.cleanText)) {
+        keys.add(pat.key);
+        hit = true;
+      }
+    }
+    if (hit) controlLines.push(line);
+  }
+  return { keys: Array.from(keys), controlLines };
+}
+
+/**
+ * Converts full-frame or center-crop OCR text boxes (from PaddleOCR ONNX or WinRT word boxes)
+ * into a structured OcrScanOutput + ParsedFrameResult WITHOUT relying on any RGB color gatekeeper!
+ */
+export function parseTextFirstFrame(
+  boxes: OcrTextBox[],
+  imgW: number,
+  imgH: number,
+  meta: {
+    elapsedMs?: number;
+    frameHash?: string;
+    monitorLabel?: string;
+    visualVariant?: string;
+  } = {}
+): TextFirstBuildResult {
+  const lines = boxes
+    .map((b) => normalizeBox(b, imgW, imgH))
+    .filter((x): x is SpatialLine => x !== null)
+    .sort((a, b) => a.ny0 - b.ny0 || a.nx0 - b.nx0);
+
+  const allClean = lines.map((l) => l.cleanText);
+  const fullUpper = allClean.join(' ').toUpperCase();
+
+  // 1. SUPER REBIRTH MODAL
+  if (/\bSUPER\s+REBIRTH\b/.test(fullUpper)) {
+    const rois: Record<string, string[]> = {
+      upgrade_header: allClean.filter((s) => /SUPER|REBIRTH/i.test(s)),
+      droid_card_meta: allClean,
+      super_reqs_inv: allClean.filter((s) => /RANK\s*\d+/i.test(s)),
+      super_gain: allClean.filter((s) => /GAIN|NOVA|CRYSTAL|x\d+/i.test(s)),
+      super_workshop: allClean.filter((s) => /^\d{1,3}$/.test(s.trim())),
+    };
+    const scan: OcrScanOutput = {
+      ok: true,
+      elapsedMs: meta.elapsedMs ?? 0,
+      screenKind: 'super_rebirth_modal',
+      frameHash: meta.frameHash,
+      monitorLabel: meta.monitorLabel,
+      rois,
+    };
+    return {
+      screenKind: 'super_rebirth_modal',
+      scan,
+      parsed: parseScannerFrame(scan),
+      matchedControls: [],
+    };
+  }
+
+  // 2. DROID SOLD CONFIRMATION TOAST ("DROID SOLD!" — works on KB+M & PS5/Xbox controller!)
+  if (/\bDR[O0][I1]D\s+[S5][O0]LD\b/.test(fullUpper)) {
+    const rois: Record<string, string[]> = {
+      sell_header: allClean,
+    };
+    const scan: OcrScanOutput = {
+      ok: true,
+      elapsedMs: meta.elapsedMs ?? 0,
+      screenKind: 'droid_sold',
+      frameHash: meta.frameHash,
+      monitorLabel: meta.monitorLabel,
+      rois,
+    };
+    return {
+      screenKind: 'droid_sold',
+      scan,
+      parsed: parseScannerFrame(scan),
+      matchedControls: ['DROID_SOLD'],
+    };
+  }
+
+  // 2b. SELL CONFIRMATION MODAL ("SELL DROID?" / "Are you sure you want to sell")
+  if (
+    /\b[S5][E3]LL\s+DR[O0][I1]D\b/.test(fullUpper) ||
+    /SURE\s+YOU\s+WANT\s+TO\s+SELL/.test(fullUpper) ||
+    /WANT\s+TO\s+SELL\s+THIS/.test(fullUpper)
+  ) {
+    const rois: Record<string, string[]> = {
+      sell_header: allClean,
+      sell_buttons: allClean.filter((s) => /\b(SELL|CLOSE|CANCEL|CONFIRM)\b/i.test(s)),
+    };
+    const scan: OcrScanOutput = {
+      ok: true,
+      elapsedMs: meta.elapsedMs ?? 0,
+      screenKind: 'sell_modal',
+      frameHash: meta.frameHash,
+      monitorLabel: meta.monitorLabel,
+      rois,
+    };
+    return {
+      screenKind: 'sell_modal',
+      scan,
+      parsed: parseScannerFrame(scan),
+      matchedControls: ['SELL_CONFIRM'],
+    };
+  }
+
+  // 3. UPGRADE MODAL ("UPGRADE DROID?")
+  if (/\bUPGRADE\s+DR[O0][I1]D\b/.test(fullUpper) || /\bUPGRADE[A-Z0-9]{0,2}R[O0][I1]D\b/.test(fullUpper)) {
+    const leftLines = lines.filter((l) => l.nx0 < 0.48 && l.cy > 0.2 && l.cy < 0.78).map((l) => l.cleanText);
+    const rightLines = lines.filter((l) => l.nx1 > 0.50 && l.cy > 0.2 && l.cy < 0.78).map((l) => l.cleanText);
+    const bottomLines = lines.filter((l) => l.cy >= 0.60).map((l) => l.cleanText);
+    const rois: Record<string, string[]> = {
+      upgrade_header: allClean.filter((s) => /UPGRADE/i.test(s)),
+      upgrade_left: leftLines,
+      upgrade_left_meta: leftLines,
+      upgrade_right: rightLines,
+      upgrade_right_meta: rightLines,
+      upgrade_cost: bottomLines,
+      upgrade_cost_raw: bottomLines,
+    };
+    const scan: OcrScanOutput = {
+      ok: true,
+      elapsedMs: meta.elapsedMs ?? 0,
+      screenKind: 'upgrade_modal',
+      frameHash: meta.frameHash,
+      monitorLabel: meta.monitorLabel,
+      rois,
+    };
+    return {
+      screenKind: 'upgrade_modal',
+      scan,
+      parsed: parseScannerFrame(scan),
+      matchedControls: ['UPGRADE'],
+    };
+  }
+
+  // 4. REBIRTH MODAL ("REBIRTH" + "PATH N" / "RANK N" / "YOUR CREDITS WILL RESET" without owner card stack)
+  const { keys: matchedControls, controlLines } = findMatchedControls(lines);
+  const nonCloseControls = matchedControls.filter((k) => k !== 'CLOSE');
+
+  if (
+    /\bREBIRTH\b/.test(fullUpper) &&
+    (/\bPATH\s*\d+\b/.test(fullUpper) ||
+      /\bRANK\s*\d+\b/.test(fullUpper) ||
+      /YOUR\s+CREDITS\s+WILL/.test(fullUpper)) &&
+    nonCloseControls.length < 2
+  ) {
+    const rois: Record<string, string[]> = {
+      rebirth_header: allClean.filter((s) => /REBIRTH/i.test(s)),
+      rebirth_rank: allClean.filter((s) => /RANK\s*\d+/i.test(s)),
+      rebirth_path: allClean.filter((s) => /PATH\s*\d+/i.test(s)),
+    };
+    const scan: OcrScanOutput = {
+      ok: true,
+      elapsedMs: meta.elapsedMs ?? 0,
+      screenKind: 'rebirth_modal',
+      frameHash: meta.frameHash,
+      monitorLabel: meta.monitorLabel,
+      rois,
+    };
+    return {
+      screenKind: 'rebirth_modal',
+      scan,
+      parsed: parseScannerFrame(scan),
+      matchedControls: ['REBIRTH'],
+    };
+  }
+
+  // 5. OWNED DROID CARD (100% Text-First — immune to HDR, colorblind mode, aspect ratio, HUD scale!)
+  // Require at least 2 distinct owner controls (e.g. WORK + SELL, SWAP + CUSTOMIZE, LOUNGE + CLOSE, etc.)
+  const hasStrongCardAction =
+    matchedControls.length >= 2 &&
+    (nonCloseControls.length >= 2 ||
+      (nonCloseControls.length >= 1 && matchedControls.includes('CLOSE')));
+
+  if (hasStrongCardAction) {
+    // Spatial bounds of the card anchored to the detected action buttons!
+    const topBtnY = Math.min(...controlLines.map((l) => l.ny0));
+    const sellLine = controlLines.find((l) => /\b[S5][E3]LL\b/i.test(l.cleanText));
+    const closeLine = controlLines.find((l) => /\bCL[O0]SE\b/i.test(l.cleanText));
+    const companionsLine = lines.find((l) => /\bCOMPANIONS\b/i.test(l.cleanText));
+    const perkLine = lines.find((l) => /\bDROID\s*PERK\b|\bWROTOPERK\b/i.test(l.cleanText));
+
+    // Everything below CLOSE (or below COMPANIONS) belongs to companion slots / hotbar, NOT the card title!
+    const cardBottomY = closeLine
+      ? Math.min(0.95, closeLine.ny1 + 0.02)
+      : sellLine
+      ? Math.min(0.95, sellLine.ny1 + 0.14)
+      : 0.88;
+    const titleMaxY = perkLine
+      ? perkLine.ny0 + 0.02
+      : companionsLine
+      ? companionsLine.ny0 - 0.04
+      : Math.min(cardBottomY - 0.15, topBtnY + 0.42);
+    const titleMinY = Math.max(0.02, topBtnY - 0.18);
+
+    // Collect candidate Droid Name lines from the upper-left card region
+    const nameCandidates: Array<{ text: string; score: number }> = [];
+    for (const line of lines) {
+      if (line.cy < titleMinY || line.cy > titleMaxY) continue;
+      // Ignore pure right-side action buttons
+      if (line.nx0 > 0.45 && OWNER_CONTROL_PATTERNS.some((p) => p.re.test(line.cleanText))) continue;
+
+      const stripped = stripRightButtonTokens(line.cleanText);
+      if (!stripped || stripped.length < 2) continue;
+      // Skip pure tier/rarity lines as name candidates
+      if (/^(?:DEFAULT|GOLD|DIAMOND|RAINBOW|BESKAR|GALACTIC|STELLAR|KYBER|SCOURGE|COMMON|UNCOMMON|RARE|EPIC|LEGENDARY|MYTHIC|ICONIC|\s)+$/i.test(stripped)) {
+        continue;
+      }
+
+      // Boost lines that directly match a known droid name and/or have tall display font height!
+      const directMatch = matchDroidName(stripped);
+      const score = (directMatch ? 10 : 0) + line.h * 20 + (line.nx0 < 0.35 ? 1 : 0);
+      nameCandidates.push({ text: stripped, score });
+    }
+    nameCandidates.sort((a, b) => b.score - a.score);
+
+    const droidCardName = nameCandidates.map((c) => c.text);
+
+    // Action lines: every control line + slot counts
+    const actionLines = controlLines.map((l) => l.cleanText);
+
+    // Sell button lines: the SELL line + any numeric/metric box horizontally aligned with SELL
+    const sellBtnLines: string[] = [];
+    if (sellLine) {
+      sellBtnLines.push(sellLine.cleanText);
+      for (const line of lines) {
+        if (line === sellLine) continue;
+        if (Math.abs(line.cy - sellLine.cy) <= 0.065 && line.nx0 >= sellLine.nx0 - 0.05) {
+          sellBtnLines.push(line.cleanText);
+        }
+      }
+    }
+
+    // Meta lines: tier, rarity, perk, income/s, droid type (strictly above companions/bottom hotbar)
+    const metaCutoffY = companionsLine ? companionsLine.ny0 + 0.01 : cardBottomY;
+    const metaLines: string[] = [];
+    const incomeLines: string[] = [];
+    for (const line of lines) {
+      if (line.cy < titleMinY || line.cy > metaCutoffY) continue;
+      const stripped = stripRightButtonTokens(line.cleanText);
+      if (!stripped) continue;
+      metaLines.push(stripped);
+      if (/\d+(?:[.,]\d+)?\s*[KMBTQA]?\s*\/\s*[s5]\b/i.test(stripped)) {
+        incomeLines.push(stripped);
+      }
+    }
+
+    // Companion names at the bottom of the screen (for HUD telemetry only)
+    const bottomLines = lines
+      .filter((l) => l.cy > cardBottomY)
+      .map((l) => l.cleanText);
+
+    const rois: Record<string, string[]> = {
+      droid_card_name: droidCardName,
+      droid_card_meta: metaLines,
+      droid_card_actions: actionLines,
+      ...(sellBtnLines.length > 0 ? { droid_card_sell_btn: sellBtnLines } : {}),
+      ...(incomeLines.length > 0 ? { droid_card_income: incomeLines } : {}),
+      ...(bottomLines.length > 0 ? { hud_bottom_left: bottomLines } : {}),
+    };
+
+    const scan: OcrScanOutput = {
+      ok: true,
+      elapsedMs: meta.elapsedMs ?? 0,
+      screenKind: 'droid_card',
+      frameHash: meta.frameHash,
+      monitorLabel: meta.monitorLabel,
+      visualVariant: meta.visualVariant,
+      rois,
+    };
+
+    return {
+      screenKind: 'droid_card',
+      scan,
+      parsed: parseScannerFrame(scan),
+      matchedControls,
+    };
+  }
+
+  // 6. FALLBACK: HUD / World View (check sandcrawler feed & bottom-left companions)
+  const sandcrawlerLines = allClean.filter((s) => /sandcrawler|spawned/i.test(s));
+  const rois: Record<string, string[]> = {
+    ...(sandcrawlerLines.length > 0 ? { sandcrawler_feed: sandcrawlerLines } : {}),
+    hud_bottom_left: lines.filter((l) => l.cy > 0.72).map((l) => l.cleanText),
+  };
+  const scan: OcrScanOutput = {
+    ok: true,
+    elapsedMs: meta.elapsedMs ?? 0,
+    screenKind: 'hud',
+    frameHash: meta.frameHash,
+    monitorLabel: meta.monitorLabel,
+    rois,
+  };
+  return {
+    screenKind: 'hud',
+    scan,
+    parsed: parseScannerFrame(scan),
+    matchedControls,
+  };
+}
+
+/**
+ * Scale-independent spatial parser for a bottom-left HUD crop scanned by PaddleOCR!
+ * Works at ANY Fortnite HUD scale (50%–125%) without needing Auto-Sync calibration:
+ * - Credits is the leftmost, tallest metric token (usually with K/M/B/T/Qa suffix).
+ * - Chips & Nova sit on the upper row to the right of Credits (left = Chips, right = Nova).
+ * - Rebirth & Kyber sit on the lower row below Chips/Nova (left integer 0..50 = Rebirth, right = Kyber).
+ */
+export function parseHudCropFromTextBoxes(
+  boxes: OcrTextBox[],
+  imgW: number,
+  imgH: number
+): ParsedHudUpdate {
+  const lines = boxes
+    .map((b) => normalizeBox(b, imgW, imgH))
+    .filter((x): x is SpatialLine => x !== null);
+
+  const hud: ParsedHudUpdate = { companions: [] };
+  if (lines.length === 0) return hud;
+
+  // Extract companion names if visible near the bottom of the crop
+  const companionCandidates = ['BB-8', 'CHOPPER', 'B2EMO', 'BD-1', 'R2-D2', 'C-3P0', 'D-0', 'L3-37', 'K-2SO'];
+  const fullUpper = lines.map((l) => l.cleanText).join(' ').toUpperCase();
+  for (const name of companionCandidates) {
+    if (fullUpper.includes(name) && !hud.companions.includes(name)) {
+      hud.companions.push(name);
+    }
+  }
+
+  // Filter to numeric/metric boxes (exclude companion perks, timers, playtime rewards, and multiplier badges like 169.7x)
+  const numericBoxes = lines
+    .filter(
+      (l) =>
+        !/upgrade|chips|crit|chance|amount|companion|slot|spawned|playtime|reward|mission|krazydako/i.test(
+          l.cleanText
+        )
+    )
+    .map((l) => {
+      const cleaned = l.cleanText
+        .replace(/\b\d+(?:\.\d+)?x\b/gi, ' ')
+        .replace(/\b\d{1,2}:\d{2}\b/g, ' ')
+        .replace(/\b\d+\s*\/\s*\d+\b/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      const tokens = cleaned ? extractHudRowTokens([cleaned]) : [];
+      const single = cleaned ? extractHudCountOrMetric([cleaned]) : null;
+      return { line: l, cleaned, tokens, single };
+    })
+    .filter((x) => x.tokens.length > 0 || Boolean(x.single));
+
+  if (numericBoxes.length === 0) return hud;
+
+  // Check if PaddleOCR merged the entire top currency row horizontally (e.g. "218.83B 17.73K 3.13K")
+  const mergedTopRow = numericBoxes.find(
+    (b) =>
+      b.tokens.length >= 2 &&
+      b.line.nx0 < 0.45 &&
+      b.line.cy < 0.78 &&
+      /[KMBTQA]$/i.test(b.tokens[0])
+  );
+
+  if (mergedTopRow) {
+    hud.creditsText = mergedTopRow.tokens[0];
+    hud.upgradeChipsText = mergedTopRow.tokens[1];
+    if (mergedTopRow.tokens.length >= 3) {
+      hud.novaCrystalsText = mergedTopRow.tokens[2];
+    } else {
+      // Check for a separate Nova box on the same horizontal row to the right
+      const novaRight = numericBoxes
+        .filter(
+          (b) =>
+            b !== mergedTopRow &&
+            b.line.nx0 >= mergedTopRow.line.nx1 - 0.04 &&
+            Math.abs(b.line.cy - mergedTopRow.line.cy) <= Math.max(0.06, mergedTopRow.line.h * 1.1)
+        )
+        .sort((a, b) => a.line.nx0 - b.line.nx0)[0];
+      const novaTok = novaRight?.tokens[0] ?? novaRight?.single;
+      if (novaTok) hud.novaCrystalsText = novaTok;
+    }
+
+    // Bottom row (Rebirth + Kyber) sits directly beneath the merged top row (before player name / level)
+    const botBoxes = numericBoxes
+      .filter(
+        (b) =>
+          b !== mergedTopRow &&
+          b.line.cy > mergedTopRow.line.cy + Math.max(0.03, mergedTopRow.line.h * 0.5) &&
+          b.line.cy <= mergedTopRow.line.cy + 0.24
+      )
+      .sort((a, b) => a.line.cy - b.line.cy || a.line.nx0 - b.line.nx0);
+
+    // Take only the first vertical row directly below Credits/Chips/Nova (never player level like "262" further down!)
+    const firstBotY = botBoxes[0]?.line.cy;
+    const botTokens = (
+      firstBotY !== undefined
+        ? botBoxes.filter((b) => Math.abs(b.line.cy - firstBotY) <= Math.max(0.05, b.line.h * 1.1))
+        : []
+    )
+      .sort((a, b) => a.line.nx0 - b.line.nx0)
+      .flatMap((b) => (b.tokens.length > 0 ? b.tokens : b.single ? [b.single] : []));
+
+    if (botTokens.length >= 1) {
+      const rbMatch = botTokens[0].match(/^(\d{1,2})$/);
+      if (rbMatch) {
+        const rbVal = Number(rbMatch[1]);
+        if (rbVal >= 0 && rbVal <= 50) hud.rebirthLevel = rbVal;
+      }
+      if (botTokens.length >= 2) {
+        hud.kyberCrystalsText = botTokens[1];
+      } else if (!rbMatch) {
+        hud.kyberCrystalsText = botTokens[0];
+      }
+    }
+    return hud;
+  }
+
+  // Separated-box layout: 1. Credits = leftmost tall metric box (typically x0 < 0.55 and tallest height, or has K/M/B/T/Qa)
+  const creditCandidate = [...numericBoxes]
+    .filter((b) => b.line.cx < 0.62 && b.line.cy < 0.78)
+    .sort((a, b) => {
+      const aHasSuffix = /[KMBTQA]$/i.test(a.tokens[0] ?? a.single ?? '') ? 1 : 0;
+      const bHasSuffix = /[KMBTQA]$/i.test(b.tokens[0] ?? b.single ?? '') ? 1 : 0;
+      // Strongly prefer taller + leftmost box (Credits font is ~2x taller than Chips/Nova/Rebirth!)
+      const aScore = a.line.h * 8 + (1 - a.line.nx0) * 1.4 + aHasSuffix * 0.6;
+      const bScore = b.line.h * 8 + (1 - b.line.nx0) * 1.4 + bHasSuffix * 0.6;
+      return bScore - aScore;
+    })[0];
+
+  let creditRightX = 0;
+  let creditMidY = 0.5;
+  if (creditCandidate) {
+    const val = creditCandidate.tokens[0] ?? creditCandidate.single;
+    if (val) {
+      hud.creditsText = val;
+      creditRightX = creditCandidate.line.nx1;
+      creditMidY = creditCandidate.line.cy;
+    }
+  }
+
+  // Remaining numeric boxes to the right of Credits (within vertical HUD band, excluding lower player level)
+  const rightBoxes = numericBoxes
+    .filter(
+      (b) =>
+        b !== creditCandidate &&
+        b.line.cx >= Math.max(0.22, creditRightX - 0.04) &&
+        b.line.cy <= creditMidY + 0.28
+    )
+    .sort((a, b) => a.line.cy - b.line.cy || a.line.nx0 - b.line.nx0);
+
+  if (rightBoxes.length === 0) return hud;
+
+  // Cluster into Top Row (Chips + Nova) vs Bottom Row (Rebirth + Kyber) relative to box height!
+  const minY = Math.min(...rightBoxes.map((b) => b.line.cy));
+  const maxY = Math.max(...rightBoxes.map((b) => b.line.cy));
+  const avgH =
+    rightBoxes.reduce((acc, b) => acc + Math.max(0.015, b.line.h), 0) / rightBoxes.length;
+  const hasTwoRows = maxY - minY >= Math.max(0.032, avgH * 0.65);
+  const splitY = hasTwoRows ? (minY + maxY) / 2 : creditMidY + Math.max(0.03, avgH * 0.5);
+
+  const topRowBoxes = rightBoxes
+    .filter((b) => b.line.cy <= splitY)
+    .sort((a, b) => a.line.nx0 - b.line.nx0);
+  const botRowBoxes = rightBoxes
+    .filter((b) => b.line.cy > splitY)
+    .sort((a, b) => a.line.nx0 - b.line.nx0);
+
+  const topTokens = topRowBoxes.flatMap((b) => (b.tokens.length > 0 ? b.tokens : b.single ? [b.single] : []));
+  const botTokens = botRowBoxes.flatMap((b) => (b.tokens.length > 0 ? b.tokens : b.single ? [b.single] : []));
+
+  if (topTokens.length >= 1) hud.upgradeChipsText = topTokens[0];
+  if (topTokens.length >= 2) hud.novaCrystalsText = topTokens[1];
+
+  if (botTokens.length >= 1) {
+    const rbMatch = botTokens[0].match(/^(\d{1,2})$/);
+    if (rbMatch) {
+      const rbVal = Number(rbMatch[1]);
+      if (rbVal >= 0 && rbVal <= 50) hud.rebirthLevel = rbVal;
+    }
+    if (botTokens.length >= 2) {
+      hud.kyberCrystalsText = botTokens[1];
+    } else if (!rbMatch) {
+      hud.kyberCrystalsText = botTokens[0];
+    }
+  }
+
+  return hud;
+}
+
+/**
+ * Converts a scale-independent ParsedHudUpdate into the standard ROI buckets consumed by parseScannerFrame().
+ */
+export function hudUpdateToRois(hud: ParsedHudUpdate): Record<string, string[]> {
+  const rois: Record<string, string[]> = {};
+  if (hud.creditsText) {
+    rois.hud_credits = [hud.creditsText];
+  }
+  const topTokens = [hud.upgradeChipsText, hud.novaCrystalsText].filter(
+    (v): v is string => Boolean(v)
+  );
+  if (topTokens.length > 0) {
+    rois.hud_row_top = [topTokens.join(' ')];
+  }
+  const botTokens = [
+    typeof hud.rebirthLevel === 'number' ? String(hud.rebirthLevel) : undefined,
+    hud.kyberCrystalsText,
+  ].filter((v): v is string => Boolean(v));
+  if (botTokens.length > 0) {
+    rois.hud_row_bot = [botTokens.join(' ')];
+  }
+  if (hud.companions.length > 0) {
+    rois.hud_bottom_left = [...hud.companions];
+  }
+  return rois;
+}

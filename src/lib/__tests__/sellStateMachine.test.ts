@@ -4,7 +4,9 @@ import {
   onDroidCardResolved,
   onInputSignal,
   onModalTransition,
+  verifyUpgradeOutcome,
 } from '../sellStateMachine';
+import { getPreviousVariant, parseCompactNumber } from '../../data';
 
 describe('sellStateMachine', () => {
   it('commits instant sale on Card -> F key -> click SELL confirm without waiting for modal dismiss', () => {
@@ -118,5 +120,22 @@ describe('sellStateMachine', () => {
       variant: 'GALACTIC',
       source: 'sell_modal_dismiss',
     });
+  });
+
+  it('verifies upgrade confirmation vs PS5 B-CLOSE cancel using live Upgrade Chips delta', () => {
+    expect(getPreviousVariant('BESKAR')).toBe('RAINBOW');
+    expect(getPreviousVariant('BASE')).toBeNull();
+    expect(parseCompactNumber('17.73K')).toBeCloseTo(17730, 1);
+    expect(parseCompactNumber('11.73K')).toBeCloseTo(11730, 1);
+    expect(parseCompactNumber('218.83B')).toBeCloseTo(218.83e9, -4);
+
+    // Real upgrade: J09-4MN RAINBOW -> BESKAR costs 6000 chips (17.73K -> 11.73K)
+    expect(verifyUpgradeOutcome(17730, 6000, 11730)).toBe('confirmed');
+
+    // PS5 B-CLOSE cancel: player backed out without buying (17.73K -> 17.73K)
+    expect(verifyUpgradeOutcome(17730, 6000, 17730)).toBe('cancelled');
+
+    // Tiny cost on massive chip stack (50 chips out of 50M): display won't visibly change -> unverifiable
+    expect(verifyUpgradeOutcome(50_000_000, 50, 50_000_000)).toBe('unverifiable');
   });
 });

@@ -407,3 +407,41 @@ export function onModalTransition(
     action: { type: 'none' },
   };
 }
+
+/**
+ * Verifies whether an Upgrade Modal exit was a confirmed upgrade or a cancel (e.g. PS5 B/O CLOSE)
+ * by comparing live HUD Upgrade Chips before and after the modal closed against the modal's chipCost.
+ */
+export function verifyUpgradeOutcome(
+  preChips: number | null,
+  chipCost: number | null,
+  postChips: number | null
+): 'confirmed' | 'cancelled' | 'unverifiable' {
+  if (
+    preChips == null ||
+    postChips == null ||
+    chipCost == null ||
+    !Number.isFinite(preChips) ||
+    !Number.isFinite(postChips) ||
+    !Number.isFinite(chipCost) ||
+    preChips <= 0 ||
+    chipCost <= 0
+  ) {
+    return 'unverifiable';
+  }
+
+  const drop = preChips - postChips;
+  // Chips dropped by at least 45% of chipCost (tolerates K/M display rounding like 17.73K -> 11.73K)
+  if (drop >= Math.max(1, chipCost * 0.45)) {
+    return 'confirmed';
+  }
+
+  // Only declare a cancel if spending chipCost was large enough to visibly move the displayed Chips number
+  // (e.g., >= 1.5% of preChips and >= 20 chips, so spending 50 chips on a 50M stack won't falsely cancel)
+  const visiblyDetectableCost = chipCost >= Math.max(20, preChips * 0.015);
+  if (visiblyDetectableCost && drop <= Math.max(0, chipCost * 0.15)) {
+    return 'cancelled';
+  }
+
+  return 'unverifiable';
+}

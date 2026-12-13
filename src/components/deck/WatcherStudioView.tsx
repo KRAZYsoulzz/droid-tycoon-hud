@@ -1,9 +1,16 @@
 import React, { useEffect, useState } from 'react';
-import { Bug, Copy, Download, FileImage, FolderOpen, RefreshCw, ScanSearch, Sparkles, Trash2 } from 'lucide-react';
+import { Bug, ChevronDown, Copy, Crosshair, Download, FileImage, FolderOpen, RefreshCw, ScanSearch, Sparkles, Trash2 } from 'lucide-react';
 import type { LastScanInfo } from '../../App';
 import { diagLogger, type DiagEntry, type LastOcrDebugSnapshot } from '../../lib/diagnostics';
 import type { TrackerState } from '../../store/useTrackerStore';
-import type { CalibrationSummary, MonitorOption, StreamMetricsEvent, UpdateStatusEvent } from '../../types/global';
+import type {
+  CalibrationSummary,
+  MonitorOption,
+  PaddleStatusResult,
+  StreamMetricsEvent,
+  UpdateStatusEvent,
+  VisionInspectionResult,
+} from '../../types/global';
 import { ToggleSwitch } from '../Badges';
 
 interface WatcherStudioViewProps {
@@ -18,6 +25,10 @@ interface WatcherStudioViewProps {
   updateStatus?: UpdateStatusEvent | null;
   lastCardOcrDebug?: LastOcrDebugSnapshot | null;
   lastHudOcrDebug?: LastOcrDebugSnapshot | null;
+  paddleStatus?: PaddleStatusResult | null;
+  visionInspection?: VisionInspectionResult | null;
+  inspectingVision?: boolean;
+  onInspectVision?: () => void;
   exportingBugReport?: boolean;
   bugReportNotice?: string | null;
   onScanNow: () => void;
@@ -66,6 +77,10 @@ export const WatcherStudioView: React.FC<WatcherStudioViewProps> = ({
   updateStatus,
   lastCardOcrDebug,
   lastHudOcrDebug,
+  paddleStatus,
+  visionInspection,
+  inspectingVision,
+  onInspectVision,
   exportingBugReport,
   bugReportNotice,
   onScanNow,
@@ -131,6 +146,31 @@ export const WatcherStudioView: React.FC<WatcherStudioViewProps> = ({
               </div>
             )
           )}
+
+          {/* Local OCR Engine Status (PaddleOCR ONNX Text-First vs WinRT Fallback) */}
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.08] bg-[#0E1015] px-3 py-2 text-xs">
+            <span className="text-zinc-400">OCR Engine</span>
+            {!window.droidHud?.isElectron ? (
+              <span className="font-mono-tabular font-semibold text-zinc-400">
+                PaddleOCR ONNX (Desktop App)
+              </span>
+            ) : paddleStatus?.ready ? (
+              <span className="font-mono-tabular font-semibold text-emerald-400">
+                PaddleOCR ONNX · Text-First ({paddleStatus.initMs ?? 0}ms)
+              </span>
+            ) : paddleStatus?.loading ? (
+              <span className="font-mono-tabular font-semibold text-amber-300">
+                Warming up PaddleOCR ONNX…
+              </span>
+            ) : (
+              <span
+                className="font-mono-tabular font-semibold text-amber-400 truncate max-w-[230px]"
+                title={paddleStatus?.error || 'Using Windows WinRT OCR fallback'}
+              >
+                WinRT Fallback
+              </span>
+            )}
+          </div>
 
           {/* Primary Actions */}
           <div className="flex items-center gap-2">
@@ -275,82 +315,151 @@ export const WatcherStudioView: React.FC<WatcherStudioViewProps> = ({
           </div>
         </section>
 
-        {/* Auto-Fit HUD Scale & Calibration */}
+        {/* Live PaddleOCR Vision Inspector (Box-Highlight Verification — replaces legacy Auto-Sync!) */}
         <section className="carbon-panel rounded-xl p-4 text-xs space-y-3">
           <div className="flex items-baseline justify-between gap-2">
-            <h3 className="font-display text-sm font-bold text-white">Auto-Fit HUD Scale</h3>
-            {state.hudLayout && onResetHudLayout && (
-              <button
-                type="button"
-                onClick={onResetHudLayout}
-                className="text-[11px] font-semibold text-zinc-400 transition-colors hover:text-rose-400"
-              >
-                Reset
-              </button>
-            )}
+            <h3 className="font-display text-sm font-bold text-white flex items-center gap-1.5">
+              <Crosshair className="h-3.5 w-3.5 text-cyan-400" />
+              Vision Inspector
+            </h3>
+            <span className="font-mono-tabular text-[10px] text-zinc-500">
+              <span className="text-cyan-400">Cyan</span> Frame · <span className="text-amber-300">Amber</span> HUD
+            </span>
           </div>
           <p className="text-[11px] text-zinc-500">
-            Reads your live Fortnite bottom-left HUD once and locks Credits, Chips, Nova, Rebirth, and Kyber boxes to your exact HUD scale.
+            PaddleOCR adapts automatically to any HUD scale (50%–125%). Snap a live frame anytime to confirm every detected box and parsed value.
           </p>
           <button
             type="button"
-            disabled={Boolean(syncingHudLayout)}
-            onClick={onAutoSyncHudLayout}
-            className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-amber-500/15 border border-amber-400/40 px-3 py-2 text-xs font-semibold text-amber-200 transition-colors hover:bg-amber-500/25 disabled:opacity-50"
+            disabled={Boolean(inspectingVision)}
+            onClick={onInspectVision}
+            className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-cyan-500/15 border border-cyan-400/40 px-3 py-2 text-xs font-semibold text-cyan-200 transition-colors hover:bg-cyan-500/25 disabled:opacity-50"
           >
-            <Sparkles className="h-3.5 w-3.5" />
-            {syncingHudLayout ? 'Scanning HUD Geometry…' : 'Auto-Sync HUD Positions'}
+            <Crosshair className="h-3.5 w-3.5" />
+            {inspectingVision ? 'Inspecting Live Frame…' : 'Inspect Live Frame'}
           </button>
-          {state.hudLayout && (
-            <div className="font-mono-tabular rounded-lg border border-emerald-500/25 bg-emerald-500/[0.06] px-3 py-2 text-[11px] text-emerald-300">
-              {state.hudLayout.summary}
+
+          {visionInspection && !visionInspection.ok && (
+            <div className="rounded-lg border border-amber-500/30 bg-amber-500/[0.08] px-3 py-2 text-[11px] text-amber-200">
+              {visionInspection.error || 'Could not capture live frame.'}
+            </div>
+          )}
+
+          {visionInspection?.ok && (
+            <div className="space-y-2">
+              {visionInspection.annotatedPngDataUrl && (
+                <div className="overflow-hidden rounded-lg border border-white/[0.10] bg-[#090A0D]">
+                  <img
+                    src={visionInspection.annotatedPngDataUrl}
+                    alt="Annotated PaddleOCR bounding boxes"
+                    className="block w-full h-auto"
+                  />
+                </div>
+              )}
+              <div className="font-mono-tabular rounded-lg border border-white/[0.08] bg-[#090A0D] px-3 py-2 text-[11px] space-y-1">
+                <div className="flex items-center justify-between gap-2 text-zinc-400">
+                  <span>
+                    Screen: <strong className="text-white">{visionInspection.screenKind}</strong>
+                  </span>
+                  <span>
+                    {visionInspection.elapsedMs}ms · {visionInspection.fullBoxCount}F / {visionInspection.hudBoxCount}H boxes
+                  </span>
+                </div>
+                <div className="truncate text-cyan-300">
+                  <span className="text-zinc-500">Modal:</span>{' '}
+                  {visionInspection.modalSummary || 'None (World HUD)'}
+                </div>
+                <div className="truncate text-amber-300">
+                  <span className="text-zinc-500">HUD:</span>{' '}
+                  {visionInspection.hudSummary || 'No bottom-left currencies visible'}
+                </div>
+              </div>
             </div>
           )}
         </section>
 
-        {/* Live 10-Frame Calibration */}
-        <section className="carbon-panel rounded-xl p-4 text-xs space-y-3">
-          <div className="flex items-baseline justify-between gap-2">
-            <h3 className="font-display text-sm font-bold text-white">Modal Anchors</h3>
-            {Object.keys(calibrationSummary).length > 0 && (
+        {/* Legacy WinRT Fallback Calibration (collapsed by default — not needed when PaddleOCR ONNX is active) */}
+        <details className="carbon-panel rounded-xl p-4 text-xs group">
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-zinc-400 hover:text-zinc-200">
+            <span className="font-display text-xs font-bold uppercase tracking-wider">
+              Legacy WinRT Fallback Tools
+            </span>
+            <ChevronDown className="h-3.5 w-3.5 transition-transform group-open:rotate-180" />
+          </summary>
+          <div className="mt-3 space-y-3 border-t border-white/[0.07] pt-3">
+            <p className="text-[11px] text-zinc-500">
+              Only used if PaddleOCR ONNX is unavailable and the app falls back to Windows WinRT OCR.
+            </p>
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-zinc-300">WinRT HUD Positions</span>
+                {state.hudLayout && onResetHudLayout && (
+                  <button
+                    type="button"
+                    onClick={onResetHudLayout}
+                    className="text-[11px] font-semibold text-zinc-400 hover:text-rose-400"
+                  >
+                    Reset
+                  </button>
+                )}
+              </div>
               <button
                 type="button"
-                onClick={onResetCalibration}
-                className="text-[11px] font-semibold text-zinc-400 transition-colors hover:text-rose-400"
+                disabled={Boolean(syncingHudLayout)}
+                onClick={onAutoSyncHudLayout}
+                className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-white/[0.10] bg-[#0E1015] px-3 py-1.5 text-[11px] font-semibold text-zinc-200 transition-colors hover:border-amber-400/50 hover:text-amber-300 disabled:opacity-50"
               >
-                Reset
+                <Sparkles className="h-3.5 w-3.5" />
+                {syncingHudLayout ? 'Scanning WinRT HUD…' : 'Sync WinRT HUD Positions'}
               </button>
-            )}
-          </div>
-          <p className="text-[11px] text-zinc-500">
-            Optional: open a Droid Card or Sell Modal, then click to lock visual anchors.
-          </p>
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              disabled={Boolean(calibratingAnchor)}
-              onClick={() => onCalibrateAnchor('droid_card')}
-              className="rounded-lg border border-white/[0.10] bg-[#0E1015] px-3 py-2 text-xs font-semibold text-zinc-200 transition-colors hover:border-amber-400/50 hover:text-amber-300 disabled:opacity-50"
-            >
-              {calibratingAnchor === 'droid_card' ? 'Sampling…' : 'Calibrate Card'}
-            </button>
-            <button
-              type="button"
-              disabled={Boolean(calibratingAnchor)}
-              onClick={() => onCalibrateAnchor('sell_modal')}
-              className="rounded-lg border border-white/[0.10] bg-[#0E1015] px-3 py-2 text-xs font-semibold text-zinc-200 transition-colors hover:border-amber-400/50 hover:text-amber-300 disabled:opacity-50"
-            >
-              {calibratingAnchor === 'sell_modal' ? 'Sampling…' : 'Calibrate Sell'}
-            </button>
-          </div>
-          {Object.keys(calibrationSummary).length > 0 && (
-            <div className="font-mono-tabular rounded-lg border border-emerald-500/25 bg-emerald-500/[0.06] px-3 py-2 text-[11px] text-emerald-300">
-              {Object.entries(calibrationSummary)
-                .map(([res, anchors]) => `${res}: ${anchors.join(', ')}`)
-                .join(' · ')}
+              {state.hudLayout && (
+                <div className="font-mono-tabular rounded-lg border border-emerald-500/25 bg-emerald-500/[0.06] px-2.5 py-1.5 text-[11px] text-emerald-300">
+                  {state.hudLayout.summary}
+                </div>
+              )}
             </div>
-          )}
-        </section>
+
+            <div className="space-y-2 border-t border-white/[0.06] pt-2.5">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-zinc-300">WinRT Modal Anchors</span>
+                {Object.keys(calibrationSummary).length > 0 && (
+                  <button
+                    type="button"
+                    onClick={onResetCalibration}
+                    className="text-[11px] font-semibold text-zinc-400 hover:text-rose-400"
+                  >
+                    Reset
+                  </button>
+                )}
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={Boolean(calibratingAnchor)}
+                  onClick={() => onCalibrateAnchor('droid_card')}
+                  className="rounded-lg border border-white/[0.10] bg-[#0E1015] px-2.5 py-1.5 text-[11px] font-semibold text-zinc-200 hover:border-amber-400/50 hover:text-amber-300 disabled:opacity-50"
+                >
+                  {calibratingAnchor === 'droid_card' ? 'Sampling…' : 'Calibrate Card'}
+                </button>
+                <button
+                  type="button"
+                  disabled={Boolean(calibratingAnchor)}
+                  onClick={() => onCalibrateAnchor('sell_modal')}
+                  className="rounded-lg border border-white/[0.10] bg-[#0E1015] px-2.5 py-1.5 text-[11px] font-semibold text-zinc-200 hover:border-amber-400/50 hover:text-amber-300 disabled:opacity-50"
+                >
+                  {calibratingAnchor === 'sell_modal' ? 'Sampling…' : 'Calibrate Sell'}
+                </button>
+              </div>
+              {Object.keys(calibrationSummary).length > 0 && (
+                <div className="font-mono-tabular rounded-lg border border-emerald-500/25 bg-emerald-500/[0.06] px-2.5 py-1.5 text-[11px] text-emerald-300">
+                  {Object.entries(calibrationSummary)
+                    .map(([res, anchors]) => `${res}: ${anchors.join(', ')}`)
+                    .join(' · ')}
+                </div>
+              )}
+            </div>
+          </div>
+        </details>
 
         {/* Diagnostics & Bug Reporting */}
         <section className="carbon-panel rounded-xl p-4 text-xs space-y-3">

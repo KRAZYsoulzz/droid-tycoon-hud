@@ -59,7 +59,7 @@ export interface InputSignalEvent {
 export interface RawInputEvent {
   push: true;
   event: 'raw_input';
-  kind: 'lbutton_down' | 'key_f' | 'key_enter' | 'key_space' | 'key_esc';
+  kind: 'lbutton_down' | 'key_e' | 'key_f' | 'key_enter' | 'key_space' | 'key_esc';
   x: number;
   y: number;
   ts: number;
@@ -68,8 +68,8 @@ export interface RawInputEvent {
 export interface OcrResultEvent extends OcrScanOutput {
   push: true;
   event: 'ocr_result';
-  ocrMode?: 'raw_gray8' | 'png' | 'native';
-  ocrStage?: 'fast' | 'deep' | 'hud' | 'manual';
+  ocrMode?: 'raw_gray8' | 'png' | 'native' | 'paddle_onnx';
+  ocrStage?: 'fast' | 'deep' | 'hud' | 'manual' | 'text_first';
 }
 
 export interface WorkerErrorEvent {
@@ -123,6 +123,30 @@ export interface SerializedTemplate {
   threshold: number;
 }
 
+export interface PaddleStatusResult {
+  ready: boolean;
+  loading: boolean;
+  error: string | null;
+  initMs: number;
+  engine: string;
+}
+
+export interface VisionInspectionResult {
+  ok: boolean;
+  error?: string;
+  ts: number;
+  width: number;
+  height: number;
+  elapsedMs: number;
+  screenKind: string;
+  fullBoxCount: number;
+  hudBoxCount: number;
+  modalSummary: string | null;
+  hudSummary: string | null;
+  detectedWords: string[];
+  annotatedPngDataUrl?: string;
+}
+
 export interface DroidHudBridge {
   isElectron: boolean;
   loadState: () => Promise<unknown>;
@@ -165,6 +189,32 @@ export interface DroidHudBridge {
     elapsedMs?: number;
     rois?: Record<string, string[]>;
     words?: Array<{ text: string; x: number; y: number; w: number; h: number }>;
+    error?: string;
+  }>;
+  getPaddleStatus?: () => Promise<PaddleStatusResult>;
+  ocrPaddleRaw?: (payload: {
+    width: number;
+    height: number;
+    rgbaBytes: Uint8Array;
+  }) => Promise<{
+    ok: boolean;
+    elapsedMs?: number;
+    texts?: Array<{ text: string; mean?: number; box: number[][] }>;
+    resizedImageWidth?: number;
+    resizedImageHeight?: number;
+    engine?: string;
+    error?: string;
+  }>;
+  ocrPaddleFile?: (
+    filePath: string,
+    maxWidth?: number
+  ) => Promise<{
+    ok: boolean;
+    elapsedMs?: number;
+    texts?: Array<{ text: string; mean?: number; box: number[][] }>;
+    resizedImageWidth?: number;
+    resizedImageHeight?: number;
+    engine?: string;
     error?: string;
   }>;
   retryCardDeep?: () => Promise<{ ok: boolean }>;

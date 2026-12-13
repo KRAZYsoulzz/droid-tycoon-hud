@@ -17,6 +17,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@gutenye/ocr-node": "^1.4.9",
     "electron-updater": "^6.8.11",
     "framer-motion": "^12.4.7",
     "lucide-react": "^0.475.0",
@@ -51,7 +52,9 @@
       "package.json"
     ],
     "asarUnpack": [
-      "electron/scanner-worker.ps1"
+      "electron/scanner-worker.ps1",
+      "electron/paddle-worker.mjs",
+      "node_modules/**/*"
     ],
     "win": {
       "target": [

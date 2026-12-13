@@ -6,6 +6,8 @@ import {
   UPGRADEABLE_VARIANTS,
   VARIANT_RANK,
   VARIANT_STYLES,
+  formatChipCost,
+  getUpgradeChipsNeeded,
 } from '../../data';
 import type { TrackerState } from '../../store/useTrackerStore';
 import type { CycleId, RarityId, SuperRebirthGoal, UpcomingNeed, VariantId } from '../../types/game';
@@ -367,6 +369,10 @@ export const RebirthRoadmapView: React.FC<RebirthRoadmapViewProps> = ({
                       Boolean(shortcutOwned) ||
                       Boolean(owned && VARIANT_RANK[owned.variant] >= reqRank);
                     const needsUpgrade = Boolean(owned && !met);
+                    const upgradeChips =
+                      needsUpgrade && owned
+                        ? getUpgradeChipsNeeded(req.droid, owned.variant, req.tier)
+                        : null;
                     const vStyle = VARIANT_STYLES[req.tier];
 
                     return (
@@ -376,8 +382,12 @@ export const RebirthRoadmapView: React.FC<RebirthRoadmapViewProps> = ({
                         title={
                           met
                             ? 'Click to unmark owned'
-                            : needsUpgrade
-                            ? 'Click to mark upgraded'
+                            : needsUpgrade && owned
+                            ? `Have ${VARIANT_STYLES[owned.variant].label} → Upgrade to ${vStyle.label}${
+                                typeof upgradeChips === 'number'
+                                  ? ` (${upgradeChips.toLocaleString()} chips)`
+                                  : ''
+                              }`
                             : 'Click to mark owned'
                         }
                         onClick={() => onFulfillRebirthReq(req.droid, req.tier)}
@@ -404,12 +414,20 @@ export const RebirthRoadmapView: React.FC<RebirthRoadmapViewProps> = ({
                               {req.droid}
                             </div>
                             {needsUpgrade && owned && (
-                              <div className="text-[10px] font-semibold">
-                                <span className="text-zinc-500">Have </span>
+                              <div className="flex flex-wrap items-center gap-x-1 text-[10px] font-semibold">
+                                <span className="text-zinc-500">Have</span>
                                 <span className={VARIANT_STYLES[owned.variant].text}>
                                   {VARIANT_STYLES[owned.variant].label}
                                 </span>
-                                <span className="text-zinc-500"> →</span>
+                                <span className="text-zinc-500" aria-hidden="true">→</span>
+                                {typeof upgradeChips === 'number' && (
+                                  <span
+                                    className="font-mono-tabular text-sky-300"
+                                    title={`${upgradeChips.toLocaleString()} upgrade chips needed`}
+                                  >
+                                    {formatChipCost(upgradeChips)}
+                                  </span>
+                                )}
                               </div>
                             )}
                           </div>

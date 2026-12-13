@@ -18,6 +18,7 @@ import {
   VARIANT_ORDER,
   VARIANT_RANK,
   VARIANT_STYLES,
+  formatChipCost,
   formatCompactNumber,
   getNextVariant,
 } from '../../data';
@@ -260,7 +261,11 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
                         isMet
                           ? 'Click to unmark owned'
                           : isUpgrade && ownedStyle
-                          ? `Have ${ownedStyle.label} → Upgrade to ${vStyle.label}`
+                          ? `Have ${ownedStyle.label} → Upgrade to ${vStyle.label}${
+                              typeof slot.upgradeChipsNeeded === 'number'
+                                ? ` (${slot.upgradeChipsNeeded.toLocaleString()} chips)`
+                                : ''
+                            }`
                           : 'Click to mark owned'
                       }
                       onClick={() => onFulfillRebirthReq(slot.droid, slot.requiredTier)}
@@ -291,12 +296,22 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
                         </div>
                         <div className="mt-1.5 flex items-center justify-between gap-1.5 text-xs">
                           {isUpgrade && ownedStyle ? (
-                            <div className="flex items-center gap-1 min-w-0 flex-wrap">
-                              <span className={`text-[11px] font-semibold ${ownedStyle.text}`}>
-                                {ownedStyle.label}
-                              </span>
-                              <span className="text-[10px] text-zinc-500" aria-hidden="true">→</span>
-                              <VariantBadge variant={slot.requiredTier} compact />
+                            <div className="flex w-full items-center justify-between gap-1.5 min-w-0">
+                              <div className="flex items-center gap-1 min-w-0 truncate">
+                                <span className={`text-[11px] font-semibold ${ownedStyle.text}`}>
+                                  {ownedStyle.label}
+                                </span>
+                                <span className="text-[10px] text-zinc-500" aria-hidden="true">→</span>
+                                <VariantBadge variant={slot.requiredTier} compact />
+                              </div>
+                              {typeof slot.upgradeChipsNeeded === 'number' && (
+                                <span
+                                  className="font-mono-tabular shrink-0 text-[11px] font-semibold text-sky-300"
+                                  title={`${slot.upgradeChipsNeeded.toLocaleString()} upgrade chips needed`}
+                                >
+                                  {formatChipCost(slot.upgradeChipsNeeded)}
+                                </span>
+                              )}
                             </div>
                           ) : (
                             <>
@@ -632,7 +647,7 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
                         <td className="px-2 py-2">
                           {verdict && <VerdictBadge verdict={verdict} />}
                           {needsHigher && verdict?.targetVariant && (
-                            <div className="mt-0.5 flex items-center gap-1 truncate text-[11px]">
+                            <div className="mt-0.5 flex flex-wrap items-center gap-x-1 gap-y-0.5 text-[11px]">
                               <span className="text-zinc-500">Have</span>
                               <span className={`font-semibold ${VARIANT_STYLES[item.variant].text}`}>
                                 {VARIANT_STYLES[item.variant].label}
@@ -642,6 +657,17 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
                               <span className={`font-semibold ${VARIANT_STYLES[verdict.targetVariant].text}`}>
                                 {VARIANT_STYLES[verdict.targetVariant].label}
                               </span>
+                              {typeof verdict.upgradeChipsNeeded === 'number' && (
+                                <>
+                                  <span className="text-zinc-600" aria-hidden="true">·</span>
+                                  <span
+                                    className="font-mono-tabular font-semibold text-sky-300"
+                                    title={`${verdict.upgradeChipsNeeded.toLocaleString()} upgrade chips needed`}
+                                  >
+                                    {formatChipCost(verdict.upgradeChipsNeeded)}
+                                  </span>
+                                </>
+                              )}
                             </div>
                           )}
                         </td>
@@ -748,7 +774,7 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
                           <div className="border-t border-white/[0.06] pt-2 space-y-1">
                             <VerdictBadge verdict={verdict} />
                             {needsHigher && verdict.targetVariant && (
-                              <div className="flex items-center gap-1 text-[11px]">
+                              <div className="flex flex-wrap items-center gap-x-1 gap-y-0.5 text-[11px]">
                                 <span className="text-zinc-500">Have</span>
                                 <span className={`font-semibold ${vStyle.text}`}>{vStyle.label}</span>
                                 <span className="text-zinc-600" aria-hidden="true">→</span>
@@ -756,6 +782,17 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
                                 <span className={`font-semibold ${VARIANT_STYLES[verdict.targetVariant].text}`}>
                                   {VARIANT_STYLES[verdict.targetVariant].label}
                                 </span>
+                                {typeof verdict.upgradeChipsNeeded === 'number' && (
+                                  <>
+                                    <span className="text-zinc-600" aria-hidden="true">·</span>
+                                    <span
+                                      className="font-mono-tabular font-semibold text-sky-300"
+                                      title={`${verdict.upgradeChipsNeeded.toLocaleString()} upgrade chips needed`}
+                                    >
+                                      {formatChipCost(verdict.upgradeChipsNeeded)}
+                                    </span>
+                                  </>
+                                )}
                               </div>
                             )}
                           </div>
@@ -848,12 +885,23 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
                         </div>
 
                         {isUpgradeNeed && need.bestOwnedVariant ? (
-                          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px]">
                             <span className="text-zinc-500">Have</span>
                             <VariantBadge variant={need.bestOwnedVariant} compact />
                             <span className="text-zinc-500" aria-hidden="true">→</span>
                             <span className="text-zinc-500">Need</span>
                             <VariantBadge variant={need.maxRequiredVariant} compact />
+                            {typeof need.upgradeChipsNeeded === 'number' && (
+                              <>
+                                <span className="text-zinc-600" aria-hidden="true">·</span>
+                                <span
+                                  className="font-mono-tabular font-semibold text-sky-300"
+                                  title={`${need.upgradeChipsNeeded.toLocaleString()} upgrade chips needed`}
+                                >
+                                  {formatChipCost(need.upgradeChipsNeeded)}
+                                </span>
+                              </>
+                            )}
                           </div>
                         ) : (
                           need.forFusionOf.length > 0 && (
@@ -881,7 +929,11 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
                           }
                           title={
                             isUpgradeNeed && need.bestOwnedVariant
-                              ? `Upgrade ${VARIANT_STYLES[need.bestOwnedVariant].label} → ${VARIANT_STYLES[need.maxRequiredVariant].label}`
+                              ? `Upgrade ${VARIANT_STYLES[need.bestOwnedVariant].label} → ${VARIANT_STYLES[need.maxRequiredVariant].label}${
+                                  typeof need.upgradeChipsNeeded === 'number'
+                                    ? ` (${need.upgradeChipsNeeded.toLocaleString()} chips)`
+                                    : ''
+                                }`
                               : 'Mark owned'
                           }
                           className={`rounded-md border p-1.5 transition-colors ${

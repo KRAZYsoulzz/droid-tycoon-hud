@@ -169,6 +169,37 @@ export function getNextVariant(variant: VariantId): VariantId | null {
   return UPGRADEABLE_VARIANTS[idx + 1];
 }
 
+export function getPreviousVariant(variant: VariantId): VariantId | null {
+  const idx = UPGRADEABLE_VARIANTS.indexOf(variant);
+  if (idx <= 0) return null;
+  return UPGRADEABLE_VARIANTS[idx - 1];
+}
+
+export function parseCompactNumber(raw: string | undefined | null): number | null {
+  if (!raw) return null;
+  const cleaned = String(raw).replace(/,/g, '').trim();
+  const m = cleaned.match(/^(\d+(?:\.\d+)?)\s*(Qi|Qa|T|B|M|K)?$/i);
+  if (!m) return null;
+  const base = Number(m[1]);
+  if (!Number.isFinite(base)) return null;
+  const suf = (m[2] ?? '').toUpperCase();
+  const mult =
+    suf === 'QI'
+      ? 1e18
+      : suf === 'QA'
+      ? 1e15
+      : suf === 'T'
+      ? 1e12
+      : suf === 'B'
+      ? 1e9
+      : suf === 'M'
+      ? 1e6
+      : suf === 'K'
+      ? 1e3
+      : 1;
+  return base * mult;
+}
+
 export function normalizeVariantToken(raw: string): VariantId | null {
   const t = raw.trim().toUpperCase();
   if (t === 'DEFAULT' || t === 'BASE' || t === 'NORMAL' || t === 'STANDARD') return 'BASE';
@@ -211,4 +242,101 @@ export function estimateSellChips(droidId: string, variant: VariantId): number {
     SCOURGE: 80,
   };
   return (rarityMult[d.rarity] || 1) * (variantMult[variant] || 0);
+}
+
+/**
+ * Official Star Wars: Droid Tycoon (Fortnite) Upgrade Chip cost per single tier step,
+ * indexed by droid base rarity and the target variant being upgraded into.
+ */
+export const UPGRADE_CHIP_COSTS: Record<RarityId, Partial<Record<VariantId, number>>> = {
+  COMMON: {
+    GOLD: 10,
+    DIAMOND: 25,
+    RAINBOW: 40,
+    BESKAR: 80,
+    GALACTIC: 120,
+    STELLAR: 180,
+    KYBER: 240,
+  },
+  RARE: {
+    GOLD: 30,
+    DIAMOND: 60,
+    RAINBOW: 100,
+    BESKAR: 250,
+    GALACTIC: 400,
+    STELLAR: 750,
+    KYBER: 1000,
+  },
+  EPIC: {
+    GOLD: 120,
+    DIAMOND: 180,
+    RAINBOW: 240,
+    BESKAR: 2000,
+    GALACTIC: 5000,
+    STELLAR: 8000,
+    KYBER: 12000,
+  },
+  LEGENDARY: {
+    GOLD: 400,
+    DIAMOND: 1200,
+    RAINBOW: 2500,
+    BESKAR: 6000,
+    GALACTIC: 16000,
+    STELLAR: 24000,
+    KYBER: 30000,
+  },
+  MYTHIC: {
+    GOLD: 4000,
+    DIAMOND: 8000,
+    RAINBOW: 14000,
+    BESKAR: 30000,
+    GALACTIC: 60000,
+    STELLAR: 90000,
+    KYBER: 110000,
+  },
+  ICONIC: {},
+};
+
+/**
+ * Computes the cumulative Upgrade Chips required to upgrade a droid from `fromVariant`
+ * to `toVariant` (summing every intermediate step along the upgrade ladder).
+ * Accepts either a droidId (looked up in GAME_DATA.droids) or a RarityId directly.
+ */
+export function getUpgradeChipsNeeded(
+  droidIdOrRarity: string,
+  fromVariant: VariantId,
+  toVariant: VariantId
+): number | null {
+  const rarity: RarityId | undefined =
+    (GAME_DATA.droids[droidIdOrRarity]?.rarity as RarityId | undefined) ??
+    (droidIdOrRarity in UPGRADE_CHIP_COSTS ? (droidIdOrRarity as RarityId) : undefined);
+  if (!rarity || rarity === 'ICONIC') return null;
+
+  const fromIdx = UPGRADEABLE_VARIANTS.indexOf(fromVariant);
+  const toIdx = UPGRADEABLE_VARIANTS.indexOf(toVariant);
+  if (fromIdx === -1 || toIdx === -1 || toIdx <= fromIdx) return null;
+
+  const table = UPGRADE_CHIP_COSTS[rarity];
+  let total = 0;
+  for (let i = fromIdx + 1; i <= toIdx; i++) {
+    const stepCost = table[UPGRADEABLE_VARIANTS[i]];
+    if (typeof stepCost !== 'number' || stepCost <= 0) return null;
+    total += stepCost;
+  }
+  return total > 0 ? total : null;
+}
+
+export function formatChipCost(chips: number | null | undefined): string | null {
+  if (typeof chips !== 'number' || !Number.isFinite(chips) || chips <= 0) return null;
+  if (chips >= 1_000_000) {
+    const m = chips / 1_000_000;
+    const formatted = Number.isInteger(m) ? String(m) : m.toFixed(1).replace(/\.0$/, '');
+    return `${formatted}M chips`;
+  }
+  if (chips >= 1000) {
+    const k = chips / 1000;
+    const formatted = Number.isInteger(k) ? String(k) : k.toFixed(1).replace(/\.0$/, '');
+    return `${formatted}K chips`;
+  }
+  return `${Math.round(chips)} chips`;
 }

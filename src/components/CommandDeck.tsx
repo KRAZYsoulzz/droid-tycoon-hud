@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Eye, EyeOff, Minus, Radar, ScanSearch, Undo2, X } from 'lucide-react';
+import { Eye, EyeOff, Minus, Radar, ScanSearch, X } from 'lucide-react';
 import type { LastScanInfo } from '../App';
 import {
   GAME_DATA,
@@ -19,8 +19,16 @@ import type {
   UndoableNotice,
   VariantId,
 } from '../types/game';
-import type { CalibrationSummary, MonitorOption, StreamMetricsEvent, UpdateStatusEvent } from '../types/global';
+import type {
+  CalibrationSummary,
+  MonitorOption,
+  PaddleStatusResult,
+  StreamMetricsEvent,
+  UpdateStatusEvent,
+  VisionInspectionResult,
+} from '../types/global';
 import type { LastOcrDebugSnapshot } from '../lib/diagnostics';
+import { ActionAlertBanner } from './ActionAlertBanner';
 import { CycleFinderModal } from './deck/CycleFinderModal';
 import { DeckSidebar, type DeckTab } from './deck/DeckSidebar';
 import { DroidexView } from './deck/DroidexView';
@@ -75,6 +83,10 @@ interface CommandDeckProps {
   onInstallUpdate?: () => void;
   lastCardOcrDebug?: LastOcrDebugSnapshot | null;
   lastHudOcrDebug?: LastOcrDebugSnapshot | null;
+  paddleStatus?: PaddleStatusResult | null;
+  visionInspection?: VisionInspectionResult | null;
+  inspectingVision?: boolean;
+  onInspectVision?: () => void;
   exportingBugReport?: boolean;
   bugReportNotice?: string | null;
   onExportBugReport?: () => void;
@@ -161,6 +173,10 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
   onInstallUpdate,
   lastCardOcrDebug,
   lastHudOcrDebug,
+  paddleStatus,
+  visionInspection,
+  inspectingVision,
+  onInspectVision,
   exportingBugReport,
   bugReportNotice,
   onExportBugReport,
@@ -343,27 +359,11 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
         )}
 
         {undoNotice && (
-          <div className="flex items-center justify-between gap-3 border-b border-white/[0.09] bg-[#161B26] px-5 py-1.5 text-xs">
-            <span className="font-medium text-zinc-100">{undoNotice.message}</span>
-            <div className="flex items-center gap-3 shrink-0">
-              <button
-                type="button"
-                onClick={onUndoNotice}
-                className="inline-flex items-center gap-1 font-semibold text-amber-300 hover:underline whitespace-nowrap"
-              >
-                <Undo2 className="h-3.5 w-3.5" />
-                Undo
-              </button>
-              <button
-                type="button"
-                onClick={onDismissUndo}
-                aria-label="Dismiss notice"
-                className="text-zinc-400 hover:text-white"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          </div>
+          <ActionAlertBanner
+            notice={undoNotice}
+            onUndo={onUndoNotice}
+            onDismiss={onDismissUndo}
+          />
         )}
 
         {latestAlert && Date.now() - latestAlert.timestamp < 120_000 && (
@@ -448,6 +448,10 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
                 onInstallUpdate={onInstallUpdate}
                 lastCardOcrDebug={lastCardOcrDebug}
                 lastHudOcrDebug={lastHudOcrDebug}
+                paddleStatus={paddleStatus}
+                visionInspection={visionInspection}
+                inspectingVision={inspectingVision}
+                onInspectVision={onInspectVision}
                 exportingBugReport={exportingBugReport}
                 bugReportNotice={bugReportNotice}
                 onExportBugReport={onExportBugReport}

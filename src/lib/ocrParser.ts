@@ -1,4 +1,4 @@
-import { GAME_DATA, getNextVariant, normalizeVariantToken } from '../data';
+import { GAME_DATA, getNextVariant, getPreviousVariant, normalizeVariantToken } from '../data';
 import type { CycleId, DroidLocation, DroidTypeId, KyberColor, RarityId, VariantId } from '../types/game';
 
 export interface OcrScanOutput {
@@ -918,10 +918,12 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
 
   if (!modal && (isUpgradeHeader || hasUpgradeButton) && (leftDroid || rightDroid)) {
     const droidId = leftDroid || rightDroid!;
-    const fromVariant = extractVariantFromLines([...upgradeLeft, ...upgradeLeftMeta]);
+    let fromVariant = extractVariantFromLines([...upgradeLeft, ...upgradeLeftMeta]);
     let toVariant = extractVariantFromLines([...upgradeRight, ...upgradeRightMeta]);
     if (!toVariant && fromVariant) {
       toVariant = getNextVariant(fromVariant);
+    } else if (!fromVariant && toVariant) {
+      fromVariant = getPreviousVariant(toVariant);
     }
     let chipCost: number | null = null;
     for (const line of upgradeCost) {

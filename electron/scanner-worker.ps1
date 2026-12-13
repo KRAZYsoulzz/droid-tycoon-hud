@@ -1463,7 +1463,8 @@ public static class NativeInputHook {
         if (nCode >= 0 && wParam == (IntPtr)WM_KEYDOWN) {
             int vk = Marshal.ReadInt32(lParam, 0);
             string kind = null;
-            if (vk == 0x46) kind = "key_f";
+            if (vk == 0x45) kind = "key_e";
+            else if (vk == 0x46) kind = "key_f";
             else if (vk == 0x0D) kind = "key_enter";
             else if (vk == 0x20) kind = "key_space";
             else if (vk == 0x1B) kind = "key_esc";

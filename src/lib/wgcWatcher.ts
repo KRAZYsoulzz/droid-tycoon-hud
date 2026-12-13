@@ -22,7 +22,13 @@ import {
 } from './frameDetector';
 import type { CalibratedTemplate } from './roiMatcher';
 import { recordDiag, type LiveProbeSnapshot } from './diagnostics';
-import type { ScannerPushEvent } from '../types/global';
+import {
+  hudUpdateToRois,
+  parseHudCropFromTextBoxes,
+  parseTextFirstFrame,
+  type OcrTextBox,
+} from './textFirstParser';
+import type { ScannerPushEvent, VisionInspectionResult } from '../types/global';
 
 export interface WgcWatcherOptions {
   monitorIndex: number;
@@ -93,6 +99,85 @@ export function getCardRetryDelayMs(retryStage: number): number {
   return 450;
 }
 
+export const CENTER_GRID_W = 16;
+export const CENTER_GRID_H = 9;
+export const CENTER_GRID_LEN = CENTER_GRID_W * CENTER_GRID_H;
+
+export const HUD_GRID_W = 12;
+export const HUD_GRID_H = 6;
+export const HUD_GRID_LEN = HUD_GRID_W * HUD_GRID_H;
+
+/**
+ * Samples a lightweight 16x9 grayscale grid across the center modal area (x: 14%-86%, y: 10%-90%)
+ * from the already-captured 384x216 RGBA probe buffer (< 0.05ms, zero allocations).
+ * Completely color-independent and works identically for PS5/Xbox controllers and KB+M!
+ */
+export function sampleCenterLumaGrid(probeRgba: Uint8ClampedArray, out: Uint8Array): void {
+  const xStart = Math.floor(PROBE_W * 0.14);
+  const xSpan = Math.max(1, Math.floor(PROBE_W * 0.72));
+  const yStart = Math.floor(PROBE_H * 0.10);
+  const ySpan = Math.max(1, Math.floor(PROBE_H * 0.80));
+  let idx = 0;
+  for (let gy = 0; gy < CENTER_GRID_H; gy++) {
+    const py = yStart + Math.floor(((gy + 0.5) * ySpan) / CENTER_GRID_H);
+    const rowOff = py * PROBE_W;
+    for (let gx = 0; gx < CENTER_GRID_W; gx++) {
+      const px = xStart + Math.floor(((gx + 0.5) * xSpan) / CENTER_GRID_W);
+      const off = (rowOff + px) * 4;
+      // Fast integer luma: (77*R + 150*G + 29*B) >> 8
+      out[idx++] = (77 * probeRgba[off] + 150 * probeRgba[off + 1] + 29 * probeRgba[off + 2]) >> 8;
+    }
+  }
+}
+
+/**
+ * Samples a lightweight 12x6 grayscale grid across the bottom-left HUD area (x: 2%-42%, y: 60%-94%)
+ * so real-time currency scans fire immediately (~350ms) whenever digits change and skip idle frames!
+ */
+export function sampleHudLumaGrid(probeRgba: Uint8ClampedArray, out: Uint8Array): void {
+  const xStart = Math.floor(PROBE_W * 0.02);
+  const xSpan = Math.max(1, Math.floor(PROBE_W * 0.40));
+  const yStart = Math.floor(PROBE_H * 0.60);
+  const ySpan = Math.max(1, Math.floor(PROBE_H * 0.34));
+  let idx = 0;
+  for (let gy = 0; gy < HUD_GRID_H; gy++) {
+    const py = yStart + Math.floor(((gy + 0.5) * ySpan) / HUD_GRID_H);
+    const rowOff = py * PROBE_W;
+    for (let gx = 0; gx < HUD_GRID_W; gx++) {
+      const px = xStart + Math.floor(((gx + 0.5) * xSpan) / HUD_GRID_W);
+      const off = (rowOff + px) * 4;
+      out[idx++] = (77 * probeRgba[off] + 150 * probeRgba[off + 1] + 29 * probeRgba[off + 2]) >> 8;
+    }
+  }
+}
+
+export function computeGridMeanAbsDiff(a: Uint8Array, b: Uint8Array): number {
+  const n = Math.min(a.length, b.length);
+  if (n === 0) return 0;
+  let sum = 0;
+  for (let i = 0; i < n; i++) {
+    sum += Math.abs(a[i] - b[i]);
+  }
+  return sum / n;
+}
+
+/**
+ * Quantized perceptual hash of the 16x9 center luma grid (16 luma buckets per cell).
+ * Minor 3D background shimmer keeps the same hash (0% idle CPU!), while any modal open/close/swap changes it.
+ */
+export function computeGridHash(grid: Uint8Array): string {
+  let h1 = 2166136261 >>> 0;
+  let h2 = 0x811c9dc5 >>> 0;
+  for (let i = 0; i < grid.length; i++) {
+    const bucket = grid[i] >> 4;
+    h1 ^= bucket;
+    h1 = Math.imul(h1, 16777619) >>> 0;
+    h2 ^= (bucket + (i & 7)) & 0x1f;
+    h2 = Math.imul(h2, 2246822519) >>> 0;
+  }
+  return `${h1.toString(36)}-${h2.toString(36)}`;
+}
+
 /**
  * Electron GPU-Native Windows Graphics Capture (WGC) Live Stream Watcher.
  * - Captures via Chromium's built-in WgcCapturerWin (0 DX12 black screens, 0 GDI CPU stalls!)
@@ -120,7 +205,27 @@ export class WgcLiveWatcher {
   private sheetCtx: CanvasRenderingContext2D;
   private cardJpegCanvas: HTMLCanvasElement;
   private cardJpegCtx: CanvasRenderingContext2D;
+  private paddleCanvas: HTMLCanvasElement;
+  private paddleCtx: CanvasRenderingContext2D;
   private grayScratch: Uint8Array = new Uint8Array(640 * 480);
+
+  // Text-First PaddleOCR ONNX state (works for PS5/Xbox controller & KB+M with zero RGB gatekeeper!)
+  private paddleReady = false;
+  private paddlePermanentError = false;
+  private lastPaddleStatusCheckAtMs = 0;
+  private paddleInFlight = false;
+  private lastPaddleCenterAtMs = 0;
+  private lastPaddleCenterHash = '';
+  private lastPaddleHudAtMs = 0;
+  private lastPaddleHudHash = '';
+  private paddleTriggerAtMs = 0;
+  private paddleForceNext = false;
+  private paddleCardRetryAtMs = 0;
+  private sceneInMotion = false;
+  private centerLumaCur = new Uint8Array(CENTER_GRID_LEN);
+  private centerLumaPrev = new Uint8Array(CENTER_GRID_LEN);
+  private hudLumaCur = new Uint8Array(HUD_GRID_LEN);
+  private hasPrevCenterLuma = false;
 
   private opts: WgcWatcherOptions;
   private monitorBounds: SafeRect = { x: 0, y: 0, w: 1920, h: 1080 };
@@ -190,6 +295,9 @@ export class WgcLiveWatcher {
 
     this.cardJpegCanvas = document.createElement('canvas');
     this.cardJpegCtx = this.cardJpegCanvas.getContext('2d')!;
+
+    this.paddleCanvas = document.createElement('canvas');
+    this.paddleCtx = this.paddleCanvas.getContext('2d', { willReadFrequently: true })!;
   }
 
   public setHudLayout(layout: HudLayoutCalibration | null): void {
@@ -370,8 +478,313 @@ export class WgcLiveWatcher {
     };
   }
 
+  /**
+   * Immediately schedules a fresh bottom-left HUD scan (used right after Upgrade/Sell modals close).
+   */
+  public triggerImmediateHudRefresh(): void {
+    this.lastPaddleHudAtMs = 0;
+    this.lastPaddleHudHash = '';
+    this.lastModalAtMs = Math.min(this.lastModalAtMs, Date.now() - 400);
+  }
+
+  /**
+   * Snaps the live screen, runs PaddleOCR on BOTH the full frame and the bottom-left HUD crop,
+   * and returns an annotated screenshot with labeled cyan (modal/card) & amber (HUD currency)
+   * bounding boxes so users can visually confirm alignment and parsed output in 1 click.
+   */
+  public async inspectLiveVision(): Promise<VisionInspectionResult> {
+    const now = Date.now();
+    if (!this.running || !this.video || this.video.readyState < 2) {
+      return {
+        ok: false,
+        error: 'Turn Live Watcher ON first so there is an active video frame to inspect.',
+        ts: now,
+        width: 0,
+        height: 0,
+        elapsedMs: 0,
+        screenKind: 'hud',
+        fullBoxCount: 0,
+        hudBoxCount: 0,
+        modalSummary: null,
+        hudSummary: null,
+        detectedWords: [],
+      };
+    }
+
+    const bridge = window.droidHud;
+    if (!bridge?.ocrPaddleRaw) {
+      return {
+        ok: false,
+        error: 'PaddleOCR engine bridge is unavailable in this environment.',
+        ts: now,
+        width: 0,
+        height: 0,
+        elapsedMs: 0,
+        screenKind: 'hud',
+        fullBoxCount: 0,
+        hudBoxCount: 0,
+        modalSummary: null,
+        hudSummary: null,
+        detectedWords: [],
+      };
+    }
+
+    const vw = this.video.videoWidth;
+    const vh = this.video.videoHeight;
+    if (vw < 64 || vh < 64) {
+      return {
+        ok: false,
+        error: 'Video stream has not delivered a valid frame yet.',
+        ts: now,
+        width: vw,
+        height: vh,
+        elapsedMs: 0,
+        screenKind: 'hud',
+        fullBoxCount: 0,
+        hudBoxCount: 0,
+        modalSummary: null,
+        hudSummary: null,
+        detectedWords: [],
+      };
+    }
+
+    const safe = getModalSafeRect(vw, vh);
+    const t0 = performance.now();
+
+    // Freeze a clean 960px-wide snapshot canvas immediately so full + HUD OCR inspect the exact same instant
+    const snapW = Math.min(960, vw);
+    const snapH = Math.max(120, Math.round(vh * (snapW / vw)));
+    const snapCanvas = document.createElement('canvas');
+    snapCanvas.width = snapW;
+    snapCanvas.height = snapH;
+    const snapCtx = snapCanvas.getContext('2d');
+    if (!snapCtx) {
+      return {
+        ok: false,
+        error: 'Canvas 2D context unavailable.',
+        ts: now,
+        width: vw,
+        height: vh,
+        elapsedMs: 0,
+        screenKind: 'hud',
+        fullBoxCount: 0,
+        hudBoxCount: 0,
+        modalSummary: null,
+        hudSummary: null,
+        detectedWords: [],
+      };
+    }
+    snapCtx.drawImage(this.video, 0, 0, vw, vh, 0, 0, snapW, snapH);
+
+    // 1. Full safe-frame PaddleOCR pass (640px, auto-retries 960px for small-text modals)
+    const fullCrop = this.capturePaddleCropRgba(this.video, safe.x, safe.y, safe.w, safe.h, 640);
+    let fullRes = await bridge.ocrPaddleRaw(fullCrop);
+    let fullBoxes: OcrTextBox[] = fullRes?.ok && Array.isArray(fullRes.texts) ? fullRes.texts : [];
+    let fullW = fullRes?.resizedImageWidth || fullCrop.width;
+    let fullH = fullRes?.resizedImageHeight || fullCrop.height;
+    let built = parseTextFirstFrame(fullBoxes, fullW, fullH, {
+      elapsedMs: fullRes?.elapsedMs ?? 0,
+      monitorLabel: this.monitorLabel,
+    });
+
+    const needs960 =
+      (built.screenKind === 'droid_card' &&
+        (!built.parsed.modal || built.parsed.modal.kind !== 'droid_card' || built.parsed.modal.variant === null)) ||
+      (built.screenKind === 'upgrade_modal' &&
+        built.parsed.modal?.kind === 'upgrade_modal' &&
+        built.parsed.modal.fromVariant === null &&
+        built.parsed.modal.toVariant === null) ||
+      (built.screenKind === 'super_rebirth_modal' &&
+        built.parsed.modal?.kind === 'super_rebirth_modal' &&
+        (built.parsed.modal.requiredRarity === null || built.parsed.modal.requiredVariant === null));
+
+    if (needs960) {
+      const hiCrop = this.capturePaddleCropRgba(this.video, safe.x, safe.y, safe.w, safe.h, 960);
+      const hiRes = await bridge.ocrPaddleRaw(hiCrop);
+      if (hiRes?.ok && Array.isArray(hiRes.texts)) {
+        fullRes = hiRes;
+        fullBoxes = hiRes.texts;
+        fullW = hiRes.resizedImageWidth || hiCrop.width;
+        fullH = hiRes.resizedImageHeight || hiCrop.height;
+        built = parseTextFirstFrame(fullBoxes, fullW, fullH, {
+          elapsedMs: hiRes.elapsedMs ?? 0,
+          monitorLabel: this.monitorLabel,
+        });
+      }
+    }
+
+    // 2. Bottom-left HUD PaddleOCR pass (exact production crop: x 0..38%, y 66..98% @ 880px)
+    const hsx = 0;
+    const hsy = Math.floor(vh * 0.66);
+    const hsw = Math.max(64, Math.ceil(vw * 0.38));
+    const hsh = Math.max(64, Math.min(vh - hsy, Math.ceil(vh * 0.32)));
+    const hudCrop = this.capturePaddleCropRgba(this.video, hsx, hsy, hsw, hsh, 880);
+    const hudRes = await bridge.ocrPaddleRaw(hudCrop);
+    const hudBoxes: OcrTextBox[] = hudRes?.ok && Array.isArray(hudRes.texts) ? hudRes.texts : [];
+    const hudW = hudRes?.resizedImageWidth || hudCrop.width;
+    const hudH = hudRes?.resizedImageHeight || hudCrop.height;
+    const hudParsed = parseHudCropFromTextBoxes(hudBoxes, hudW, hudH);
+
+    const totalMs = Math.round(performance.now() - t0);
+
+    // 3. Draw crisp highlight boxes onto snapCanvas
+    const drawBoxList = (
+      boxes: OcrTextBox[],
+      srcW: number,
+      srcH: number,
+      offsetX: number,
+      offsetY: number,
+      regionW: number,
+      regionH: number,
+      strokeColor: string,
+      fillTint: string
+    ) => {
+      const sxScale = snapW / vw;
+      const syScale = snapH / vh;
+      for (const item of boxes) {
+        if (!Array.isArray(item.box) || item.box.length < 2) continue;
+        let minX = Infinity;
+        let minY = Infinity;
+        let maxX = -Infinity;
+        let maxY = -Infinity;
+        for (const pt of item.box) {
+          if (!Array.isArray(pt) || pt.length < 2) continue;
+          minX = Math.min(minX, Number(pt[0]));
+          minY = Math.min(minY, Number(pt[1]));
+          maxX = Math.max(maxX, Number(pt[0]));
+          maxY = Math.max(maxY, Number(pt[1]));
+        }
+        if (!Number.isFinite(minX) || !Number.isFinite(minY)) continue;
+        const x = (offsetX + (minX / Math.max(1, srcW)) * regionW) * sxScale;
+        const y = (offsetY + (minY / Math.max(1, srcH)) * regionH) * syScale;
+        const w = Math.max(4, ((maxX - minX) / Math.max(1, srcW)) * regionW * sxScale);
+        const h = Math.max(4, ((maxY - minY) / Math.max(1, srcH)) * regionH * syScale);
+
+        snapCtx.fillStyle = fillTint;
+        snapCtx.fillRect(x, y, w, h);
+        snapCtx.strokeStyle = strokeColor;
+        snapCtx.lineWidth = 1.75;
+        snapCtx.strokeRect(x, y, w, h);
+
+        const label = String(item.text || '').replace(/[^\x20-\x7E]/g, '').trim().slice(0, 26);
+        if (label) {
+          snapCtx.font = 'bold 10px monospace';
+          const tw = snapCtx.measureText(label).width;
+          const ly = y >= 15 ? y - 13 : y + h + 2;
+          snapCtx.fillStyle = 'rgba(9,10,13,0.84)';
+          snapCtx.fillRect(x, ly, tw + 6, 12);
+          snapCtx.fillStyle = strokeColor;
+          snapCtx.fillText(label, x + 3, ly + 9.5);
+        }
+      }
+    };
+
+    // Highlight active bottom-left HUD scan zone
+    const hudZoneX = (hsx / vw) * snapW;
+    const hudZoneY = (hsy / vh) * snapH;
+    const hudZoneW = (hsw / vw) * snapW;
+    const hudZoneH = (hsh / vh) * snapH;
+    snapCtx.save();
+    snapCtx.setLineDash([6, 4]);
+    snapCtx.strokeStyle = 'rgba(52, 211, 153, 0.85)';
+    snapCtx.lineWidth = 1.75;
+    snapCtx.strokeRect(hudZoneX, hudZoneY, hudZoneW, hudZoneH);
+    snapCtx.restore();
+    snapCtx.fillStyle = 'rgba(9,10,13,0.84)';
+    snapCtx.fillRect(hudZoneX + 2, hudZoneY + 2, 138, 14);
+    snapCtx.fillStyle = '#34d399';
+    snapCtx.font = 'bold 10px monospace';
+    snapCtx.fillText('HUD ZONE (0-38% x 66-98%)', hudZoneX + 5, hudZoneY + 12);
+
+    // Draw full-frame boxes (cyan) and HUD boxes (amber)
+    drawBoxList(fullBoxes, fullW, fullH, safe.x, safe.y, safe.w, safe.h, '#22d3ee', 'rgba(34,211,238,0.12)');
+    drawBoxList(hudBoxes, hudW, hudH, hsx, hsy, hsw, hsh, '#fbbf24', 'rgba(251,191,36,0.15)');
+
+    // Top telemetry ribbon
+    const hudParts = [
+      hudParsed.creditsText ? `CR ${hudParsed.creditsText}` : null,
+      hudParsed.upgradeChipsText ? `CHIPS ${hudParsed.upgradeChipsText}` : null,
+      hudParsed.novaCrystalsText ? `NOVA ${hudParsed.novaCrystalsText}` : null,
+      typeof hudParsed.rebirthLevel === 'number' ? `RB ${hudParsed.rebirthLevel}` : null,
+      hudParsed.kyberCrystalsText ? `KYBER ${hudParsed.kyberCrystalsText}` : null,
+      hudParsed.companions.length > 0 ? `COMP ${hudParsed.companions.join('+')}` : null,
+    ].filter((x): x is string => Boolean(x));
+
+    const modalSummary = built.parsed.rawSummary.length > 0 ? built.parsed.rawSummary.join(' · ') : null;
+    const hudSummary = hudParts.length > 0 ? hudParts.join(' · ') : null;
+
+    snapCtx.fillStyle = 'rgba(9,10,13,0.86)';
+    snapCtx.fillRect(0, 0, snapW, 22);
+    snapCtx.fillStyle = '#fde68a';
+    snapCtx.font = 'bold 11px monospace';
+    snapCtx.fillText(
+      `PaddleOCR ONNX · ${built.screenKind} · ${totalMs}ms · ${fullBoxes.length} frame / ${hudBoxes.length} HUD boxes · ${vw}x${vh}`,
+      8,
+      15
+    );
+
+    const detectedWords = [...fullBoxes, ...hudBoxes]
+      .map((b) => String(b.text || '').replace(/[^\x20-\x7E]/g, ' ').replace(/\s+/g, ' ').trim())
+      .filter(Boolean)
+      .slice(0, 32);
+
+    recordDiag('info', 'ocr', `Vision Inspector: ${built.screenKind} (${totalMs}ms, ${fullBoxes.length}/${hudBoxes.length} boxes)`, {
+      modalSummary,
+      hudSummary,
+    });
+
+    return {
+      ok: true,
+      ts: now,
+      width: vw,
+      height: vh,
+      elapsedMs: totalMs,
+      screenKind: built.screenKind,
+      fullBoxCount: fullBoxes.length,
+      hudBoxCount: hudBoxes.length,
+      modalSummary,
+      hudSummary,
+      detectedWords,
+      annotatedPngDataUrl: snapCanvas.toDataURL('image/png'),
+    };
+  }
+
   public isRunning(): boolean {
     return this.running;
+  }
+
+  public isPaddleReady(): boolean {
+    return this.paddleReady;
+  }
+
+  private refreshPaddleStatus(): void {
+    const bridge = window.droidHud;
+    if (!bridge?.getPaddleStatus || !bridge?.ocrPaddleRaw) {
+      this.paddlePermanentError = true;
+      return;
+    }
+    this.lastPaddleStatusCheckAtMs = Date.now();
+    bridge
+      .getPaddleStatus()
+      .then((status) => {
+        if (!status) return;
+        if (status.ready) {
+          if (!this.paddleReady) {
+            this.paddleReady = true;
+            this.paddlePermanentError = false;
+            this.paddleForceNext = true;
+            this.paddleTriggerAtMs = Date.now() + 80;
+            recordDiag('info', 'ocr', `PaddleOCR ONNX active (${status.initMs ?? 0}ms init) — Text-First mode enabled`);
+          }
+        } else if (!status.loading && status.error) {
+          this.paddleReady = false;
+          this.paddlePermanentError = true;
+          recordDiag('warn', 'ocr', `PaddleOCR unavailable, using WinRT fallback: ${status.error}`);
+        }
+      })
+      .catch(() => {
+        // retry on next check window
+      });
   }
 
   public updateOptions(patch: Partial<Pick<WgcWatcherOptions, 'fps' | 'inputTriggers' | 'includeCardImage'>>): void {
@@ -496,9 +909,20 @@ export class WgcLiveWatcher {
       this.resolvedCardHash = null;
       this.cardRetryStage = 0;
       this.cardNeedsDeepRetry = false;
+      this.hasPrevCenterLuma = false;
+      this.sceneInMotion = false;
+      this.lastPaddleCenterHash = '';
+      this.lastPaddleCenterAtMs = 0;
+      this.lastPaddleHudAtMs = 0;
+      this.paddleTriggerAtMs = 0;
+      this.paddleCardRetryAtMs = 0;
+      this.paddleForceNext = true;
+      this.paddleInFlight = false;
       this.metricsWindowStart = performance.now();
       this.framesInWindow = 0;
       this.captureMsAccum = 0;
+
+      this.refreshPaddleStatus();
 
       if (this.opts.inputTriggers && bridge.startInputHooks) {
         void bridge.startInputHooks();
@@ -582,6 +1006,21 @@ export class WgcLiveWatcher {
    */
   public handleRawInput(ev: RawInputEventData): void {
     if (!this.running || !this.opts.inputTriggers) return;
+
+    // Any interact/confirm/click key immediately schedules a Text-First PaddleOCR check (150ms fade-in settle)
+    if (
+      this.paddleReady &&
+      (ev.kind === 'key_e' ||
+        ev.kind === 'lbutton_down' ||
+        ev.kind === 'key_f' ||
+        ev.kind === 'key_esc' ||
+        ev.kind === 'key_enter' ||
+        ev.kind === 'key_space')
+    ) {
+      this.paddleForceNext = true;
+      this.paddleTriggerAtMs = Date.now() + 150;
+    }
+
     const resolved = resolveRawInputToAction(ev, {
       screenKind: this.lastKind,
       prevScreenKind: this.prevKind,
@@ -612,6 +1051,26 @@ export class WgcLiveWatcher {
       screenKind: this.lastKind,
       ts: ev.ts || Date.now(),
     });
+  }
+
+  /**
+   * Manual F9 trigger: runs an immediate high-res Text-First PaddleOCR pass on the live WGC frame
+   * (center modal crop + bottom-left HUD crop if no modal is open).
+   */
+  public async scanNowTextFirst(): Promise<boolean> {
+    if (!this.running || !this.video || this.video.readyState < 2 || !this.paddleReady) {
+      return false;
+    }
+    const vw = this.video.videoWidth;
+    const vh = this.video.videoHeight;
+    if (vw < 64 || vh < 64) return false;
+    const safe = getModalSafeRect(vw, vh);
+    const centerHash = `manual-${Date.now().toString(36)}`;
+    const resKind = await this.runPaddleCenterScan(this.video, safe, vw, vh, centerHash, 768, true);
+    if (resKind === 'hud') {
+      await this.runPaddleHudScan(this.video, vw, vh);
+    }
+    return true;
   }
 
   /**
@@ -706,95 +1165,163 @@ export class WgcLiveWatcher {
       }
     }
 
-    const det = detectScreenFromProbeRgba(probeData, this.templates, this.lastKind, this.lockedHudScale);
-    this.lastDetection = det;
     const nowMs = Date.now();
 
-    if (det.screenKind === 'droid_card') {
-      this.lockedHudScale = det.hudScale;
-      this.cardRect = det.cardRect;
-      this.sellBtnRect = det.sellBtnRect;
-      this.closeBtnRect = det.closeBtnRect;
-      this.lastCardSeenAtMs = nowMs;
-    } else if (det.screenKind === 'sell_modal') {
-      this.sellConfirmRect = det.sellConfirmRect;
-      this.sellCloseRect = det.sellCloseRect;
+    // Periodically check PaddleOCR worker readiness until ready or permanently errored
+    if (!this.paddleReady && !this.paddlePermanentError && nowMs - this.lastPaddleStatusCheckAtMs >= 2000) {
+      this.refreshPaddleStatus();
     }
 
-    if (det.screenKind !== 'hud') {
-      this.lastModalAtMs = nowMs;
-      // Evict any lower-priority background HUD job waiting in the queue
-      if (this.queuedOcrPayload && this.queuedOcrPayload.priority === 0) {
-        this.queuedOcrPayload = null;
+    if (this.paddleReady) {
+      // =========================================================================
+      // AUTHORITATIVE TEXT-FIRST PADDLEOCR PATH (100% PS5/Xbox Controller & KB+M!)
+      // Zero legacy RGB detector per-frame overhead (<0.1ms luma sampling only!)
+      // =========================================================================
+      sampleCenterLumaGrid(probeData, this.centerLumaCur);
+      const frameDiff = this.hasPrevCenterLuma
+        ? computeGridMeanAbsDiff(this.centerLumaCur, this.centerLumaPrev)
+        : 255;
+      this.centerLumaPrev.set(this.centerLumaCur);
+      this.hasPrevCenterLuma = true;
+
+      const centerHash = computeGridHash(this.centerLumaCur);
+      sampleHudLumaGrid(probeData, this.hudLumaCur);
+      const hudHash = computeGridHash(this.hudLumaCur);
+
+      // Ultra-fast motion-settle detector: captures card snapshot ~35-140ms after opening (PS5 controller & KB+M!)
+      if (frameDiff >= 9.0) {
+        this.sceneInMotion = true;
+        if (this.paddleTriggerAtMs === 0) {
+          this.paddleTriggerAtMs = nowMs + 140;
+        }
+      } else if (this.sceneInMotion && frameDiff < 3.2) {
+        this.sceneInMotion = false;
+        this.paddleTriggerAtMs = Math.min(this.paddleTriggerAtMs || nowMs + 35, nowMs + 35);
       }
-    }
 
-    const kindChanged = det.screenKind !== this.lastKind;
-    const cardHashChanged = det.screenKind === 'droid_card' && det.frameHash !== this.lastHash;
-    const rbHashChanged = det.screenKind === 'rebirth_modal' && det.frameHash !== this.lastHash;
+      if (!this.paddleInFlight) {
+        const hashChanged = centerHash !== this.lastPaddleCenterHash;
+        const shouldForce = this.paddleForceNext && nowMs >= this.paddleTriggerAtMs;
+        const shouldOnSettle =
+          this.paddleTriggerAtMs > 0 && nowMs >= this.paddleTriggerAtMs && hashChanged;
+        const shouldRetryCard =
+          this.paddleCardRetryAtMs > 0 && nowMs >= this.paddleCardRetryAtMs;
+        const shouldHeartbeat =
+          hashChanged && nowMs - this.lastPaddleCenterAtMs >= (this.sceneInMotion ? 850 : 650);
 
-    if (kindChanged || cardHashChanged || rbHashChanged) {
-      const prevKind = this.lastKind;
-      this.prevKind = prevKind;
-      this.lastKind = det.screenKind;
-      this.lastHash = det.frameHash;
+        if (shouldForce || shouldOnSettle || shouldRetryCard || shouldHeartbeat) {
+          this.paddleForceNext = false;
+          this.paddleTriggerAtMs = 0;
+          this.paddleCardRetryAtMs = 0;
+          this.lastPaddleCenterAtMs = nowMs;
+          const targetW = shouldRetryCard ? 960 : 640;
+          void this.runPaddleCenterScan(this.video, safe, vw, vh, centerHash, targetW, false);
+        } else if (
+          this.lastKind === 'hud' &&
+          this.paddleTriggerAtMs === 0 &&
+          !this.paddleForceNext &&
+          nowMs - this.lastModalAtMs >= 350
+        ) {
+          const hudChanged = hudHash !== this.lastPaddleHudHash;
+          const hudDue =
+            (hudChanged && nowMs - this.lastPaddleHudAtMs >= 350) ||
+            nowMs - this.lastPaddleHudAtMs >= 1500;
+          if (hudDue) {
+            this.lastPaddleHudAtMs = nowMs;
+            this.lastPaddleHudHash = hudHash;
+            void this.runPaddleHudScan(this.video, vw, vh);
+          }
+        }
+      }
+    } else {
+      // =========================================================================
+      // LEGACY WINRT FALLBACK PATH (only while PaddleOCR warms up or unavailable)
+      // =========================================================================
+      const det = detectScreenFromProbeRgba(probeData, this.templates, this.lastKind, this.lockedHudScale);
+      this.lastDetection = det;
 
       if (det.screenKind === 'droid_card') {
-        this.resolvedCardHash = null;
-        this.cardRetryStage = 0;
-        this.cardNeedsDeepRetry = false;
-        this.cardNextRetryAtMs = nowMs + 140;
-      } else {
-        this.resolvedCardHash = null;
-        this.cardRetryStage = 0;
-        this.cardNeedsDeepRetry = false;
+        this.lockedHudScale = det.hudScale;
+        this.cardRect = det.cardRect;
+        this.sellBtnRect = det.sellBtnRect;
+        this.closeBtnRect = det.closeBtnRect;
+        this.lastCardSeenAtMs = nowMs;
+      } else if (det.screenKind === 'sell_modal') {
+        this.sellConfirmRect = det.sellConfirmRect;
+        this.sellCloseRect = det.sellCloseRect;
       }
 
-      this.opts.onEvent({
-        push: true,
-        event: 'modal_transition',
-        screenKind: det.screenKind,
-        prevKind,
-        frameHash: det.frameHash,
-        hudScale: det.hudScale,
-        visualVariant: det.visualVariant,
-        confidence: det.confidence,
-        usedTemplate: det.usedTemplate,
-        monitorLabel: this.monitorLabel,
-        width: vw,
-        height: vh,
-        diagnostics: det.diagnostics,
-        ts: nowMs,
-      });
-
-      // Stage 1 Turbo Fast-Pass immediately on the EXACT SAME full-res GPU frame!
-      if (isHighPriorityScreenKind(det.screenKind)) {
-        if (det.screenKind === 'droid_card') {
-          this.lastCardOcrAtMs = nowMs;
+      if (det.screenKind !== 'hud') {
+        this.lastModalAtMs = nowMs;
+        if (this.queuedOcrPayload && this.queuedOcrPayload.priority === 0) {
+          this.queuedOcrPayload = null;
         }
-        this.snapshotAndDispatchOcr(this.video, safe, vw, vh, det, false);
       }
-    } else if (
-      det.screenKind === 'droid_card' &&
-      this.resolvedCardHash !== det.frameHash &&
-      ((this.cardNeedsDeepRetry && nowMs >= this.cardNextRetryAtMs) ||
-        (!this.ocrInFlight && nowMs - this.lastCardOcrAtMs >= getCardRetryDelayMs(this.cardRetryStage) + 120))
-    ) {
-      // Escalate immediately to Stage 2 Deep Pass ONLY if Stage 1 did not cleanly resolve this card!
-      this.cardNeedsDeepRetry = false;
-      this.cardRetryStage = Math.min(3, this.cardRetryStage + 1);
-      this.lastCardOcrAtMs = nowMs;
-      this.cardNextRetryAtMs = nowMs + getCardRetryDelayMs(this.cardRetryStage);
-      this.snapshotAndDispatchOcr(this.video, safe, vw, vh, det, true);
-    } else if (
-      det.screenKind === 'hud' &&
-      !this.ocrInFlight &&
-      nowMs - this.lastModalAtMs >= 2000 &&
-      nowMs - this.lastHudOcrAtMs >= 3500
-    ) {
-      // Low-priority background HUD telemetry only when genuinely idle (NEVER competes with cards!)
-      this.lastHudOcrAtMs = nowMs;
-      this.snapshotAndDispatchOcr(this.video, { x: 0, y: 0, w: vw, h: vh }, vw, vh, det, false);
+
+      const kindChanged = det.screenKind !== this.lastKind;
+      const cardHashChanged = det.screenKind === 'droid_card' && det.frameHash !== this.lastHash;
+      const rbHashChanged = det.screenKind === 'rebirth_modal' && det.frameHash !== this.lastHash;
+
+      if (kindChanged || cardHashChanged || rbHashChanged) {
+        const prevKind = this.lastKind;
+        this.prevKind = prevKind;
+        this.lastKind = det.screenKind;
+        this.lastHash = det.frameHash;
+
+        if (det.screenKind === 'droid_card') {
+          this.resolvedCardHash = null;
+          this.cardRetryStage = 0;
+          this.cardNeedsDeepRetry = false;
+          this.cardNextRetryAtMs = nowMs + 140;
+        } else {
+          this.resolvedCardHash = null;
+          this.cardRetryStage = 0;
+          this.cardNeedsDeepRetry = false;
+        }
+
+        this.opts.onEvent({
+          push: true,
+          event: 'modal_transition',
+          screenKind: det.screenKind,
+          prevKind,
+          frameHash: det.frameHash,
+          hudScale: det.hudScale,
+          visualVariant: det.visualVariant,
+          confidence: det.confidence,
+          usedTemplate: det.usedTemplate,
+          monitorLabel: this.monitorLabel,
+          width: vw,
+          height: vh,
+          diagnostics: det.diagnostics,
+          ts: nowMs,
+        });
+
+        if (isHighPriorityScreenKind(det.screenKind)) {
+          if (det.screenKind === 'droid_card') {
+            this.lastCardOcrAtMs = nowMs;
+          }
+          this.snapshotAndDispatchOcr(this.video, safe, vw, vh, det, false);
+        }
+      } else if (
+        det.screenKind === 'droid_card' &&
+        this.resolvedCardHash !== det.frameHash &&
+        ((this.cardNeedsDeepRetry && nowMs >= this.cardNextRetryAtMs) ||
+          (!this.ocrInFlight && nowMs - this.lastCardOcrAtMs >= getCardRetryDelayMs(this.cardRetryStage) + 120))
+      ) {
+        this.cardNeedsDeepRetry = false;
+        this.cardRetryStage = Math.min(3, this.cardRetryStage + 1);
+        this.lastCardOcrAtMs = nowMs;
+        this.cardNextRetryAtMs = nowMs + getCardRetryDelayMs(this.cardRetryStage);
+        this.snapshotAndDispatchOcr(this.video, safe, vw, vh, det, true);
+      } else if (
+        det.screenKind === 'hud' &&
+        !this.ocrInFlight &&
+        nowMs - this.lastModalAtMs >= 2000 &&
+        nowMs - this.lastHudOcrAtMs >= 3500
+      ) {
+        this.lastHudOcrAtMs = nowMs;
+        this.snapshotAndDispatchOcr(this.video, { x: 0, y: 0, w: vw, h: vh }, vw, vh, det, false);
+      }
     }
 
     const elapsed = performance.now() - t0;
@@ -821,13 +1348,241 @@ export class WgcLiveWatcher {
         screenKind: this.lastKind,
         monitorLabel: this.monitorLabel,
         calibratedAnchors,
-        engine: this.disableRawGray ? 'WGC-GPU (PNG)' : 'WGC-GPU',
+        engine: this.paddleReady
+          ? 'WGC + PaddleOCR ONNX'
+          : this.disableRawGray
+          ? 'WGC-GPU (PNG)'
+          : 'WGC-GPU',
         diagnostics: this.lastDetection?.diagnostics,
       });
 
       this.framesInWindow = 0;
       this.captureMsAccum = 0;
       this.metricsWindowStart = performance.now();
+    }
+  }
+
+  private capturePaddleCropRgba(
+    video: HTMLVideoElement,
+    sx: number,
+    sy: number,
+    sw: number,
+    sh: number,
+    targetMaxWidth: number
+  ): { rgbaBytes: Uint8Array; width: number; height: number } {
+    const scale = sw > targetMaxWidth ? targetMaxWidth / sw : 1;
+    const dw = Math.max(64, Math.round(sw * scale));
+    const dh = Math.max(48, Math.round(sh * scale));
+    if (this.paddleCanvas.width !== dw || this.paddleCanvas.height !== dh) {
+      this.paddleCanvas.width = dw;
+      this.paddleCanvas.height = dh;
+    }
+    this.paddleCtx.imageSmoothingEnabled = true;
+    this.paddleCtx.drawImage(video, sx, sy, sw, sh, 0, 0, dw, dh);
+    const imgData = this.paddleCtx.getImageData(0, 0, dw, dh);
+    return {
+      rgbaBytes: new Uint8Array(imgData.data.buffer, imgData.data.byteOffset, imgData.data.byteLength),
+      width: dw,
+      height: dh,
+    };
+  }
+
+  private async runPaddleCenterScan(
+    video: HTMLVideoElement,
+    safe: SafeRect,
+    vw: number,
+    vh: number,
+    centerHash: string,
+    targetWidth: number,
+    isManual: boolean
+  ): Promise<string> {
+    const bridge = window.droidHud;
+    if (!bridge?.ocrPaddleRaw) return 'hud';
+    this.paddleInFlight = true;
+    try {
+      // Full safe frame (0% top/side clip!) so top-edge REBIRTH Rank / PATH headers & large cards never clip
+      const sx = safe.x;
+      const sy = safe.y;
+      const sw = Math.max(64, Math.min(vw - sx, safe.w));
+      const sh = Math.max(64, Math.min(vh - sy, safe.h));
+
+      const { rgbaBytes, width, height } = this.capturePaddleCropRgba(video, sx, sy, sw, sh, targetWidth);
+      const visualVariantHint = this.lastDetection?.visualVariant ?? 'UNKNOWN';
+      const res = await bridge.ocrPaddleRaw({ rgbaBytes, width, height });
+
+      if (!this.running) return 'hud';
+      if (!res?.ok || !Array.isArray(res.texts)) {
+        if (res?.error) {
+          recordDiag('warn', 'ocr', `PaddleOCR center scan failed: ${res.error}`);
+        }
+        return this.lastKind;
+      }
+
+      this.lastPaddleCenterHash = centerHash;
+      const nowMs = Date.now();
+      const built = parseTextFirstFrame(
+        res.texts,
+        res.resizedImageWidth || width,
+        res.resizedImageHeight || height,
+        {
+          elapsedMs: res.elapsedMs ?? 0,
+          frameHash: centerHash,
+          monitorLabel: this.monitorLabel,
+          visualVariant: visualVariantHint,
+        }
+      );
+
+      const nextKind = built.screenKind;
+      if (nextKind === 'droid_card') {
+        this.lastCardSeenAtMs = nowMs;
+      }
+      if (nextKind !== 'hud') {
+        this.lastModalAtMs = nowMs;
+      }
+
+      const kindChanged = nextKind !== this.lastKind;
+      const cardHashChanged = nextKind === 'droid_card' && centerHash !== this.lastHash;
+      if (kindChanged || cardHashChanged) {
+        const prevKind = this.lastKind;
+        this.prevKind = prevKind;
+        this.lastKind = nextKind;
+        this.lastHash = centerHash;
+
+        // Immediately schedule post-modal verification when exiting sell_modal or upgrade_modal!
+        if (prevKind === 'sell_modal' && nextKind === 'hud') {
+          // Catch brief "DROID SOLD!" toast + refresh HUD currencies immediately
+          this.paddleForceNext = true;
+          this.paddleTriggerAtMs = nowMs + 90;
+          this.lastPaddleHudAtMs = 0;
+          this.lastPaddleHudHash = '';
+        } else if (prevKind === 'upgrade_modal' && nextKind === 'hud') {
+          // Immediately refresh bottom-left Upgrade Chips to verify Upgrade vs B-CLOSE cancel
+          this.lastPaddleHudAtMs = 0;
+          this.lastPaddleHudHash = '';
+          this.lastModalAtMs = nowMs - 250;
+        }
+
+        this.opts.onEvent({
+          push: true,
+          event: 'modal_transition',
+          screenKind: nextKind,
+          prevKind,
+          frameHash: centerHash,
+          hudScale: this.lockedHudScale,
+          visualVariant: visualVariantHint,
+          confidence: nextKind === 'hud' ? 0.9 : 0.96,
+          usedTemplate: false,
+          monitorLabel: this.monitorLabel,
+          width: vw,
+          height: vh,
+          diagnostics: this.lastDetection?.diagnostics,
+          ts: nowMs,
+        });
+      }
+
+      // If a card, upgrade modal, or super rebirth modal has small tier/rarity text unreadable at 640px, retry once at 960px!
+      if (
+        targetWidth < 960 &&
+        ((nextKind === 'droid_card' &&
+          (!built.parsed.modal ||
+            built.parsed.modal.kind !== 'droid_card' ||
+            built.parsed.modal.variant === null)) ||
+          (nextKind === 'upgrade_modal' &&
+            built.parsed.modal?.kind === 'upgrade_modal' &&
+            built.parsed.modal.fromVariant === null &&
+            built.parsed.modal.toVariant === null) ||
+          (nextKind === 'super_rebirth_modal' &&
+            built.parsed.modal?.kind === 'super_rebirth_modal' &&
+            (built.parsed.modal.requiredRarity === null ||
+              built.parsed.modal.requiredVariant === null)))
+      ) {
+        this.paddleCardRetryAtMs = nowMs + 220;
+      }
+
+      // Emit ocr_result for any detected modal, sandcrawler alert, or manual F9 scan
+      const rois = built.scan.rois ?? {};
+      if (
+        nextKind !== 'hud' ||
+        isManual ||
+        (rois.sandcrawler_feed?.length ?? 0) > 0
+      ) {
+        let rebirthBadges: Array<'met' | 'missing' | 'unknown'> | undefined;
+        if (nextKind === 'rebirth_modal' && this.video && this.video.readyState >= 2) {
+          rebirthBadges = this.sampleRebirthNeedBadges(this.video, safe);
+        }
+        this.opts.onEvent({
+          push: true,
+          event: 'ocr_result',
+          ok: true,
+          screenKind: nextKind,
+          unchanged: false,
+          frameHash: centerHash,
+          monitorLabel: this.monitorLabel,
+          width: vw,
+          height: vh,
+          hudScale: this.lockedHudScale,
+          visualVariant: visualVariantHint,
+          elapsedMs: res.elapsedMs ?? 0,
+          ocrMode: 'paddle_onnx',
+          ocrStage: 'text_first',
+          rois,
+          badges: rebirthBadges ? { rebirthNeed: rebirthBadges } : {},
+        });
+      }
+
+      return nextKind;
+    } finally {
+      this.paddleInFlight = false;
+    }
+  }
+
+  private async runPaddleHudScan(
+    video: HTMLVideoElement,
+    vw: number,
+    vh: number
+  ): Promise<void> {
+    const bridge = window.droidHud;
+    if (!bridge?.ocrPaddleRaw) return;
+    this.paddleInFlight = true;
+    try {
+      // Native-sharp bottom-left HUD crop (covers 50%-125% HUD scales & keeps Rebirth/Kyber digits cleanly separated!)
+      const sx = 0;
+      const sy = Math.floor(vh * 0.66);
+      const sw = Math.max(64, Math.ceil(vw * 0.38));
+      const sh = Math.max(64, Math.min(vh - sy, Math.ceil(vh * 0.32)));
+
+      const { rgbaBytes, width, height } = this.capturePaddleCropRgba(video, sx, sy, sw, sh, 880);
+      const res = await bridge.ocrPaddleRaw({ rgbaBytes, width, height });
+      if (!this.running || !res?.ok || !Array.isArray(res.texts)) return;
+
+      const hud = parseHudCropFromTextBoxes(
+        res.texts,
+        res.resizedImageWidth || width,
+        res.resizedImageHeight || height
+      );
+      const rois = hudUpdateToRois(hud);
+      if (Object.keys(rois).length === 0) return;
+
+      this.opts.onEvent({
+        push: true,
+        event: 'ocr_result',
+        ok: true,
+        screenKind: 'hud',
+        unchanged: false,
+        frameHash: `paddle-hud-${Date.now().toString(36)}`,
+        monitorLabel: this.monitorLabel,
+        width: vw,
+        height: vh,
+        hudScale: this.lockedHudScale,
+        visualVariant: 'UNKNOWN',
+        elapsedMs: res.elapsedMs ?? 0,
+        ocrMode: 'paddle_onnx',
+        ocrStage: 'hud',
+        rois,
+        badges: {},
+      });
+    } finally {
+      this.paddleInFlight = false;
     }
   }
 

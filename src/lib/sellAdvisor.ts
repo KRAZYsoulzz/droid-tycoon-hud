@@ -3,7 +3,9 @@ import {
   VARIANT_RANK,
   VARIANT_STYLES,
   estimateSellChips,
+  formatChipCost,
   formatCompactNumber,
+  getUpgradeChipsNeeded,
 } from '../data';
 import type {
   AdvisorOptions,
@@ -112,12 +114,15 @@ export function getNextRebirthProgress(
       };
     }
     if (match.upgradeCandidate) {
+      const upgradeChipsNeeded =
+        getUpgradeChipsNeeded(req.droid, match.upgradeCandidate.variant, req.tier) ?? undefined;
       return {
         droid: req.droid,
         requiredTier: req.tier,
         requiredColour: req.colour,
         status: 'UPGRADE_OWNED',
         matchedOwned: match.upgradeCandidate,
+        upgradeChipsNeeded,
       };
     }
     return {
@@ -312,13 +317,16 @@ export function evaluateInventory(
           const curRank = variantRank(directNeed.currentRbTier);
           const curNeedLabel = VARIANT_STYLES[directNeed.currentRbTier].label;
           if (itemRank < curRank) {
+            const upChips = getUpgradeChipsNeeded(item.droidId, item.variant, directNeed.currentRbTier) ?? undefined;
+            const chipTag = formatChipCost(upChips);
             verdicts[item.uid] = {
               uid: item.uid,
               kind: 'KEEP_UPGRADE',
               headline: `RB ${currentRebirth + 1} · Need ${curNeedLabel}`,
-              detail: `Have ${haveLabel} → Need ${curNeedLabel} for Rebirth ${currentRebirth + 1}`,
+              detail: `Have ${haveLabel} → Need ${curNeedLabel} for Rebirth ${currentRebirth + 1}${chipTag ? ` (${chipTag})` : ''}`,
               targetRb: currentRebirth + 1,
               targetVariant: directNeed.currentRbTier,
+              upgradeChipsNeeded: upChips,
               estimatedChips: chips,
               estimatedCredits: credits,
             };
@@ -326,13 +334,16 @@ export function evaluateInventory(
           }
           if (itemRank < directNeed.maxRank) {
             const maxNeedLabel = VARIANT_STYLES[directNeed.maxTier].label;
+            const upChips = getUpgradeChipsNeeded(item.droidId, item.variant, directNeed.maxTier) ?? undefined;
+            const chipTag = formatChipCost(upChips);
             verdicts[item.uid] = {
               uid: item.uid,
               kind: 'KEEP_CURRENT_RB',
               headline: `RB ${currentRebirth + 1} ok · Need ${maxNeedLabel} (RB ${directNeed.maxTierRb})`,
-              detail: `Have ${haveLabel} (ready for RB ${currentRebirth + 1}) → Need ${maxNeedLabel} for RB ${directNeed.maxTierRb}`,
+              detail: `Have ${haveLabel} (ready for RB ${currentRebirth + 1}) → Need ${maxNeedLabel} for RB ${directNeed.maxTierRb}${chipTag ? ` (${chipTag})` : ''}`,
               targetRb: directNeed.maxTierRb,
               targetVariant: directNeed.maxTier,
+              upgradeChipsNeeded: upChips,
               estimatedChips: chips,
               estimatedCredits: credits,
             };
@@ -353,13 +364,16 @@ export function evaluateInventory(
         // Not in current RB, but needed in a future RB
         if (itemRank < directNeed.maxRank) {
           const maxNeedLabel = VARIANT_STYLES[directNeed.maxTier].label;
+          const upChips = getUpgradeChipsNeeded(item.droidId, item.variant, directNeed.maxTier) ?? undefined;
+          const chipTag = formatChipCost(upChips);
           verdicts[item.uid] = {
             uid: item.uid,
             kind: 'KEEP_UPGRADE',
             headline: `RB ${directNeed.maxTierRb} · Need ${maxNeedLabel}`,
-            detail: `Have ${haveLabel} → Need ${maxNeedLabel} for RB ${directNeed.maxTierRb} (first needed RB ${directNeed.firstRb})`,
+            detail: `Have ${haveLabel} → Need ${maxNeedLabel} for RB ${directNeed.maxTierRb} (first needed RB ${directNeed.firstRb})${chipTag ? ` · ${chipTag}` : ''}`,
             targetRb: directNeed.maxTierRb,
             targetVariant: directNeed.maxTier,
+            upgradeChipsNeeded: upChips,
             estimatedChips: chips,
             estimatedCredits: credits,
           };
@@ -385,6 +399,10 @@ export function evaluateInventory(
         const haveLabel = VARIANT_STYLES[item.variant].label;
         const needLabel = VARIANT_STYLES[primaryFusionInfo.targetTier].label;
         const needsUp = itemRank < primaryFusionInfo.targetRank;
+        const upChips = needsUp
+          ? getUpgradeChipsNeeded(item.droidId, item.variant, primaryFusionInfo.targetTier) ?? undefined
+          : undefined;
+        const chipTag = formatChipCost(upChips);
         verdicts[item.uid] = {
           uid: item.uid,
           kind: 'KEEP_FUSION',
@@ -392,11 +410,12 @@ export function evaluateInventory(
             ? `Fuse ${primaryFusionInfo.fusionTarget} · Need ${needLabel}`
             : `Fuse to ${primaryFusionInfo.fusionTarget}`,
           detail: needsUp
-            ? `Have ${haveLabel} → Need ${needLabel} to fuse ${primaryFusionInfo.fusionTarget} (RB ${primaryFusionInfo.rb})`
+            ? `Have ${haveLabel} → Need ${needLabel} to fuse ${primaryFusionInfo.fusionTarget} (RB ${primaryFusionInfo.rb})${chipTag ? ` · ${chipTag}` : ''}`
             : `Ingredient for ${primaryFusionInfo.fusionTarget} (RB ${primaryFusionInfo.rb})`,
           targetRb: primaryFusionInfo.rb,
           targetVariant: primaryFusionInfo.targetTier,
           fusionTarget: primaryFusionInfo.fusionTarget,
+          upgradeChipsNeeded: upChips,
           estimatedChips: chips,
           estimatedCredits: credits,
         };
@@ -490,14 +509,19 @@ export function evaluateInventory(
         const meetsTier = variantRank(best.variant) >= reqRank;
 
         const haveLabel = VARIANT_STYLES[best.variant].label;
+        const upChips = !meetsTier
+          ? getUpgradeChipsNeeded(best.droidId, best.variant, superRebirth.requiredVariant) ?? undefined
+          : undefined;
+        const chipTag = formatChipCost(upChips);
         verdicts[best.uid] = {
           uid: best.uid,
           kind: 'KEEP_SUPER_REBIRTH',
           headline: meetsTier ? 'Keep · Super Rebirth' : `Super RB · Need ${reqVarLabel}`,
           detail: meetsTier
             ? `Ready for Super Rebirth #${superRebirth.superRebirthRank + 1} (${reqVarLabel} ${reqRarity})`
-            : `Have ${haveLabel} → Need ${reqVarLabel} ${reqRarity} for Super Rebirth #${superRebirth.superRebirthRank + 1}`,
+            : `Have ${haveLabel} → Need ${reqVarLabel} ${reqRarity} for Super Rebirth #${superRebirth.superRebirthRank + 1}${chipTag ? ` · ${chipTag}` : ''}`,
           targetVariant: superRebirth.requiredVariant,
+          upgradeChipsNeeded: upChips,
           estimatedChips: chips,
           estimatedCredits: credits,
         };
@@ -571,6 +595,10 @@ export function getUpcomingNeeds(
     const bestOwned = match.metBy ?? match.upgradeCandidate;
     const bestVar = bestOwned?.variant ?? null;
     const status = match.metBy ? 'READY' : bestVar ? 'NEEDS_UPGRADE' : 'MISSING';
+    const upgradeChipsNeeded =
+      status === 'NEEDS_UPGRADE' && bestVar
+        ? getUpgradeChipsNeeded(droidId, bestVar, info.maxVariant) ?? undefined
+        : undefined;
 
     out.push({
       droidId,
@@ -580,6 +608,7 @@ export function getUpcomingNeeds(
       forFusionOf: [...info.fusions],
       bestOwnedVariant: bestVar,
       status,
+      upgradeChipsNeeded,
     });
   }
 
