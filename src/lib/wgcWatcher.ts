@@ -1212,7 +1212,6 @@ export class WgcLiveWatcher {
         const hudChanged = hudHash !== this.lastPaddleHudHash;
         const hudDue =
           this.lastKind === 'hud' &&
-          this.paddleTriggerAtMs === 0 &&
           !this.paddleForceNext &&
           nowMs - this.lastModalAtMs >= 350 &&
           ((hudChanged && nowMs - this.lastPaddleHudAtMs >= 450) ||
