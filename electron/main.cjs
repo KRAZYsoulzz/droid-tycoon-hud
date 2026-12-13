@@ -139,7 +139,10 @@ function resolvePendingByRidOrFifo(parsed, fallbackErr) {
 function ensureScannerWorker() {
   if (scannerProc && !scannerProc.killed) return scannerProc;
 
-  const workerScript = path.join(__dirname, 'scanner-worker.ps1');
+  const workerDir = __dirname
+    .replace(/app\.asar([\\/]?)$/i, 'app.asar.unpacked$1')
+    .replace(/app\.asar([\\/])/i, 'app.asar.unpacked$1');
+  const workerScript = path.join(workerDir, 'scanner-worker.ps1');
   scannerProc = spawn('powershell.exe', [
     '-NoProfile',
     '-ExecutionPolicy',
@@ -255,6 +258,7 @@ function createWindow() {
   const x = typeof savedBounds?.x === 'number' ? savedBounds.x : Math.max(16, display.width - width - 20);
   const y = typeof savedBounds?.y === 'number' ? savedBounds.y : 24;
 
+  const iconPath = path.join(__dirname, '..', 'build', 'icon.png');
   mainWindow = new BrowserWindow({
     width,
     height,
@@ -262,6 +266,7 @@ function createWindow() {
     y,
     minWidth: 360,
     minHeight: 460,
+    ...(fs.existsSync(iconPath) ? { icon: iconPath } : {}),
     frame: false,
     transparent: true,
     alwaysOnTop: true,
