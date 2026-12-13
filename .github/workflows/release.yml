@@ -2,6 +2,8 @@ name: Build & Release Windows App
 
 on:
   push:
+    branches:
+      - main
     tags:
       - 'v*'
   workflow_dispatch:
@@ -11,9 +13,12 @@ permissions:
 
 jobs:
   build-windows:
+    if: "!startsWith(github.event.head_commit.message, 'chore(release):')"
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-node@v4
         with:
@@ -23,8 +28,28 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npx tsc --noEmit
+
+      - name: Auto-bump patch version and tag on main push
+        id: tag_step
+        shell: pwsh
+        run: |
+          if ("${{ github.ref_type }}" -eq "tag") {
+            echo "tag=${{ github.ref_name }}" >> $env:GITHUB_OUTPUT
+          } else {
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            $newVer = (npm version patch --no-git-tag-version).TrimStart('v')
+            $tag = "v$newVer"
+            git add package.json package-lock.json
+            git commit -m "chore(release): $tag [skip ci]"
+            git tag $tag
+            git push origin HEAD:main
+            git push origin $tag
+            echo "tag=$tag" >> $env:GITHUB_OUTPUT
+          }
+
       - name: Ensure single GitHub release exists
-        run: gh release view "${{ github.ref_name }}" || gh release create "${{ github.ref_name }}" --title "Droid Tycoon HUD ${{ github.ref_name }}" --notes "Automated release ${{ github.ref_name }}"
+        run: gh release view "${{ steps.tag_step.outputs.tag }}" || gh release create "${{ steps.tag_step.outputs.tag }}" --title "Droid Tycoon HUD ${{ steps.tag_step.outputs.tag }}" --notes "Automated release ${{ steps.tag_step.outputs.tag }}"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - run: npm run dist:exe -- --publish always
