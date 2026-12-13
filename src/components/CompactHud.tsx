@@ -97,7 +97,7 @@ export const CompactHud: React.FC<CompactHudProps> = ({
   onFulfillRebirthReq,
   onUpgradeDroid,
   onRemoveDroid,
-  onSellAllSafe,
+  onSellAllSafe: _onSellAllSafe,
   onMinimize,
   onClose,
 }) => {
@@ -717,17 +717,6 @@ export const CompactHud: React.FC<CompactHudProps> = ({
               </button>
             ))}
           </div>
-
-          {safeToSellItems.length > 0 && (
-            <button
-              type="button"
-              onClick={() => onSellAllSafe(safeToSellItems.map((i) => i.uid))}
-              className="glass-btn-emerald inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold whitespace-nowrap shrink-0 transition-all"
-            >
-              <Trash2 className="h-3 w-3" />
-              Sell All ({safeToSellItems.length})
-            </button>
-          )}
         </div>
       </div>
 
