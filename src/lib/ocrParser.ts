@@ -1022,57 +1022,90 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
   // 4. Parse HUD bottom-left telemetry
   const hud: ParsedHudUpdate = { companions: [] };
   const hasDedicatedHudRois = Boolean(
-    rois.hud_credits || rois.hud_chips || rois.hud_nova || rois.hud_kyber || rois.hud_row_top || rois.hud_row_bot
+    rois.hud_credits ||
+      rois.hud_chips ||
+      rois.hud_nova ||
+      rois.hud_kyber ||
+      rois.hud_row_top ||
+      rois.hud_row_bot ||
+      rois.hud_s100_credits ||
+      rois.hud_s100_row_top ||
+      rois.hud_s100_row_bot
   );
 
   if (hasDedicatedHudRois) {
-    let credits = extractFormattedMetric(rois.hud_credits ?? []);
-    let chips = extractHudCountOrMetric(rois.hud_chips ?? []);
-    let nova = extractHudCountOrMetric(rois.hud_nova ?? []);
-    let kyber = extractHudCountOrMetric(rois.hud_kyber ?? []);
+    const resolveBandPair = (
+      credLines: string[],
+      topLines: string[],
+      botLines: string[]
+    ) => {
+      let c = extractFormattedMetric(credLines);
+      let ch: string | undefined;
+      let nv: string | undefined;
+      let ky: string | undefined;
+      let rb: number | undefined;
 
-    const rowTopTokens = extractHudRowTokens(rois.hud_row_top ?? []);
-    if (rowTopTokens.length > 0) {
+      const rowTopTokens = extractHudRowTokens(topLines);
       if (rowTopTokens.length >= 3) {
         const tail = rowTopTokens.slice(-3);
-        if (!credits) credits = tail[0];
-        if (!chips) chips = tail[1];
-        if (!nova) nova = tail[2];
+        if (!c) c = tail[0];
+        ch = tail[1];
+        nv = tail[2];
       } else if (rowTopTokens.length === 2) {
-        const firstMatchesCredits = Boolean(
-          credits &&
-            (rowTopTokens[0].toLowerCase() === credits.toLowerCase() ||
-              credits.toLowerCase().endsWith(rowTopTokens[0].toLowerCase()))
+        const firstIsCredits = Boolean(
+          c &&
+            (rowTopTokens[0].toLowerCase() === c.toLowerCase() ||
+              c.toLowerCase().endsWith(rowTopTokens[0].toLowerCase()))
         );
-        if (firstMatchesCredits) {
-          if (!nova) nova = rowTopTokens[1];
+        if (firstIsCredits) {
+          nv = rowTopTokens[1];
         } else {
-          if (!chips) chips = rowTopTokens[0];
-          if (!nova) nova = rowTopTokens[1];
+          ch = rowTopTokens[0];
+          nv = rowTopTokens[1];
         }
       } else if (rowTopTokens.length === 1) {
         const only = rowTopTokens[0];
         const isCreditMatch = Boolean(
-          credits &&
-            (only.toLowerCase() === credits.toLowerCase() ||
-              credits.toLowerCase().endsWith(only.toLowerCase()))
+          c &&
+            (only.toLowerCase() === c.toLowerCase() ||
+              c.toLowerCase().endsWith(only.toLowerCase()))
         );
-        if (!isCreditMatch && /^\d{1,4}$/.test(only) && !nova) {
-          nova = only;
+        if (!isCreditMatch && /^\d{1,4}$/.test(only)) {
+          nv = only;
         }
       }
-    }
 
-    const rowBotTokens = extractHudRowTokens(rois.hud_row_bot ?? []).filter((t) => /^\d{1,4}$/.test(t));
-    if (rowBotTokens.length >= 2) {
-      const firstRb = Number(rowBotTokens[0]);
-      if (firstRb >= 1 && firstRb <= 50) {
-        hud.rebirthLevel = firstRb;
-        rawSummary.push(`HUD RB ${firstRb}`);
+      const rowBotTokens = extractHudRowTokens(botLines).filter((t) => /^\d{1,4}$/.test(t));
+      if (rowBotTokens.length >= 2) {
+        const firstRb = Number(rowBotTokens[0]);
+        if (firstRb >= 1 && firstRb <= 50) rb = firstRb;
+        ky = rowBotTokens[rowBotTokens.length - 1];
       }
-      if (!kyber) {
-        kyber = rowBotTokens[rowBotTokens.length - 1];
-      }
+      return { c, ch, nv, ky, rb };
+    };
+
+    const primary = resolveBandPair(
+      rois.hud_credits ?? [],
+      rois.hud_row_top ?? [],
+      rois.hud_row_bot ?? []
+    );
+    const hasPrimaryTop = Boolean(primary.c || primary.ch || primary.nv);
+    const fallback = hasPrimaryTop
+      ? { c: undefined, ch: undefined, nv: undefined, ky: undefined, rb: undefined }
+      : resolveBandPair(
+          rois.hud_s100_credits ?? [],
+          rois.hud_s100_row_top ?? [],
+          rois.hud_s100_row_bot ?? []
+        );
+
+    const credits = primary.c ?? fallback.c;
+    const chips = extractHudCountOrMetric(rois.hud_chips ?? []) ?? primary.ch ?? fallback.ch;
+    const nova = extractHudCountOrMetric(rois.hud_nova ?? []) ?? primary.nv ?? fallback.nv;
+    const kyber = extractHudCountOrMetric(rois.hud_kyber ?? []) ?? primary.ky ?? fallback.ky;
+    const rbLevel = primary.rb ?? fallback.rb;
+    if (typeof rbLevel === 'number') {
+      hud.rebirthLevel = rbLevel;
+      rawSummary.push(`HUD RB ${rbLevel}`);
     }
 
     if (credits) hud.creditsText = credits;

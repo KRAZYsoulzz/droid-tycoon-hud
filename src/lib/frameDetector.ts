@@ -424,7 +424,7 @@ function locateDroidCardByButtonStack(probe: Uint8ClampedArray | Uint8Array): {
   const xMin = Math.floor(PROBE_W * 0.35);
   const xMax = Math.floor(PROBE_W * 0.97);
   const yMin = Math.floor(PROBE_H * 0.05);
-  const yMax = Math.floor(PROBE_H * 0.89);
+  const yMax = Math.floor(PROBE_H * 0.94);
 
   _rowYel.fill(0, yMin, yMax);
   _rowX0.fill(PROBE_W, yMin, yMax);

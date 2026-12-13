@@ -819,11 +819,16 @@ export class WgcLiveWatcher {
         { name: 'super_gain', rx: 0.37, ry: 0.20, rw: 0.26, rh: 0.56, scale: 1.25, filter: 'none' },
       ];
     } else {
-      // Compact low-priority HUD sheet (exact tuned bands + error/PNG fallback still active)
+      // Primary 80% HUD bands + secondary 100% HUD scale fallback bands (ignored if primary hits!)
       reqs = [
         { name: 'hud_credits', rx: 0.06, ry: 0.725, rw: 0.155, rh: 0.085, scale: 1.0, filter: 'white_on_black_inv' },
+        { name: 'hud_credits', rx: 0.06, ry: 0.725, rw: 0.155, rh: 0.085, scale: 1.0, filter: 'none' },
         { name: 'hud_row_top', rx: 0.06, ry: 0.725, rw: 0.325, rh: 0.065, scale: 1.25, filter: 'none' },
         { name: 'hud_row_bot', rx: 0.165, ry: 0.775, rw: 0.18, rh: 0.06, scale: 1.25, filter: 'none' },
+        { name: 'hud_s100_credits', rx: 0.055, ry: 0.65, rw: 0.195, rh: 0.085, scale: 1.0, filter: 'white_on_black_inv' },
+        { name: 'hud_s100_credits', rx: 0.055, ry: 0.65, rw: 0.195, rh: 0.085, scale: 1.0, filter: 'none' },
+        { name: 'hud_s100_row_top', rx: 0.055, ry: 0.65, rw: 0.405, rh: 0.075, scale: 1.15, filter: 'none' },
+        { name: 'hud_s100_row_bot', rx: 0.16, ry: 0.715, rw: 0.26, rh: 0.065, scale: 1.15, filter: 'none' },
         { name: 'hud_bottom_left', rx: 0.0, ry: 0.83, rw: 0.36, rh: 0.15, scale: 1.1, filter: 'none' },
         { name: 'sandcrawler_feed', rx: 0.0, ry: 0.31, rw: 0.35, rh: 0.18, scale: 1.2, filter: 'none' },
       ];

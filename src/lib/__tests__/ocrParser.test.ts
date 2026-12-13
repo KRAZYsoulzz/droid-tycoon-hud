@@ -597,6 +597,26 @@ describe('ocrParser', () => {
     expect(res.hud.rebirthLevel).toBe(33);
     expect(res.hud.kyberCrystalsText).toBe('107');
   });
+
+  it('falls back to 100% HUD scale bands only when primary 80% bands are empty', () => {
+    const res100 = parseScannerFrame({
+      ok: true,
+      screenKind: 'hud',
+      rois: {
+        hud_credits: [],
+        hud_row_top: [],
+        hud_row_bot: [],
+        hud_s100_credits: ['18.42B'],
+        hud_s100_row_top: ['12.50K', '420'],
+        hud_s100_row_bot: ['19', '14'],
+      },
+    });
+    expect(res100.hud.creditsText).toBe('18.42B');
+    expect(res100.hud.upgradeChipsText).toBe('12.50K');
+    expect(res100.hud.novaCrystalsText).toBe('420');
+    expect(res100.hud.rebirthLevel).toBe(19);
+    expect(res100.hud.kyberCrystalsText).toBe('14');
+  });
 });
 
 
