@@ -82,7 +82,8 @@
       {
         "provider": "github",
         "owner": "KRAZYsoulzz",
-        "repo": "droid-tycoon-hud"
+        "repo": "droid-tycoon-hud",
+        "releaseType": "release"
       }
     ]
   }
