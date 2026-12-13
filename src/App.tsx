@@ -736,15 +736,17 @@ export function App() {
         }
       }
 
-      // 2-frame debounce on HUD rebirth rank
+      // 2-frame debounce on HUD rebirth rank (ignore impossible >2 jumps unless Super RB reset <= 1)
       if (typeof parsed.hud.rebirthLevel === 'number') {
         const detectedRb = parsed.hud.rebirthLevel;
+        const plausibleJump =
+          Math.abs(detectedRb - state.currentRebirth) <= 2 || detectedRb <= 1;
         if (isManual) {
           pendingHudRbRef.current = { value: detectedRb, count: 2 };
           if (detectedRb !== state.currentRebirth) {
             setCurrentRebirth(detectedRb);
           }
-        } else if (pendingHudRbRef.current?.value === detectedRb) {
+        } else if (plausibleJump && pendingHudRbRef.current?.value === detectedRb) {
           pendingHudRbRef.current.count += 1;
           if (pendingHudRbRef.current.count >= 2 && detectedRb !== state.currentRebirth) {
             setCurrentRebirth(detectedRb);

@@ -9,7 +9,6 @@ import {
   Radar,
   ScanSearch,
   Search,
-  ShieldAlert,
   Trash2,
   Unlock,
   X,
@@ -88,8 +87,8 @@ export const CompactHud: React.FC<CompactHudProps> = ({
   onToggleClickThrough,
   onScanNow,
   onToggleAutoScan,
-  onToggleVisitingMode,
-  onChangeCycle,
+  onToggleVisitingMode: _onToggleVisitingMode,
+  onChangeCycle: _onChangeCycle,
   onChangeRebirth,
   onCompleteRebirth,
   onUpdateAdvisorOptions,
@@ -192,6 +191,7 @@ export const CompactHud: React.FC<CompactHudProps> = ({
   return (
     <div
       className="flex h-full w-full flex-col overflow-hidden rounded-[22px] border border-white/[0.15] bg-[#090e15] text-slate-100 shadow-2xl"
+      style={{ opacity: state.overlayOpacity }}
     >
       {/* Top Frosted Glass Header + 4-Tile Telemetry */}
       <div className="relative shrink-0 px-3.5 pt-2.5 pb-2">
@@ -239,19 +239,6 @@ export const CompactHud: React.FC<CompactHudProps> = ({
                     : 'Live'
                   : 'Paused'}
               </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onToggleVisitingMode}
-              title="Visiting Mode (pause auto-add on another player's base)"
-              className={`rounded-lg p-1 transition-colors ${
-                state.visitingMode
-                  ? 'bg-amber-400/20 text-amber-200'
-                  : 'text-slate-400 hover:bg-white/[0.09] hover:text-white'
-              }`}
-            >
-              <ShieldAlert className="h-3.5 w-3.5" />
             </button>
 
             <button
@@ -379,7 +366,7 @@ export const CompactHud: React.FC<CompactHudProps> = ({
           <span className="truncate font-medium">Visiting Mode — Auto-logging paused</span>
           <button
             type="button"
-            onClick={onToggleVisitingMode}
+            onClick={_onToggleVisitingMode}
             className="shrink-0 font-semibold text-amber-200 hover:underline"
           >
             Resume
@@ -421,47 +408,28 @@ export const CompactHud: React.FC<CompactHudProps> = ({
         </div>
       )}
 
-      {/* Latest Scanned Droid Spotlight (only when undo banner isn't already showing) */}
-      {!undoNotice && latestDroid && latestVerdict && (
-        <div className="px-3.5 pt-2">
-          <div
-            className={`flex items-center justify-between gap-2 rounded-xl px-3 py-2 ${
-              latestIsSell ? 'glass-tile-emerald' : 'glass-tile'
-            }`}
-          >
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="font-display truncate text-xs font-bold text-white">
-                {latestDroid.droidId}
-              </span>
-              <VariantBadge variant={latestDroid.variant} />
-            </div>
-            <VerdictBadge verdict={latestVerdict} />
-          </div>
-        </div>
-      )}
-
-      {/* Path Pill Capsule + Rebirth Stepper + Next Rebirth Cards */}
-      <section className="px-3.5 pt-2.5 pb-2.5 space-y-2.5">
+      {/* Compact Advisor Bar + Inline Rebirth Stepper + Next Rebirth Cards */}
+      <section className="px-3.5 pt-2 pb-2 space-y-2">
         <div className="flex items-center justify-between gap-2">
-          <div className="glass-track flex items-center gap-0.5 rounded-full p-1">
-            {GAME_DATA.cycles.map((c) => (
-              <button
-                key={c.id}
-                type="button"
-                onClick={() => onChangeCycle(c.id)}
-                title={c.label}
-                className={`font-mono-tabular flex h-6 w-6 items-center justify-center rounded-full text-[11px] font-semibold transition-all ${
-                  state.cycleId === c.id
-                    ? 'glass-thumb-active'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                {c.number}
-              </button>
-            ))}
-          </div>
+          {!undoNotice && latestDroid && latestVerdict ? (
+            <div
+              className={`flex min-w-0 flex-1 items-center justify-between gap-1.5 rounded-xl px-2.5 py-1 ${
+                latestIsSell ? 'glass-tile-emerald' : 'glass-tile'
+              }`}
+            >
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="font-display truncate text-[11px] font-bold text-white">
+                  {latestDroid.droidId}
+                </span>
+                <VariantBadge variant={latestDroid.variant} />
+              </div>
+              <VerdictBadge verdict={latestVerdict} />
+            </div>
+          ) : (
+            <div className="min-w-0 flex-1" />
+          )}
 
-          <div className="glass-track flex items-center rounded-full px-1 py-0.5">
+          <div className="glass-track flex shrink-0 items-center rounded-full px-1 py-0.5">
             <button
               type="button"
               onClick={() => onChangeRebirth(state.currentRebirth - 1)}
@@ -470,8 +438,8 @@ export const CompactHud: React.FC<CompactHudProps> = ({
             >
               −
             </button>
-            <span className="font-mono-tabular px-2 text-xs font-semibold text-white whitespace-nowrap">
-              <span className="text-slate-400 font-sans font-medium mr-1">Rebirth</span>
+            <span className="font-mono-tabular px-1.5 text-[11px] font-semibold text-white whitespace-nowrap">
+              <span className="text-slate-400 font-sans font-medium mr-1">RB</span>
               {state.currentRebirth}
             </span>
             <button

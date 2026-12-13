@@ -1,16 +1,14 @@
-import React, { useMemo, useState } from 'react';
-import { Check, Compass, Search, Sparkles } from 'lucide-react';
+﻿import React, { useMemo, useState } from 'react';
+import { Check, Compass, Search } from 'lucide-react';
 import {
   GAME_DATA,
-  RARITY_STYLES,
-  UPGRADEABLE_VARIANTS,
   VARIANT_RANK,
   VARIANT_STYLES,
   formatChipCost,
   getUpgradeChipsNeeded,
 } from '../../data';
 import type { TrackerState } from '../../store/useTrackerStore';
-import type { CycleId, RarityId, SuperRebirthGoal, UpcomingNeed, VariantId } from '../../types/game';
+import type { CycleId, SuperRebirthGoal, UpcomingNeed, VariantId } from '../../types/game';
 import { VariantBadge } from '../Badges';
 
 interface RebirthRoadmapViewProps {
@@ -30,15 +28,13 @@ export const RebirthRoadmapView: React.FC<RebirthRoadmapViewProps> = ({
   onChangeCycle,
   onChangeRebirth,
   onFulfillRebirthReq,
-  onUpdateSuperRebirth,
-  onPerformSuperRebirth,
+  onUpdateSuperRebirth: _onUpdateSuperRebirth,
+  onPerformSuperRebirth: _onPerformSuperRebirth,
   onOpenCycleFinder,
 }) => {
   const [rbSearch, setRbSearch] = useState('');
   const [onlyRemainingRb, setOnlyRemainingRb] = useState(true);
   const [onlyMissingRb, setOnlyMissingRb] = useState(false);
-  const [confirmSuperReset, setConfirmSuperReset] = useState(false);
-  const [nextSuperCycle, setNextSuperCycle] = useState<CycleId>('RBC1');
 
   const currentCycle = useMemo(
     () => GAME_DATA.cycles.find((c) => c.id === state.cycleId) ?? GAME_DATA.cycles[0],
@@ -58,17 +54,6 @@ export const RebirthRoadmapView: React.FC<RebirthRoadmapViewProps> = ({
       });
     }).length;
   }, [currentCycle.steps, state.currentRebirth, state.inventory]);
-
-  const superRbRankMet = state.currentRebirth >= state.superRebirth.requiredRebirthRank;
-  const superRbDroidMet = useMemo(() => {
-    if (!state.superRebirth.requiredVariant || !state.superRebirth.requiredRarity) return false;
-    const reqRank = VARIANT_RANK[state.superRebirth.requiredVariant] ?? 1;
-    return state.inventory.some(
-      (item) =>
-        GAME_DATA.droids[item.droidId]?.rarity === state.superRebirth.requiredRarity &&
-        (VARIANT_RANK[item.variant] ?? 1) >= reqRank
-    );
-  }, [state.inventory, state.superRebirth.requiredRarity, state.superRebirth.requiredVariant]);
 
   const visibleSteps = useMemo(() => {
     const q = rbSearch.trim().toUpperCase();
@@ -124,145 +109,6 @@ export const RebirthRoadmapView: React.FC<RebirthRoadmapViewProps> = ({
         </div>
       </div>
 
-      {/* Super Rebirth Goal Bar */}
-      <section className="glass-tile-violet flex flex-wrap items-center justify-between gap-4 rounded-2xl p-4">
-        <div className="space-y-2">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <Sparkles className="h-4 w-4 text-violet-200" />
-            <h2 className="font-display text-sm font-bold text-white">
-              Super Rebirth #{state.superRebirth.superRebirthRank + 1}
-            </h2>
-            <span
-              className={`font-mono-tabular text-xs font-bold ${
-                superRbRankMet ? 'text-emerald-300' : 'text-sky-200'
-              }`}
-            >
-              RB {state.currentRebirth}/{state.superRebirth.requiredRebirthRank}
-            </span>
-            {state.superRebirth.requiredVariant && state.superRebirth.requiredRarity && (
-              <>
-                <span className="text-white/30" aria-hidden="true">·</span>
-                <span className="inline-flex items-center gap-1 text-xs font-semibold">
-                  <span
-                    className={
-                      superRbDroidMet
-                        ? 'text-emerald-300'
-                        : VARIANT_STYLES[state.superRebirth.requiredVariant].text
-                    }
-                  >
-                    {VARIANT_STYLES[state.superRebirth.requiredVariant].label}
-                  </span>
-                  <span
-                    className={
-                      superRbDroidMet
-                        ? 'text-emerald-300'
-                        : RARITY_STYLES[state.superRebirth.requiredRarity].text
-                    }
-                  >
-                    {RARITY_STYLES[state.superRebirth.requiredRarity].label}
-                  </span>
-                </span>
-              </>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <label className="flex items-center gap-1.5 text-slate-300">
-              <span>Req RB</span>
-              <input
-                type="number"
-                min={1}
-                max={50}
-                value={state.superRebirth.requiredRebirthRank}
-                onChange={(e) =>
-                  onUpdateSuperRebirth({
-                    requiredRebirthRank: Math.max(1, Math.min(50, Number(e.target.value) || 1)),
-                  })
-                }
-                className="glass-input font-mono-tabular w-14 rounded-lg px-2 py-1 text-xs font-semibold text-white outline-none"
-              />
-            </label>
-            <select
-              value={state.superRebirth.requiredVariant ?? 'RAINBOW'}
-              onChange={(e) =>
-                onUpdateSuperRebirth({ requiredVariant: e.target.value as VariantId })
-              }
-              aria-label="Super Rebirth Required Variant"
-              className="glass-input rounded-lg px-2.5 py-1 text-xs text-slate-100 outline-none"
-            >
-              {UPGRADEABLE_VARIANTS.map((v) => (
-                <option key={v} value={v}>
-                  {VARIANT_STYLES[v].label}
-                </option>
-              ))}
-            </select>
-            <select
-              value={state.superRebirth.requiredRarity ?? 'LEGENDARY'}
-              onChange={(e) =>
-                onUpdateSuperRebirth({ requiredRarity: e.target.value as RarityId })
-              }
-              aria-label="Super Rebirth Required Rarity"
-              className="glass-input rounded-lg px-2.5 py-1 text-xs text-slate-100 outline-none"
-            >
-              {GAME_DATA.rarities.map((r) => (
-                <option key={r} value={r}>
-                  {RARITY_STYLES[r].label}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        <div className="flex flex-col items-end gap-1.5">
-          {!confirmSuperReset ? (
-            <button
-              type="button"
-              onClick={() => {
-                const idx = GAME_DATA.cycles.findIndex((c) => c.id === state.cycleId);
-                const nextCycle = GAME_DATA.cycles[(idx + 1) % GAME_DATA.cycles.length]?.id ?? 'RBC1';
-                setNextSuperCycle(nextCycle);
-                setConfirmSuperReset(true);
-              }}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-violet-300/45 bg-white/[0.12] px-3.5 py-2 text-xs font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.28)] transition-colors hover:bg-white/[0.2]"
-            >
-              <Sparkles className="h-3.5 w-3.5 text-violet-200" />
-              Super Rebirth
-            </button>
-          ) : (
-            <div className="flex flex-wrap items-center justify-end gap-2">
-              <select
-                value={nextSuperCycle}
-                onChange={(e) => setNextSuperCycle(e.target.value as CycleId)}
-                aria-label="Next Path Cycle"
-                className="glass-input rounded-xl px-2.5 py-1.5 text-xs font-semibold text-white outline-none"
-              >
-                {GAME_DATA.cycles.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    Next: {c.label}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                onClick={() => {
-                  onPerformSuperRebirth(nextSuperCycle);
-                  setConfirmSuperReset(false);
-                }}
-                className="glass-btn-emerald rounded-xl px-3 py-1.5 text-xs font-bold"
-              >
-                Confirm Reset
-              </button>
-              <button
-                type="button"
-                onClick={() => setConfirmSuperReset(false)}
-                className="glass-tile rounded-xl px-3 py-1.5 text-xs text-slate-200 hover:text-white"
-              >
-                Cancel
-              </button>
-            </div>
-          )}
-        </div>
-      </section>
 
       {/* 50-Step Roadmap Table */}
       <section className="glass-panel overflow-hidden rounded-2xl">
@@ -314,7 +160,7 @@ export const RebirthRoadmapView: React.FC<RebirthRoadmapViewProps> = ({
                 onChange={(e) => setOnlyRemainingRb(e.target.checked)}
                 className="accent-sky-400"
               />
-              Hide ≤ RB {state.currentRebirth}
+              Hide â‰¤ RB {state.currentRebirth}
             </label>
 
             <label className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-slate-300 whitespace-nowrap">
@@ -362,7 +208,7 @@ export const RebirthRoadmapView: React.FC<RebirthRoadmapViewProps> = ({
                     )}
                   </div>
                   <div className="font-mono-tabular text-[11px] text-slate-400 truncate">
-                    {step.credits} · {metCount}/{step.reqs.length}
+                    {step.credits} Â· {metCount}/{step.reqs.length}
                   </div>
                 </div>
 
@@ -395,7 +241,7 @@ export const RebirthRoadmapView: React.FC<RebirthRoadmapViewProps> = ({
                           met
                             ? 'Click to unmark owned'
                             : needsUpgrade && owned
-                            ? `Have ${VARIANT_STYLES[owned.variant].label} → Upgrade to ${vStyle.label}${
+                            ? `Have ${VARIANT_STYLES[owned.variant].label} â†’ Upgrade to ${vStyle.label}${
                                 typeof upgradeChips === 'number'
                                   ? ` (${upgradeChips.toLocaleString()} chips)`
                                   : ''
@@ -430,12 +276,12 @@ export const RebirthRoadmapView: React.FC<RebirthRoadmapViewProps> = ({
                                 <span className={VARIANT_STYLES[owned.variant].text}>
                                   {VARIANT_STYLES[owned.variant].label}
                                 </span>
-                                <span className="text-sky-200/70" aria-hidden="true">→</span>
+                                <span className="text-sky-200/70" aria-hidden="true">â†’</span>
                                 <span className="text-slate-300 font-normal">Need</span>
                                 <span className={vStyle.text}>{vStyle.label}</span>
                                 {typeof upgradeChips === 'number' && (
                                   <>
-                                    <span className="text-white/25" aria-hidden="true">·</span>
+                                    <span className="text-white/25" aria-hidden="true">Â·</span>
                                     <span
                                       className="font-mono-tabular text-sky-200"
                                       title={`${upgradeChips.toLocaleString()} upgrade chips needed`}

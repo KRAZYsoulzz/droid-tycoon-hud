@@ -412,19 +412,25 @@ function registerShortcuts() {
 ipcMain.handle('state:load', () => readJsonSafe(STATE_FILE, null));
 ipcMain.handle('state:save', (_, state) => scheduleStateWrite(state));
 
+let lastHudPos = null;
+
 ipcMain.handle('window:set-mode', (_, mode) => {
   if (!mainWindow) return;
+  const prevMode = currentMode;
   currentMode = mode === 'deck' ? 'deck' : 'hud';
   const savedBounds = readJsonSafe(BOUNDS_FILE, {});
   const display = screen.getPrimaryDisplay().workArea;
 
   if (currentMode === 'deck') {
+    if (prevMode === 'hud') {
+      lastHudPos = mainWindow.getPosition();
+    }
     const w = savedBounds?.deckWidth || 1220;
     const h = savedBounds?.deckHeight || 780;
     const x = Math.max(display.x + 12, Math.min(display.x + display.width - w - 12, mainWindow.getPosition()[0]));
     const y = Math.max(display.y + 12, Math.min(display.y + display.height - h - 12, mainWindow.getPosition()[1]));
-    mainWindow.setSize(w, h, true);
-    mainWindow.setPosition(x, y, true);
+    mainWindow.setSize(w, h, false);
+    mainWindow.setPosition(x, y, false);
     if (isClickThrough) {
       isClickThrough = false;
       mainWindow.setIgnoreMouseEvents(false);
@@ -433,8 +439,12 @@ ipcMain.handle('window:set-mode', (_, mode) => {
   } else {
     const w = savedBounds?.hudWidth || 412;
     const h = savedBounds?.hudHeight || 700;
-    mainWindow.setSize(w, h, true);
+    mainWindow.setSize(w, h, false);
+    if (lastHudPos) {
+      mainWindow.setPosition(lastHudPos[0], lastHudPos[1], false);
+    }
   }
+  mainWindow.setMenuBarVisibility(false);
 });
 
 ipcMain.handle('window:set-click-through', (_, enabled) => {
