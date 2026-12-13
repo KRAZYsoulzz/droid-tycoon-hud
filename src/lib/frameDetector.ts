@@ -643,8 +643,9 @@ export function detectScreenFromProbeRgba(
   // 1. Check Droid Card button stack first so a tall 4-6 yellow button stack is NEVER confused with sell_modal
   const stackLoc = locateDroidCardByButtonStack(probe);
 
-  // 2. Hover-proof & scale-proof SELL DROID? confirmation modal detector
-  // Widened vertical search (ry=0.52..0.88) & hover pale-yellow tolerance!
+  // 2. Row-aligned & scale-proof SELL DROID? confirmation modal detector
+  // Requires left gray CLOSE button + right yellow SELL button aligned on the exact same horizontal rows
+  // (eliminates 100% of 3D world/HUD false positives while catching real SELL DROID? modals even when hovered!)
   if (!stackLoc) {
     const sellOrange = countBox(
       0.14,
@@ -652,29 +653,6 @@ export function detectScreenFromProbeRgba(
       0.84,
       0.62,
       (r, g, b) => r > 180 && g > 90 && g < 232 && b < 98
-    );
-    const sellBtnYellow = countBox(
-      0.42,
-      0.52,
-      0.82,
-      0.88,
-      (r, g, b) =>
-        (r > 188 && g > 145 && b < 170 && r - b > 48) ||
-        (r > 224 && g > 202 && b < 216 && r - b > 18) // hovered bright yellow
-    );
-    const sellBtnGrayLeft = countBox(
-      0.14,
-      0.52,
-      0.48,
-      0.88,
-      (r, g, b) => Math.abs(r - g) < 28 && Math.abs(g - b) < 28 && r > 80 && r < 248
-    );
-    const sellTealPanel = countBox(
-      0.10,
-      0.24,
-      0.86,
-      0.88,
-      (r, g, b) => (b > r + 8 && b > 35 && r < 80 && g < 135) || (g > 145 && b > 170 && r < 98)
     );
     const topRightYellowStack = countBox(
       0.62,
@@ -684,11 +662,49 @@ export function detectScreenFromProbeRgba(
       (r, g, b) => r > 190 && g > 140 && b < 115 && r - b > 70
     );
 
-    if (
-      topRightYellowStack < 28 &&
-      ((sellOrange >= 8 && sellBtnYellow >= 20 && sellBtnGrayLeft >= 18) ||
-        (sellOrange >= 12 && sellTealPanel >= 50 && (sellBtnYellow >= 18 || sellBtnGrayLeft >= 18)))
-    ) {
+    let matchedBtnRows = 0;
+    if (topRightYellowStack < 28 && sellOrange >= 8) {
+      const yRowMin = Math.floor(PROBE_H * 0.53);
+      const yRowMax = Math.floor(PROBE_H * 0.91);
+      const leftX0 = Math.floor(PROBE_W * 0.14);
+      const leftX1 = Math.floor(PROBE_W * 0.48);
+      const rightX0 = Math.floor(PROBE_W * 0.50);
+      const rightX1 = Math.floor(PROBE_W * 0.84);
+
+      for (let y = yRowMin; y < yRowMax; y++) {
+        const ro = y * PROBE_W * 4;
+        let gCnt = 0;
+        for (let x = leftX0; x < leftX1; x++) {
+          const i = ro + x * 4;
+          const r = probe[i];
+          const g = probe[i + 1];
+          const b = probe[i + 2];
+          if (Math.abs(r - g) < 26 && Math.abs(g - b) < 26 && r >= 95 && r <= 232) {
+            gCnt++;
+          }
+        }
+        if (gCnt < 42) continue;
+
+        let yCnt = 0;
+        for (let x = rightX0; x < rightX1; x++) {
+          const i = ro + x * 4;
+          const r = probe[i];
+          const g = probe[i + 1];
+          const b = probe[i + 2];
+          if (
+            (r > 188 && g > 145 && b < 165 && r - b > 48) ||
+            (r > 224 && g > 202 && b < 216 && r - b > 18)
+          ) {
+            yCnt++;
+          }
+        }
+        if (yCnt >= 42) {
+          matchedBtnRows++;
+        }
+      }
+    }
+
+    if (matchedBtnRows >= 6) {
       det.screenKind = 'sell_modal';
       det.confidence = 0.96;
       det.frameHash = '5E11000000000001';

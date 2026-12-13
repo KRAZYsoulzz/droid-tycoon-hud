@@ -170,7 +170,7 @@ function ensureScannerWorker() {
       if (!trimmed) continue;
       let parsed = null;
       try {
-        parsed = JSON.parse(trimmed);
+        parsed = JSON.parse(trimmed.replace(/[\u0000-\u001f\u007f]/g, ' '));
       } catch (err) {
         resolvePendingByRidOrFifo(null, { ok: false, error: `Invalid worker JSON: ${err.message}`, raw: trimmed });
         continue;

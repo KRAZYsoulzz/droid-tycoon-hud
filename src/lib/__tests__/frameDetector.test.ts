@@ -279,6 +279,19 @@ describe('frameDetector — real-screenshot ground truth & sell pipeline', () =>
     expect(detHovered.sellConfirmRect.y1).toBeGreaterThanOrEqual(0.76);
   });
 
+  it('does NOT false-trigger sell_modal on gameplay scenery with scattered gold/gray/orange pixels', () => {
+    const probe = new Uint8Array(PROBE_W * PROBE_H * 4);
+    fillRectRgba(probe, 0, 0, 1, 1, 118, 92, 78);
+    // Scattered orange machinery accents at top/mid
+    fillRectRgba(probe, 0.25, 0.30, 0.45, 0.48, 235, 130, 20);
+    // Non-overlapping vertical bands of neutral gray (y=0.53..0.60) and yellow floor/UI (y=0.72..0.82)
+    fillRectRgba(probe, 0.16, 0.53, 0.44, 0.60, 140, 142, 145);
+    fillRectRgba(probe, 0.52, 0.72, 0.80, 0.82, 234, 178, 12);
+
+    const det = detectScreenFromProbeRgba(probe);
+    expect(det.screenKind).toBe('hud');
+  });
+
   it('resolves hardware WH_MOUSE_LL / WH_KEYBOARD_LL events cleanly including paused 2.5s confirm clicks', () => {
     const { probe } = renderMonitorProbe(realShot, 2560, 1440, 1.0);
     const cardDet = detectScreenFromProbeRgba(probe);

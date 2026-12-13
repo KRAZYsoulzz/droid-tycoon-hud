@@ -1348,7 +1348,8 @@ public static class FastOcrHelper {
             else if (c == '\n') sb.Append("\\n");
             else if (c == '\r') sb.Append("\\r");
             else if (c == '\t') sb.Append("\\t");
-            else if (c >= 32) sb.Append(c);
+            else if (c >= 32 && c != 127) sb.Append(c);
+            else sb.Append(' ');
         }
         return sb.ToString();
     }
@@ -2199,7 +2200,7 @@ $ocrHelperScript = {
                         foreach ($w in $ln.Words) {
                             $r = $w.BoundingRect
                             $wordItems.Add(@{
-                                text = [string]$w.Text
+                                text = ([regex]::Replace([string]$w.Text, '[\x00-\x1F\x7F]', ' ')).Trim()
                                 x = [Math]::Round([double]$r.X, 1)
                                 y = [Math]::Round([double]$r.Y, 1)
                                 w = [Math]::Round([double]$r.Width, 1)
