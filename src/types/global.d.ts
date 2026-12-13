@@ -97,6 +97,7 @@ export interface DroidHudBridge {
   setMode: (mode: 'hud' | 'deck') => Promise<void>;
   setClickThrough: (enabled: boolean) => Promise<boolean>;
   setAlwaysOnTop: (enabled: boolean) => Promise<void>;
+  setCaptureProtection?: (enabled: boolean) => Promise<boolean>;
   minimize: () => Promise<void>;
   close: () => Promise<void>;
   scanScreen: (monitorIndex?: number, forceCardCheck?: boolean, includeCardImage?: boolean, skipHudOcr?: boolean) => Promise<OcrScanOutput>;

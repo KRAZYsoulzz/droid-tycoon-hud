@@ -39,6 +39,7 @@ export interface TrackerState {
   selectedMonitor: number;
   scannerPresetVersion?: number;
   geminiDecisionEnabled: boolean;
+  hideFromCapture?: boolean;
 }
 
 const STORAGE_KEY = 'droid-tycoon-hud-state-v1';
@@ -116,6 +117,7 @@ export function createInitialState(): TrackerState {
     selectedMonitor: -1,
     scannerPresetVersion: 7,
     geminiDecisionEnabled: false,
+    hideFromCapture: false,
   };
 }
 
@@ -566,6 +568,7 @@ export function useTrackerStore() {
           | 'visitingMode'
           | 'selectedMonitor'
           | 'geminiDecisionEnabled'
+          | 'hideFromCapture'
           | 'captureEngine'
         >
       >

@@ -32,6 +32,7 @@ interface WatcherStudioViewProps {
         | 'visitingMode'
         | 'selectedMonitor'
         | 'geminiDecisionEnabled'
+        | 'hideFromCapture'
         | 'captureEngine'
       >
     >
@@ -224,6 +225,11 @@ export const WatcherStudioView: React.FC<WatcherStudioViewProps> = ({
               label="Visiting Mode"
             />
             <ToggleSwitch
+              checked={Boolean(state.hideFromCapture)}
+              onChange={(v) => onSetScannerConfig({ hideFromCapture: v })}
+              label="Hide HUD from Discord / Capture"
+            />
+            <ToggleSwitch
               checked={state.geminiDecisionEnabled}
               onChange={(v) => onSetScannerConfig({ geminiDecisionEnabled: v })}
               label={hasGeminiKey ? 'Gemini fallback' : 'Gemini fallback (no key)'}
@@ -314,7 +320,9 @@ export const WatcherStudioView: React.FC<WatcherStudioViewProps> = ({
           {state.detectionLog.length === 0 ? (
             <div className="flex flex-col items-center justify-center px-6 py-20 text-center">
               <p className="font-display text-sm font-bold text-zinc-300">
-                Waiting for frames
+                {streamMetrics
+                  ? `Watching ${streamMetrics.monitorLabel} (${streamMetrics.fps.toFixed(0)} FPS) — open any Droid Card or press F9`
+                  : 'Waiting for frames — check Target Monitor or press F9 to test'}
               </p>
             </div>
           ) : (

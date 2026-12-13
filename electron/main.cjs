@@ -278,18 +278,12 @@ function createWindow() {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
+      backgroundThrottling: false,
     },
   });
 
   mainWindow.setAlwaysOnTop(true, 'screen-saver');
   mainWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
-  // Windows 10 (2004+) / Windows 11 WDA_EXCLUDEFROMCAPTURE:
-  // Keeps the HUD 100% visible to the player while making it invisible to screen capture so it NEVER blocks its own scanner!
-  try {
-    mainWindow.setContentProtection(true);
-  } catch {
-    // ignore on platforms without content protection support
-  }
 
   const devUrl = process.env.VITE_DEV_SERVER_URL;
   if (devUrl) {
@@ -375,6 +369,16 @@ ipcMain.handle('window:set-click-through', (_, enabled) => {
 ipcMain.handle('window:set-always-on-top', (_, enabled) => {
   if (!mainWindow) return;
   mainWindow.setAlwaysOnTop(Boolean(enabled), enabled ? 'screen-saver' : 'normal');
+});
+
+ipcMain.handle('window:set-capture-protection', (_, enabled) => {
+  if (!mainWindow) return false;
+  try {
+    mainWindow.setContentProtection(Boolean(enabled));
+    return Boolean(enabled);
+  } catch {
+    return false;
+  }
 });
 
 ipcMain.handle('window:minimize', () => mainWindow?.minimize());

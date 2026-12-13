@@ -101,6 +101,9 @@ export class WgcLiveWatcher {
   private running = false;
   private rafId = 0;
   private vfcId = 0;
+  private pumpTimerId = 0;
+  private watchdogTimerId = 0;
+  private totalFramesProcessed = 0;
 
   private probeCanvas: HTMLCanvasElement;
   private probeCtx: CanvasRenderingContext2D;
@@ -283,11 +286,18 @@ export class WgcLiveWatcher {
       const video = document.createElement('video');
       video.muted = true;
       video.playsInline = true;
+      video.autoplay = true;
+      video.setAttribute('aria-hidden', 'true');
+      video.style.cssText =
+        'position:fixed;left:0;top:0;width:2px;height:2px;opacity:0.001;pointer-events:none;z-index:-1;';
+      document.body.appendChild(video);
       video.srcObject = stream;
       await video.play();
       this.video = video;
 
       this.running = true;
+      this.totalFramesProcessed = 0;
+      this.lastFrameProcessedAt = 0;
       this.lastKind = 'hud';
       this.prevKind = 'hud';
       this.lastHash = '';
@@ -303,6 +313,22 @@ export class WgcLiveWatcher {
       }
 
       this.scheduleNextFrame();
+
+      // Safety pump: guarantees frames continue even if rVFC pauses on unfocused/static desktops
+      this.pumpTimerId = window.setInterval(() => {
+        if (!this.running || !this.video || this.video.readyState < 2) return;
+        if (performance.now() - this.lastFrameProcessedAt >= 180) {
+          this.processVideoFrame();
+        }
+      }, 120);
+
+      // Watchdog: if WGC produces 0 frames in 3.5s on a friend's GPU/driver, auto-fallback to Native capture
+      this.watchdogTimerId = window.setTimeout(() => {
+        if (this.running && this.totalFramesProcessed === 0) {
+          this.opts.onFatalError?.('WGC capture delivered no frames — switching to Windows Native capture');
+        }
+      }, 3500);
+
       return { ok: true, monitorLabel: this.monitorLabel, resKey: this.resKey };
     } catch (err) {
       this.stop();
@@ -312,6 +338,14 @@ export class WgcLiveWatcher {
 
   public stop(): void {
     this.running = false;
+    if (this.pumpTimerId) {
+      window.clearInterval(this.pumpTimerId);
+      this.pumpTimerId = 0;
+    }
+    if (this.watchdogTimerId) {
+      window.clearTimeout(this.watchdogTimerId);
+      this.watchdogTimerId = 0;
+    }
     if (this.rafId) {
       cancelAnimationFrame(this.rafId);
       this.rafId = 0;
@@ -338,6 +372,11 @@ export class WgcLiveWatcher {
     }
     if (this.video) {
       this.video.srcObject = null;
+      try {
+        this.video.remove();
+      } catch {
+        // ignore
+      }
       this.video = null;
     }
     this.queuedOcrPayload = null;
@@ -455,6 +494,7 @@ export class WgcLiveWatcher {
     const minInterval = Math.max(14, 1000 / Math.max(15, this.opts.fps || 30) - 2);
     if (nowPerf - this.lastFrameProcessedAt < minInterval) return;
     this.lastFrameProcessedAt = nowPerf;
+    this.totalFramesProcessed += 1;
 
     const t0 = performance.now();
     const safe = getModalSafeRect(vw, vh);

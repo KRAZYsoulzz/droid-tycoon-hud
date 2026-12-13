@@ -84,6 +84,7 @@ export function App() {
   const decisionInFlightRef = useRef(false);
   const lastDecisionHashRef = useRef<string | null>(null);
   const lastNativeDeepHashRef = useRef<string | null>(null);
+  const loggedFirstHudLockRef = useRef(false);
 
   // Auto-dismiss undo notice after 14 seconds
   useEffect(() => {
@@ -496,6 +497,21 @@ export function App() {
           ...(parsed.hud.kyberCrystalsText ? { kyberCrystalsText: parsed.hud.kyberCrystalsText } : {}),
           ...(parsed.hud.companions.length > 0 ? { companions: parsed.hud.companions } : {}),
         });
+        if (!loggedFirstHudLockRef.current) {
+          loggedFirstHudLockRef.current = true;
+          const parts = [
+            parsed.hud.creditsText && `Credits ${parsed.hud.creditsText}`,
+            parsed.hud.upgradeChipsText && `Chips ${parsed.hud.upgradeChipsText}`,
+            parsed.hud.novaCrystalsText && `Nova ${parsed.hud.novaCrystalsText}`,
+            parsed.hud.kyberCrystalsText && `Kyber ${parsed.hud.kyberCrystalsText}`,
+          ].filter(Boolean);
+          if (parts.length > 0) {
+            pushDetection({
+              type: 'hud',
+              summary: `Live HUD Synced: ${parts.join(' · ')} (${res.monitorLabel ?? 'Display'})`,
+            });
+          }
+        }
       }
 
       // 2-frame debounce on HUD rebirth rank
@@ -995,6 +1011,11 @@ export function App() {
     };
   }, [handleToggleMode]);
 
+  // Sync optional capture protection (off by default so Discord streams are never blocked)
+  useEffect(() => {
+    void window.droidHud?.setCaptureProtection?.(Boolean(state.hideFromCapture));
+  }, [state.hideFromCapture]);
+
   // Start / Stop live stream watcher (Primary: Electron GPU WGC + WH_MOUSE_LL/WH_KEYBOARD_LL hooks; Auto-Fallback: Native C# stream)
   useEffect(() => {
     const bridge = window.droidHud;
@@ -1041,6 +1062,15 @@ export function App() {
           inputTriggers: state.inputTriggersEnabled,
           includeCardImage,
           onEvent: (ev) => handleScannerPushEventRef.current(ev),
+          onFatalError: (err) => {
+            if (cancelled) return;
+            pushDetection({ type: 'error', summary: err });
+            watcher.stop();
+            if (wgcWatcherRef.current === watcher) {
+              wgcWatcherRef.current = null;
+            }
+            void startNativeFallback();
+          },
         });
         const wgcStart = await watcher.start();
         if (cancelled) {

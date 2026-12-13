@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('droidHud', {
   setMode: (mode) => ipcRenderer.invoke('window:set-mode', mode),
   setClickThrough: (enabled) => ipcRenderer.invoke('window:set-click-through', enabled),
   setAlwaysOnTop: (enabled) => ipcRenderer.invoke('window:set-always-on-top', enabled),
+  setCaptureProtection: (enabled) => ipcRenderer.invoke('window:set-capture-protection', enabled),
   minimize: () => ipcRenderer.invoke('window:minimize'),
   close: () => ipcRenderer.invoke('window:close'),
   scanScreen: (monitorIndex = -1, forceCardCheck = false, includeCardImage = false, skipHudOcr = false) =>
