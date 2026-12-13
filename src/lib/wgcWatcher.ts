@@ -90,6 +90,7 @@ export class WgcLiveWatcher {
   private lockedHudScale = 1.0;
   private lastModalAtMs = 0;
   private lastHudOcrAtMs = 0;
+  private lastCardOcrAtMs = 0;
   private lastCardSeenAtMs = 0;
   private lastClickSellAtMs = 0;
   private lastFrameProcessedAt = 0;
@@ -464,8 +465,14 @@ export class WgcLiveWatcher {
         det.screenKind === 'rebirth_modal' ||
         det.screenKind === 'super_rebirth_modal'
       ) {
+        if (det.screenKind === 'droid_card') {
+          this.lastCardOcrAtMs = nowMs;
+        }
         this.snapshotAndDispatchOcr(this.video, safe, vw, vh, det);
       }
+    } else if (det.screenKind === 'droid_card' && nowMs - this.lastCardOcrAtMs >= 550) {
+      this.lastCardOcrAtMs = nowMs;
+      this.snapshotAndDispatchOcr(this.video, safe, vw, vh, det);
     } else if (
       det.screenKind === 'hud' &&
       nowMs - this.lastModalAtMs >= 1000 &&
@@ -642,8 +649,8 @@ export class WgcLiveWatcher {
 
       // Exact measured full-res card-relative ROIs (MOUSE relY=0.209..0.277, DEFAULT COMMON relY=0.300..0.336)
       reqs = [
-        { name: 'droid_card_name', rx: c.x0 + cw * 0.02, ry: c.y0 + ch * 0.17, rw: cw * 0.43, rh: ch * 0.18, scale: 1.75, filter: 'white_on_black_inv' },
-        { name: 'droid_card_name_raw', rx: c.x0 + cw * 0.02, ry: c.y0 + ch * 0.17, rw: cw * 0.43, rh: ch * 0.20, scale: 1.45, filter: 'none' },
+        { name: 'droid_card_name', rx: c.x0 + cw * 0.02, ry: c.y0 + ch * 0.19, rw: cw * 0.43, rh: ch * 0.16, scale: 1.05, filter: 'white_on_black_inv' },
+        { name: 'droid_card_name_raw', rx: c.x0 + cw * 0.02, ry: c.y0 + ch * 0.19, rw: cw * 0.43, rh: ch * 0.18, scale: 1.0, filter: 'none' },
         { name: 'droid_card_meta', rx: c.x0 + cw * 0.02, ry: c.y0 + ch * 0.28, rw: cw * 0.44, rh: ch * 0.40, scale: 1.45, filter: 'none' },
         { name: 'droid_card_actions', rx: c.x0 + cw * 0.46, ry: c.y0 + ch * 0.07, rw: cw * 0.52, rh: ch * 0.86, scale: 1.15, filter: 'none' },
         { name: 'droid_card_sell_btn', rx: sellRx, ry: sellRy, rw: sellRw, rh: sellRh, scale: 2.0, filter: 'none' },

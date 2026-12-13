@@ -72,7 +72,7 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
   nextRb,
   remainingNeeds,
   safeToSell,
-  safeSellChips,
+  safeSellChips: _safeSellChips,
   onCompleteRebirth,
   onFulfillRebirthReq,
   onAddDroid,
@@ -194,7 +194,7 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
                 <div className="flex items-baseline gap-2.5 min-w-0">
                   <h2 className="font-display text-base font-bold text-white whitespace-nowrap">
-                    Next Rebirth · RB {nextRb.step.to}
+                    Next Rebirth · {nextRb.step.to}
                   </h2>
                   <span
                     className={`font-mono-tabular text-xs font-bold whitespace-nowrap ${
@@ -220,19 +220,24 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
                     className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-bold text-[#090A0D] whitespace-nowrap transition-colors hover:bg-emerald-400"
                   >
                     <Check className="h-3.5 w-3.5" />
-                    Complete RB {nextRb.step.to}
+                    Complete Rebirth {nextRb.step.to}
                   </button>
                 ) : (
                   <div className="flex items-center gap-2 text-xs text-zinc-400 whitespace-nowrap">
                     <Sparkles className="h-3.5 w-3.5 text-violet-400" />
-                    <span>SRB {state.superRebirth.superRebirthRank + 1}:</span>
+                    <span>Super Rebirth {state.superRebirth.superRebirthRank + 1}:</span>
                     <span className={`font-mono-tabular font-semibold ${superRbRankMet ? 'text-emerald-400' : 'text-zinc-200'}`}>
-                      RB {state.currentRebirth}/{state.superRebirth.requiredRebirthRank}
+                      Rebirth {state.currentRebirth}/{state.superRebirth.requiredRebirthRank}
                     </span>
                     {state.superRebirth.requiredVariant && state.superRebirth.requiredRarity && (
-                      <span className={`font-semibold ${superRbDroidMet ? 'text-emerald-400' : 'text-amber-300'}`}>
-                        · {VARIANT_STYLES[state.superRebirth.requiredVariant].short}{' '}
-                        {RARITY_STYLES[state.superRebirth.requiredRarity].label}
+                      <span className="inline-flex items-center gap-1 font-semibold">
+                        <span>·</span>
+                        <span className={superRbDroidMet ? 'text-emerald-400' : VARIANT_STYLES[state.superRebirth.requiredVariant].text}>
+                          {VARIANT_STYLES[state.superRebirth.requiredVariant].label}
+                        </span>
+                        <span className={superRbDroidMet ? 'text-emerald-400' : RARITY_STYLES[state.superRebirth.requiredRarity].text}>
+                          {RARITY_STYLES[state.superRebirth.requiredRarity].label}
+                        </span>
                       </span>
                     )}
                   </div>
@@ -333,8 +338,8 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
                 >
                   {safeToSell.length}
                 </span>
-                <span className="font-mono-tabular text-xs font-semibold text-zinc-300">
-                  {safeToSell.length > 0 ? `+${safeSellChips} chips` : 'None'}
+                <span className="font-mono-tabular text-xs font-semibold text-zinc-400">
+                  {safeToSell.length > 0 ? 'Safe to clear' : 'None'}
                 </span>
               </div>
             </div>

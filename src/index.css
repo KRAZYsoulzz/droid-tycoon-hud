@@ -68,12 +68,32 @@
   -webkit-app-region: no-drag;
 }
 
-/* Primary Frameless Carbon Shell */
+/* Primary Frameless Datapad Shell */
 .carbon-shell {
-  background-color: #090a0d;
+  background: linear-gradient(180deg, #0d1119 0%, #080a0f 100%);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.07),
-    0 24px 64px rgba(0, 0, 0, 0.72);
+    inset 0 1px 0 rgba(56, 189, 248, 0.16),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.04),
+    0 24px 64px rgba(0, 0, 0, 0.78);
+}
+
+/* Full-spectrum Rainbow gradient typography for Rainbow variant */
+.text-rainbow {
+  background: linear-gradient(
+    90deg,
+    #ff5f6d 0%,
+    #ffb347 18%,
+    #fde047 36%,
+    #4ade80 54%,
+    #38bdf8 74%,
+    #c084fc 90%,
+    #ff5f6d 100%
+  );
+  background-size: 200% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
 }
 
 /* Single-Elevation Surface Panel */

@@ -312,7 +312,7 @@ export function evaluateInventory(
             verdicts[item.uid] = {
               uid: item.uid,
               kind: 'KEEP_UPGRADE',
-              headline: `Upgrade -> ${VARIANT_STYLES[directNeed.currentRbTier].label}`,
+              headline: `Upgrade to ${VARIANT_STYLES[directNeed.currentRbTier].label}`,
               detail: `Needed at ${VARIANT_STYLES[directNeed.currentRbTier].label} for RB ${currentRebirth + 1} (Next!)`,
               targetRb: currentRebirth + 1,
               targetVariant: directNeed.currentRbTier,
@@ -325,7 +325,7 @@ export function evaluateInventory(
             verdicts[item.uid] = {
               uid: item.uid,
               kind: 'KEEP_CURRENT_RB',
-              headline: `Need RB ${currentRebirth + 1} (Up -> ${VARIANT_STYLES[directNeed.maxTier].short} later)`,
+              headline: `Rebirth ${currentRebirth + 1} · Upgrade to ${VARIANT_STYLES[directNeed.maxTier].label}`,
               detail: `Ready for RB ${currentRebirth + 1}; keep & upgrade to ${VARIANT_STYLES[directNeed.maxTier].label} for RB ${directNeed.maxTierRb}`,
               targetRb: directNeed.maxTierRb,
               targetVariant: directNeed.maxTier,
@@ -337,7 +337,7 @@ export function evaluateInventory(
           verdicts[item.uid] = {
             uid: item.uid,
             kind: 'KEEP_CURRENT_RB',
-            headline: `Needed RB ${currentRebirth + 1}`,
+            headline: `Needed · Rebirth ${currentRebirth + 1}`,
             detail: `Meets RB ${currentRebirth + 1} & all later tiers on ${cycleId}`,
             targetRb: currentRebirth + 1,
             estimatedChips: chips,
@@ -351,7 +351,7 @@ export function evaluateInventory(
           verdicts[item.uid] = {
             uid: item.uid,
             kind: 'KEEP_UPGRADE',
-            headline: `Keep • Up -> ${VARIANT_STYLES[directNeed.maxTier].label}`,
+            headline: `Keep · Upgrade to ${VARIANT_STYLES[directNeed.maxTier].label}`,
             detail: `RB ${directNeed.firstRb} needs ${VARIANT_STYLES[directNeed.maxTier].label} (max RB ${directNeed.maxTierRb}) — do NOT sell`,
             targetRb: directNeed.maxTierRb,
             targetVariant: directNeed.maxTier,
@@ -364,7 +364,7 @@ export function evaluateInventory(
         verdicts[item.uid] = {
           uid: item.uid,
           kind: 'KEEP_FUTURE_RB',
-          headline: `Keep for RB ${directNeed.firstRb}`,
+          headline: `Keep · Rebirth ${directNeed.firstRb}`,
           detail: `Meets ${VARIANT_STYLES[directNeed.maxTier].label} requirement through RB ${directNeed.maxTierRb}`,
           targetRb: directNeed.firstRb,
           targetVariant: directNeed.maxTier,
@@ -385,7 +385,7 @@ export function evaluateInventory(
         verdicts[item.uid] = {
           uid: item.uid,
           kind: 'KEEP_FUSION',
-          headline: `Fuse -> ${primaryFusionInfo.fusionTarget}`,
+          headline: `Fuse to ${primaryFusionInfo.fusionTarget}`,
           detail: `Ingredient for ${primaryFusionInfo.fusionTarget} (RB ${primaryFusionInfo.rb})${upgradeNote}`,
           targetRb: primaryFusionInfo.rb,
           targetVariant: primaryFusionInfo.targetTier,
@@ -445,7 +445,7 @@ export function evaluateInventory(
       verdicts[item.uid] = {
         uid: item.uid,
         kind: 'SAFE_TO_SELL',
-        headline: chips > 0 ? `Safe to Sell (+${chips} chips)` : 'Safe to Sell',
+        headline: 'Safe to Sell',
         detail: credits > 0 ? `${dupNote} • ~${formatCompactNumber(credits)} cr` : dupNote,
         estimatedChips: chips,
         estimatedCredits: credits,
@@ -485,7 +485,7 @@ export function evaluateInventory(
         verdicts[best.uid] = {
           uid: best.uid,
           kind: 'KEEP_SUPER_REBIRTH',
-          headline: meetsTier ? 'Keep \u2022 Super Rebirth' : `SRB \u2022 Up -> ${reqVarLabel}`,
+          headline: meetsTier ? 'Keep · Super Rebirth' : `Super Rebirth · Upgrade to ${reqVarLabel}`,
           detail: `Needed for Super Rebirth #${superRebirth.superRebirthRank + 1} (${reqVarLabel} ${reqRarity})`,
           targetVariant: superRebirth.requiredVariant,
           estimatedChips: chips,

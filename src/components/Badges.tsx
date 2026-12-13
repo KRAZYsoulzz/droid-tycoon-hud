@@ -10,27 +10,20 @@ import {
 import { RARITY_STYLES, VARIANT_STYLES } from '../data';
 import type { RarityId, SellVerdict, VariantId } from '../types/game';
 
+import gonkEmblemImg from '../assets/images/gonk_emblem_icon_1797089852819.jpg';
+
 /**
- * Crisp geometric Gonk-inspired brand emblem (pure inline SVG, razor sharp at every DPI).
+ * Studio-rendered brushed-steel & gold Gonk emblem.
  */
-export const BrandMark: React.FC<{ size?: number }> = ({ size = 22 }) => (
-  <svg
+export const BrandMark: React.FC<{ size?: number }> = ({ size = 24 }) => (
+  <img
+    src={gonkEmblemImg}
+    alt="Droid Tycoon"
     width={size}
     height={size}
-    viewBox="0 0 28 28"
-    fill="none"
-    xmlns="http://www.w3.org/2000/svg"
-    aria-hidden="true"
-    className="shrink-0"
-  >
-    <rect x="2" y="2" width="24" height="24" rx="6" fill="#161A23" stroke="rgba(245,158,11,0.45)" strokeWidth="1.25" />
-    <rect x="7" y="7" width="14" height="11" rx="2.5" fill="#F59E0B" />
-    <rect x="9.5" y="10.25" width="9" height="3" rx="1" fill="#090A0D" />
-    <circle cx="11.75" cy="11.75" r="0.9" fill="#FBBF24" />
-    <circle cx="16.25" cy="11.75" r="0.9" fill="#FBBF24" />
-    <rect x="9.5" y="19.5" width="3" height="2.75" rx="0.75" fill="#9CA3AF" />
-    <rect x="15.5" y="19.5" width="3" height="2.75" rx="0.75" fill="#9CA3AF" />
-  </svg>
+    style={{ width: size, height: size }}
+    className="shrink-0 rounded-md border border-amber-400/35 object-cover shadow-sm"
+  />
 );
 
 /**
@@ -38,36 +31,32 @@ export const BrandMark: React.FC<{ size?: number }> = ({ size = 22 }) => (
  */
 export const VariantBadge: React.FC<{ variant: VariantId; compact?: boolean; size?: 'sm' | 'md' }> = ({
   variant,
-  compact = false,
   size = 'sm',
 }) => {
   const st = VARIANT_STYLES[variant] ?? VARIANT_STYLES.BASE;
   return (
     <span
-      className={`inline-flex items-center gap-1.5 whitespace-nowrap font-semibold ${
+      className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded px-1.5 py-0.5 font-semibold border ${st.badgeBg} ${st.border} ${
         size === 'md' ? 'text-xs' : 'text-[11px]'
-      } ${st.text}`}
+      }`}
     >
       <span
-        className={`${size === 'md' ? 'h-2 w-2' : 'h-1.5 w-1.5'} shrink-0 rounded-[2px] ${st.swatch}`}
+        className={`${size === 'md' ? 'h-2 w-2' : 'h-1.5 w-1.5'} shrink-0 rounded-full ${st.swatch}`}
         aria-hidden="true"
       />
-      <span>{compact ? st.short : st.label}</span>
+      <span className={st.text}>{st.label}</span>
     </span>
   );
 };
 
 /**
- * Unboxed typographic rarity text (zero pill clutter).
+ * Unboxed color-coded typographic rarity text (never abbreviated).
  */
-export const RarityBadge: React.FC<{ rarity: RarityId; compact?: boolean }> = ({
-  rarity,
-  compact = false,
-}) => {
+export const RarityBadge: React.FC<{ rarity: RarityId; compact?: boolean }> = ({ rarity }) => {
   const st = RARITY_STYLES[rarity] ?? RARITY_STYLES.COMMON;
   return (
-    <span className={`whitespace-nowrap text-[11px] font-medium ${st.text}`}>
-      {compact ? st.label.slice(0, 4) : st.label}
+    <span className={`whitespace-nowrap text-[11px] font-semibold ${st.text}`}>
+      {st.label}
     </span>
   );
 };
