@@ -678,7 +678,7 @@ export class WgcLiveWatcher {
       ];
     } else {
       reqs = [
-        { name: 'hud_bottom_left', rx: 0.0, ry: 0.84, rw: 0.38, rh: 0.16, scale: 1.35, filter: 'none' },
+        { name: 'hud_bottom_left', rx: 0.0, ry: 0.70, rw: 0.38, rh: 0.28, scale: 1.5, filter: 'none' },
         { name: 'sandcrawler_feed', rx: 0.0, ry: 0.31, rw: 0.36, rh: 0.19, scale: 1.45, filter: 'none' },
       ];
     }
