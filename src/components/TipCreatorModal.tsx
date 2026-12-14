@@ -135,8 +135,9 @@ export const TipCreatorModal: React.FC<TipCreatorModalProps> = ({ onClose }) => 
         </div>
 
         <p className="relative mt-3 text-[12px] leading-relaxed text-slate-300">
-          Droid Tycoon HUD is 100% free with automatic updates. If it&apos;s saved your rebirth
-          droids or sped up your grind, tips are always appreciated!
+          This is a passion project and active work in progress, so there may be occasional bugs.
+          Feature requests are always welcome (though not guaranteed) — if it&apos;s saved your
+          rebirth droids or sped up your grind, tips are always appreciated!
         </p>
 
         {/* Payment Handles */}

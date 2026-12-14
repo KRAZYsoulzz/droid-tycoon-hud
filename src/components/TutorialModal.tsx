@@ -36,9 +36,9 @@ const SLIDES: SlideMeta[] = [
   {
     id: 'overlay',
     tag: '01 · FIRST-TIME SYNC',
-    title: 'Walk Your Base (~1s Per Card)',
+    title: "Open Each Droid's Info Panel (~1s)",
     subtitle:
-      'Your inventory starts completely empty. To sync your base, walk around and open each droid card for ~1 second — it logs automatically with zero typing. Leave cards open ~1s when logging or selling to ensure capture.',
+      "Your inventory starts completely empty. To sync your base, walk around and open each droid's Info Panel for ~1 second — it logs automatically with zero typing. Leave the Info Panel open ~1s when logging or selling to ensure capture.",
     icon: Radar,
     accent: 'from-sky-400/30 via-cyan-400/15 to-transparent',
   },
@@ -71,10 +71,10 @@ const SLIDES: SlideMeta[] = [
   },
   {
     id: 'ready',
-    tag: '05 · AUTO-UPDATES',
-    title: 'Always Up To Date & Ready',
+    tag: '05 · AUTO-UPDATES & WIP',
+    title: 'Passion Project & Work in Progress',
     subtitle:
-      'New game updates & bug fixes download automatically on launch. Playing on a different monitor or resolution? Hit Auto-Sync HUD in the Watcher tab.',
+      'This is a passion project and work in progress, so there may be occasional bugs. Feature requests are welcome (not guaranteed), and updates download automatically when released.',
     icon: Sparkles,
     accent: 'from-rose-400/25 via-sky-400/20 to-transparent',
   },
@@ -239,7 +239,7 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({ onClose, onOpenTip
                   ))}
                 </div>
                 <div className="mt-2.5 flex items-center justify-between rounded-xl border border-emerald-400/30 bg-emerald-500/10 px-2.5 py-1.5 text-[10.5px]">
-                  <span className="font-semibold text-emerald-200">Hold Droid Card ~1s</span>
+                  <span className="font-semibold text-emerald-200">Open Info Panel ~1s</span>
                   <span className="font-mono-tabular text-emerald-300 font-bold">Auto-Logs Live</span>
                 </div>
               </div>
@@ -304,7 +304,7 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({ onClose, onOpenTip
                 {[
                   { name: 'LUG-G', tier: 'Galactic', status: 'Ready', ok: true, c: 'text-fuchsia-300' },
                   { name: 'PZ', tier: 'Stellar', status: 'Ready', ok: true, c: 'text-amber-300' },
-                  { name: 'LNG-SHOT', tier: 'Kyber', status: '110K chips', ok: false, c: 'text-emerald-300' },
+                  { name: 'LNG-SHOT', have: 'Beskar', tier: 'Kyber', chips: '25K chips', ok: false, c: 'text-emerald-300' },
                 ].map((slot, idx) => (
                   <div
                     key={slot.name}
@@ -317,12 +317,31 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({ onClose, onOpenTip
                   >
                     <div className="flex items-center justify-between">
                       <span className="font-display text-[11px] font-bold text-white">{slot.name}</span>
-                      {slot.ok && <Check className="h-3.5 w-3.5 text-emerald-300" />}
+                      {slot.ok ? (
+                        <Check className="h-3.5 w-3.5 text-emerald-300" />
+                      ) : (
+                        <span className="text-[11px] font-bold text-sky-200">↑</span>
+                      )}
                     </div>
-                    <div className={`mt-1 text-[10px] font-semibold ${slot.c}`}>{slot.tier}</div>
-                    <div className="mt-0.5 font-mono-tabular text-[9.5px] text-slate-300">
-                      {slot.status}
-                    </div>
+                    {slot.ok ? (
+                      <div className="mt-1.5 flex items-center justify-between text-[10px]">
+                        <span className={`font-semibold ${slot.c}`}>{slot.tier}</span>
+                        <span className="font-semibold text-emerald-300">{slot.status}</span>
+                      </div>
+                    ) : (
+                      <div className="mt-1 space-y-0.5 text-[9.5px] leading-tight">
+                        <div>
+                          <span className="text-slate-300">Have </span>
+                          <span className="font-semibold text-slate-200">{slot.have}</span>
+                        </div>
+                        <div>
+                          <span className="text-sky-200/75">→ </span>
+                          <span className="text-slate-300">Need </span>
+                          <span className={`font-semibold ${slot.c}`}>{slot.tier}</span>
+                        </div>
+                        <div className="font-mono-tabular font-semibold text-sky-200">{slot.chips}</div>
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
