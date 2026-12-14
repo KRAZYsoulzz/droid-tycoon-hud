@@ -35,6 +35,24 @@ function getCycle(cycleId: CycleId): RebirthCycle {
   return GAME_DATA.cycles.find((c) => c.id === cycleId) ?? GAME_DATA.cycles[0];
 }
 
+const FUSION_COVERAGE: Map<string, string[]> = (() => {
+  const map = new Map<string, string[]>();
+  const addCovers = (fusionId: string, list: string[]) => {
+    const cur = map.get(fusionId) ?? [];
+    for (const id of list) {
+      if (!cur.includes(id)) cur.push(id);
+    }
+    map.set(fusionId, cur);
+  };
+  for (const [fusionId, ings] of Object.entries(GAME_DATA.fusionRecipes)) {
+    addCovers(fusionId, ings);
+  }
+  for (const [fusionId, covers] of Object.entries(GAME_DATA.fusionShortcuts)) {
+    addCovers(fusionId, covers);
+  }
+  return map;
+})();
+
 function getRemainingSteps(
   cycle: RebirthCycle,
   currentRebirth: number,
@@ -52,7 +70,7 @@ function getRemainingSteps(
 }
 
 /**
- * Checks whether any owned copy satisfies a rebirth requirement (including fusion shortcuts like RIV-3T -> RIC/IG/KX).
+ * Checks whether any owned copy satisfies a rebirth requirement (including all fusion droids covering their ingredients).
  */
 function findBestMatchForReq(
   inventory: OwnedDroid[],
@@ -69,16 +87,19 @@ function findBestMatchForReq(
   const directMet = direct.find((item) => variantRank(item.variant) >= reqRank);
   if (directMet) return { metBy: directMet };
 
-  // Shortcut matches (e.g. RIV-3T covers RIC, IG, KX)
-  for (const [fusionId, covers] of Object.entries(GAME_DATA.fusionShortcuts)) {
-    if (covers.includes(droidId)) {
-      const shortcutOwned = inventory
-        .filter((item) => item.droidId === fusionId)
-        .sort((a, b) => variantRank(b.variant) - variantRank(a.variant));
-      const met = shortcutOwned.find((item) => variantRank(item.variant) >= reqRank);
-      if (met) return { metBy: met, shortcutBy: fusionId };
+  // Fusion coverage matches across all fusion recipes (e.g. LOW-MO -> A-LT / LOADLIFTER, RIV-3T -> RIC / IG / KX)
+  let bestFusionMet: OwnedDroid | undefined;
+  for (const [fusionId, covers] of FUSION_COVERAGE.entries()) {
+    if (!covers.includes(droidId)) continue;
+    for (const item of inventory) {
+      if (item.droidId !== fusionId) continue;
+      if (variantRank(item.variant) < reqRank) continue;
+      if (!bestFusionMet || variantRank(item.variant) > variantRank(bestFusionMet.variant)) {
+        bestFusionMet = item;
+      }
     }
   }
+  if (bestFusionMet) return { metBy: bestFusionMet, shortcutBy: bestFusionMet.droidId };
 
   if (direct.length > 0) {
     return { upgradeCandidate: direct[0] };
@@ -247,15 +268,72 @@ export function evaluateInventory(
     byDroid.set(item.droidId, list);
   }
 
-  // Track which fusion shortcut droids are already protecting base droids
+  // Track which fusion droids already satisfy all future needs of a base droid,
+  // and protect fusion droids actively covering ingredient rebirth steps not covered directly
   const shortcutSatisfied = new Set<string>();
-  for (const [fusionId, covers] of Object.entries(GAME_DATA.fusionShortcuts)) {
-    const ownedFusion = (byDroid.get(fusionId) ?? []).sort((a, b) => variantRank(b.variant) - variantRank(a.variant))[0];
-    if (ownedFusion) {
-      for (const covered of covers) {
-        const need = directNeeds.get(covered);
-        if (need && variantRank(ownedFusion.variant) >= need.maxRank) {
-          shortcutSatisfied.add(covered);
+  const fusionCoverageNeeds = new Map<
+    string,
+    {
+      coveredDroids: string[];
+      firstRb: number;
+      maxTierRb: number;
+      maxTier: VariantId;
+      maxRank: number;
+      isCurrentRb: boolean;
+    }
+  >();
+
+  for (const [fusionId, covers] of FUSION_COVERAGE.entries()) {
+    const ownedFusion = (byDroid.get(fusionId) ?? []).sort(
+      (a, b) => variantRank(b.variant) - variantRank(a.variant)
+    )[0];
+    if (!ownedFusion) continue;
+
+    const fusionRank = variantRank(ownedFusion.variant);
+    for (const covered of covers) {
+      const need = directNeeds.get(covered);
+      if (!need) continue;
+      if (fusionRank >= need.maxRank) {
+        shortcutSatisfied.add(covered);
+      }
+
+      const bestDirectRank = (byDroid.get(covered) ?? []).reduce(
+        (best, item) => Math.max(best, variantRank(item.variant)),
+        0
+      );
+
+      for (const step of remainingSteps) {
+        for (const req of step.reqs) {
+          if (req.droid !== covered) continue;
+          const rRank = variantRank(req.tier);
+          if (fusionRank < rRank || bestDirectRank >= rRank) continue;
+
+          const existing = fusionCoverageNeeds.get(fusionId);
+          const isCur = step.to === currentRebirth + 1;
+          if (!existing) {
+            fusionCoverageNeeds.set(fusionId, {
+              coveredDroids: [covered],
+              firstRb: step.to,
+              maxTierRb: step.to,
+              maxTier: req.tier,
+              maxRank: rRank,
+              isCurrentRb: isCur,
+            });
+          } else {
+            if (!existing.coveredDroids.includes(covered)) {
+              existing.coveredDroids.push(covered);
+            }
+            if (step.to < existing.firstRb) existing.firstRb = step.to;
+            if (
+              rRank > existing.maxRank ||
+              (rRank === existing.maxRank && step.to > existing.maxTierRb)
+            ) {
+              existing.maxRank = rRank;
+              existing.maxTier = req.tier;
+              existing.maxTierRb = step.to;
+            }
+            if (isCur) existing.isCurrentRb = true;
+          }
         }
       }
     }
@@ -387,6 +465,24 @@ export function evaluateInventory(
           detail: `Meets ${VARIANT_STYLES[directNeed.maxTier].label} requirement through RB ${directNeed.maxTierRb}`,
           targetRb: directNeed.firstRb,
           targetVariant: directNeed.maxTier,
+          estimatedChips: chips,
+          estimatedCredits: credits,
+        };
+        continue;
+      }
+
+      // Priority 1b: Owned fusion droid actively covering an ingredient's rebirth steps
+      const cov = !directReserved ? fusionCoverageNeeds.get(droidId) : undefined;
+      if (cov) {
+        directReserved = true;
+        const coveredLabel = cov.coveredDroids.join(' / ');
+        verdicts[item.uid] = {
+          uid: item.uid,
+          kind: cov.isCurrentRb ? 'KEEP_CURRENT_RB' : 'KEEP_FUTURE_RB',
+          headline: `Covers ${coveredLabel} · RB ${cov.firstRb}`,
+          detail: `Satisfies ${coveredLabel} (${cov.firstRb === cov.maxTierRb ? `RB ${cov.firstRb}` : `RB ${cov.firstRb}–${cov.maxTierRb}`}) via fusion`,
+          targetRb: cov.firstRb,
+          targetVariant: cov.maxTier,
           estimatedChips: chips,
           estimatedCredits: credits,
         };
@@ -585,11 +681,18 @@ export interface DroidNeedTimeline {
   nextNeed: { tier: VariantId; rb: number } | null;
   maxNeed: { tier: VariantId; rb: number } | null;
   fusionNeed: { targetDroid: string; tier: VariantId; rb: number } | null;
+  coveredNeed?: {
+    droidIds: string[];
+    nextTier: VariantId;
+    nextRb: number;
+    maxTier: VariantId;
+    maxRb: number;
+  } | null;
 }
 
 /**
  * Returns the next upcoming rebirth need, the maximum required variant + rebirth,
- * and the nearest fusion-ingredient need for a single droid across remaining steps.
+ * the nearest fusion-ingredient need, and any covered ingredient requirements for a fusion droid.
  */
 export function getDroidNeedTimeline(
   droidId: string,
@@ -608,6 +711,8 @@ export function getDroidNeedTimeline(
   let nextNeed: { tier: VariantId; rb: number } | null = null;
   let maxNeed: { tier: VariantId; rb: number } | null = null;
   let fusionNeed: { targetDroid: string; tier: VariantId; rb: number } | null = null;
+  const covers = FUSION_COVERAGE.get(droidId);
+  let coveredNeed: DroidNeedTimeline['coveredNeed'] = null;
 
   for (const step of remainingSteps) {
     for (const req of step.reqs) {
@@ -624,6 +729,33 @@ export function getDroidNeedTimeline(
         }
       }
 
+      if (covers?.includes(req.droid)) {
+        if (!coveredNeed) {
+          coveredNeed = {
+            droidIds: [req.droid],
+            nextTier: req.tier,
+            nextRb: step.to,
+            maxTier: req.tier,
+            maxRb: step.to,
+          };
+        } else {
+          if (!coveredNeed.droidIds.includes(req.droid)) {
+            coveredNeed.droidIds.push(req.droid);
+          }
+          if (step.to < coveredNeed.nextRb) {
+            coveredNeed.nextRb = step.to;
+            coveredNeed.nextTier = req.tier;
+          }
+          if (
+            variantRank(req.tier) > variantRank(coveredNeed.maxTier) ||
+            (variantRank(req.tier) === variantRank(coveredNeed.maxTier) && step.to > coveredNeed.maxRb)
+          ) {
+            coveredNeed.maxTier = req.tier;
+            coveredNeed.maxRb = step.to;
+          }
+        }
+      }
+
       // Check if this droid is a fusion ingredient for req.droid
       const ings = GAME_DATA.fusionRecipes[req.droid];
       if (ings?.includes(droidId)) {
@@ -634,5 +766,5 @@ export function getDroidNeedTimeline(
     }
   }
 
-  return { nextNeed, maxNeed, fusionNeed };
+  return { nextNeed, maxNeed, fusionNeed, coveredNeed };
 }

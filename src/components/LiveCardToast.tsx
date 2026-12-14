@@ -20,8 +20,10 @@ export const LiveCardToast: React.FC<LiveCardToastProps> = ({
 }) => {
   const isSafe = verdict?.kind === 'SAFE_TO_SELL';
   const isFusion = verdict?.kind === 'KEEP_FUSION' || (!timeline.nextNeed && Boolean(timeline.fusionNeed));
-  const nextNeed = timeline.nextNeed;
-  const maxNeed = timeline.maxNeed;
+  const coveredNeed = timeline.coveredNeed;
+  const nextNeed = timeline.nextNeed ?? (coveredNeed ? { tier: coveredNeed.nextTier, rb: coveredNeed.nextRb } : null);
+  const maxNeed = timeline.maxNeed ?? (coveredNeed ? { tier: coveredNeed.maxTier, rb: coveredNeed.maxRb } : null);
+  const isCovering = !timeline.nextNeed && Boolean(coveredNeed);
   const hasDistinctMax =
     Boolean(nextNeed && maxNeed) &&
     (maxNeed!.rb !== nextNeed!.rb || maxNeed!.tier !== nextNeed!.tier);
@@ -84,7 +86,11 @@ export const LiveCardToast: React.FC<LiveCardToastProps> = ({
                 isFusion ? 'text-fuchsia-200' : 'text-amber-200'
               }`}
             >
-              {isFusion ? 'KEEP · FUSION INGREDIENT' : 'KEEP · NEEDED FOR REBIRTH'}
+              {isFusion
+                ? 'KEEP · FUSION INGREDIENT'
+                : isCovering && coveredNeed
+                ? `KEEP · COVERS ${coveredNeed.droidIds.join(' / ')}`
+                : 'KEEP · NEEDED FOR REBIRTH'}
             </span>
           </div>
 

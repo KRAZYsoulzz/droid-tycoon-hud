@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { GAME_DATA, formatChipCost, getUpgradeChipsNeeded } from '../../data';
-import { DEFAULT_ADVISOR_OPTIONS, evaluateInventory, getNextRebirthProgress, getUpcomingNeeds } from '../sellAdvisor';
+import {
+  DEFAULT_ADVISOR_OPTIONS,
+  evaluateInventory,
+  getDroidNeedTimeline,
+  getNextRebirthProgress,
+  getUpcomingNeeds,
+} from '../sellAdvisor';
 import type { OwnedDroid } from '../../types/game';
 
 function mkDroid(uid: string, droidId: string, variant: OwnedDroid['variant'], location: OwnedDroid['location'] = 'work'): OwnedDroid {
@@ -212,5 +218,52 @@ describe('sellAdvisor', () => {
     const slot = prog.slots.find((s) => s.droid === req.droid)!;
     expect(slot.status).toBe('UPGRADE_OWNED');
     expect(slot.upgradeChipsNeeded).toBe(expectedChips);
+  });
+
+  it('counts any fusion droid (e.g. LOW-MO -> LOADLIFTER) toward rebirth requirements and protects the covering fusion', () => {
+    const opts = { ...DEFAULT_ADVISOR_OPTIONS, lookaheadScope: 'target' as const, targetRebirth: 35 };
+    const inv = [
+      mkDroid('lowmo', 'LOW-MO', 'GALACTIC'),
+      mkDroid('lowmo_dup', 'LOW-MO', 'GOLD'),
+    ];
+
+    // On RBC3 at RB 24, RB 25 requires LOADLIFTER Default and RB 33 requires LOADLIFTER Galactic
+    const prog = getNextRebirthProgress(inv, 'RBC3', 24);
+    const loadSlot = prog.slots.find((s) => s.droid === 'LOADLIFTER')!;
+    expect(loadSlot.status).toBe('MET');
+    expect(loadSlot.fulfilledViaShortcut).toBe('LOW-MO');
+
+    const needs = getUpcomingNeeds(inv, 'RBC3', 24, 'target', 35);
+    const loadNeed = needs.find((n) => n.droidId === 'LOADLIFTER')!;
+    expect(loadNeed.status).toBe('READY');
+
+    const verdicts = evaluateInventory(inv, 'RBC3', 24, opts);
+    expect(verdicts['lowmo'].kind).toBe('KEEP_CURRENT_RB');
+    expect(verdicts['lowmo'].headline).toContain('LOADLIFTER');
+    expect(verdicts['lowmo_dup'].kind).toBe('SAFE_TO_SELL');
+
+    const timeline = getDroidNeedTimeline('LOW-MO', 'RBC3', 24, opts);
+    expect(timeline.coveredNeed).toEqual({
+      droidIds: ['LOADLIFTER'],
+      nextTier: 'BASE',
+      nextRb: 25,
+      maxTier: 'GALACTIC',
+      maxRb: 33,
+    });
+
+    // When LOW-MO is below RB 33's Galactic tier, RB 25 Default IS met, RB 33 Galactic is NOT met, and owned LOADLIFTER GALACTIC is protected
+    const partialInv = [
+      mkDroid('lowmo_gold', 'LOW-MO', 'GOLD'),
+      mkDroid('load_gal', 'LOADLIFTER', 'GALACTIC'),
+    ];
+    expect(getNextRebirthProgress(partialInv, 'RBC3', 24).slots.find((s) => s.droid === 'LOADLIFTER')?.status).toBe('MET');
+    const partialNeeds = getUpcomingNeeds(partialInv, 'RBC3', 24, 'target', 35);
+    expect(partialNeeds.find((n) => n.droidId === 'LOADLIFTER')?.status).toBe('READY');
+    expect(
+      getUpcomingNeeds([mkDroid('lowmo_gold', 'LOW-MO', 'GOLD')], 'RBC3', 24, 'target', 35).find(
+        (n) => n.droidId === 'LOADLIFTER'
+      )
+    ).toMatchObject({ status: 'MISSING', firstNeededRb: 33, nextRequiredVariant: 'GALACTIC' });
+    expect(evaluateInventory(partialInv, 'RBC3', 24, opts)['load_gal'].kind).not.toBe('SAFE_TO_SELL');
   });
 });
