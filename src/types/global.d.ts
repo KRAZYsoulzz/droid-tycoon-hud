@@ -89,7 +89,7 @@ export type ScannerPushEvent =
 export type CalibrationSummary = Record<string, string[]>;
 
 export interface UpdateStatusEvent {
-  state: 'idle' | 'checking' | 'available' | 'downloading' | 'downloaded' | 'up-to-date' | 'error' | 'dev';
+  state: 'idle' | 'checking' | 'available' | 'downloading' | 'downloaded' | 'up-to-date' | 'portable' | 'error' | 'dev';
   version?: string;
   progress?: number;
   message?: string;

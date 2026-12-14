@@ -206,6 +206,7 @@ export function useTrackerStore() {
             needsPresetMigrate && parsed.selectedMonitor === 0
               ? -1
               : (parsed.selectedMonitor ?? initial.selectedMonitor),
+          visitingMode: false,
           scannerPresetVersion: 8,
         };
       }
@@ -251,6 +252,7 @@ export function useTrackerStore() {
             needsPresetMigrate && parsed.selectedMonitor === 0
               ? -1
               : (parsed.selectedMonitor ?? prev.selectedMonitor),
+          visitingMode: false,
           scannerPresetVersion: 8,
         }));
       }

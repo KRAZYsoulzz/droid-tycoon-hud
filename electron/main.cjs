@@ -14,6 +14,19 @@ try {
 let mainWindow = null;
 let isClickThrough = false;
 let currentMode = 'hud'; // 'hud' | 'deck'
+
+// Prevent duplicate Electron instances from spawning duplicate OCR workers or racing on save files
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    if (!mainWindow.isVisible()) mainWindow.show();
+    mainWindow.focus();
+  });
+}
 let scannerProc = null;
 let scannerReqSeq = 1;
 const pendingScannerMap = new Map();
@@ -328,14 +341,43 @@ function prewarmScannerWorker() {
   }
 }
 
+function resolveInitialWindowBounds(savedBounds) {
+  const primary = screen.getPrimaryDisplay().workArea;
+  const rawW = typeof savedBounds?.hudWidth === 'number' && savedBounds.hudWidth >= 360 ? savedBounds.hudWidth : 412;
+  const rawH = typeof savedBounds?.hudHeight === 'number' && savedBounds.hudHeight >= 460 ? savedBounds.hudHeight : 700;
+  const width = Math.min(rawW, Math.max(360, primary.width - 16));
+  const height = Math.min(rawH, Math.max(460, primary.height - 16));
+
+  if (typeof savedBounds?.x === 'number' && typeof savedBounds?.y === 'number') {
+    const displays = screen.getAllDisplays();
+    // Require a meaningful draggable header area (>= 80x80) to intersect a connected display's workArea
+    const matching = displays.find((d) => {
+      const wa = d.workArea;
+      const overlapX = Math.min(savedBounds.x + width, wa.x + wa.width) - Math.max(savedBounds.x, wa.x);
+      const overlapY = Math.min(savedBounds.y + height, wa.y + wa.height) - Math.max(savedBounds.y, wa.y);
+      return overlapX >= 80 && overlapY >= 80;
+    });
+    if (matching) {
+      const wa = matching.workArea;
+      const clampedW = Math.min(rawW, Math.max(360, wa.width - 16));
+      const clampedH = Math.min(rawH, Math.max(460, wa.height - 16));
+      const clampedX = Math.max(wa.x, Math.min(wa.x + wa.width - clampedW, savedBounds.x));
+      const clampedY = Math.max(wa.y, Math.min(wa.y + wa.height - clampedH, savedBounds.y));
+      return { x: clampedX, y: clampedY, width: clampedW, height: clampedH };
+    }
+  }
+
+  return {
+    x: primary.x + Math.max(16, primary.width - width - 20),
+    y: primary.y + 24,
+    width,
+    height,
+  };
+}
+
 function createWindow() {
   const savedBounds = readJsonSafe(BOUNDS_FILE, null);
-  const display = screen.getPrimaryDisplay().workArea;
-
-  const width = savedBounds?.hudWidth || 412;
-  const height = savedBounds?.hudHeight || 700;
-  const x = typeof savedBounds?.x === 'number' ? savedBounds.x : Math.max(16, display.width - width - 20);
-  const y = typeof savedBounds?.y === 'number' ? savedBounds.y : 24;
+  const { x, y, width, height } = resolveInitialWindowBounds(savedBounds);
 
   const iconPath = path.join(__dirname, '..', 'build', 'icon.png');
   mainWindow = new BrowserWindow({
@@ -826,8 +868,20 @@ function sendUpdaterStatus(payload) {
   }
 }
 
+let manualUpdateCheckRequested = false;
+
+function isPortableBuild() {
+  if (!app.isPackaged) return false;
+  if (process.env.PORTABLE_EXECUTABLE_FILE || process.env.PORTABLE_EXECUTABLE_DIR) return true;
+  try {
+    return !fs.existsSync(path.join(process.resourcesPath, 'app-update.yml'));
+  } catch {
+    return false;
+  }
+}
+
 function setupAutoUpdater() {
-  if (!autoUpdater || !app.isPackaged || process.env.VITE_DEV_SERVER_URL) {
+  if (!autoUpdater || !app.isPackaged || process.env.VITE_DEV_SERVER_URL || isPortableBuild()) {
     return;
   }
   autoUpdater.autoDownload = true;
@@ -843,14 +897,22 @@ function setupAutoUpdater() {
     sendUpdaterStatus({ state: 'downloading', progress: Math.round(prog?.percent ?? 0) });
   });
   autoUpdater.on('update-downloaded', (info) => {
+    manualUpdateCheckRequested = false;
     sendUpdaterStatus({ state: 'downloaded', version: info?.version });
   });
   autoUpdater.on('update-not-available', (info) => {
+    manualUpdateCheckRequested = false;
     sendUpdaterStatus({ state: 'up-to-date', version: info?.version });
   });
   autoUpdater.on('error', (err) => {
     const msg = err?.message || String(err || 'Update check failed');
-    // Ignore benign private-repo 404 or missing portable app-update.yml unless user manually checks
+    const isManual = manualUpdateCheckRequested;
+    manualUpdateCheckRequested = false;
+    appendDiagLog('warn', 'updater', `Auto-updater error (manual=${isManual}): ${msg.slice(0, 220)}`);
+    if (!isManual) {
+      // Suppress noisy startup updater errors (e.g., offline, portable, or transient GitHub errors)
+      return;
+    }
     sendUpdaterStatus({ state: 'error', message: msg.slice(0, 180) });
   });
 }
@@ -860,13 +922,23 @@ ipcMain.handle('updater:check', async () => {
     sendUpdaterStatus({ state: 'dev', version: app.getVersion() });
     return { ok: true, version: app.getVersion() };
   }
+  if (isPortableBuild()) {
+    sendUpdaterStatus({
+      state: 'portable',
+      version: app.getVersion(),
+      message: `Portable build (v${app.getVersion()}) — check GitHub Releases for updates`,
+    });
+    return { ok: true, version: app.getVersion() };
+  }
   if (!autoUpdater) {
     return { ok: false, error: 'Updater module unavailable' };
   }
   try {
+    manualUpdateCheckRequested = true;
     const res = await autoUpdater.checkForUpdates();
     return { ok: true, version: res?.updateInfo?.version };
   } catch (err) {
+    manualUpdateCheckRequested = false;
     const msg = err?.message || 'Update check failed';
     sendUpdaterStatus({ state: 'error', message: msg.slice(0, 180) });
     return { ok: false, error: msg };
@@ -1142,24 +1214,27 @@ ipcMain.handle('scanner:ocr-paddle-file', async (_, filePath, maxWidth = 960) =>
   return sendPaddleCommand({ cmd: 'detect_file', filePath, maxWidth }, 10000);
 });
 
-app.whenReady().then(() => {
-  const displays = screen.getAllDisplays().map((d) => `${d.bounds.width}x${d.bounds.height}@${d.scaleFactor}x`);
-  appendDiagLog('info', 'runtime', `App ready v${app.getVersion()}`, {
-    platform: `${os.platform()} ${os.release()}`,
-    displays,
+if (gotSingleInstanceLock) {
+  app.whenReady().then(() => {
+    const displays = screen.getAllDisplays().map((d) => `${d.bounds.width}x${d.bounds.height}@${d.scaleFactor}x`);
+    appendDiagLog('info', 'runtime', `App ready v${app.getVersion()}`, {
+      platform: `${os.platform()} ${os.release()}`,
+      displays,
+      portable: isPortableBuild(),
+    });
+    createWindow();
+    registerShortcuts();
+    // Immediately pre-warm PowerShell + WinRT OcrEngine AND local PaddleOCR PP-OCRv4 ONNX worker!
+    prewarmScannerWorker();
+    ensurePaddleWorker();
+    setupAutoUpdater();
+    if (app.isPackaged && autoUpdater && !process.env.VITE_DEV_SERVER_URL && !isPortableBuild()) {
+      setTimeout(() => {
+        void autoUpdater.checkForUpdatesAndNotify().catch(() => {});
+      }, 3500);
+    }
   });
-  createWindow();
-  registerShortcuts();
-  // Immediately pre-warm PowerShell + WinRT OcrEngine AND local PaddleOCR PP-OCRv4 ONNX worker!
-  prewarmScannerWorker();
-  ensurePaddleWorker();
-  setupAutoUpdater();
-  if (app.isPackaged && autoUpdater && !process.env.VITE_DEV_SERVER_URL) {
-    setTimeout(() => {
-      void autoUpdater.checkForUpdatesAndNotify().catch(() => {});
-    }, 3500);
-  }
-});
+}
 
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();

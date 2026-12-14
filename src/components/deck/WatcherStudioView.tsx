@@ -68,7 +68,6 @@ interface WatcherStudioViewProps {
 export const WatcherStudioView: React.FC<WatcherStudioViewProps> = ({
   state,
   monitors,
-  hasGeminiKey,
   lastScanInfo,
   streamMetrics,
   calibrationSummary,
@@ -298,19 +297,9 @@ export const WatcherStudioView: React.FC<WatcherStudioViewProps> = ({
               label="Auto-sync Rebirth"
             />
             <ToggleSwitch
-              checked={state.visitingMode}
-              onChange={(v) => onSetScannerConfig({ visitingMode: v })}
-              label="Visiting Mode"
-            />
-            <ToggleSwitch
               checked={Boolean(state.hideFromCapture)}
               onChange={(v) => onSetScannerConfig({ hideFromCapture: v })}
               label="Hide HUD from Discord / Capture"
-            />
-            <ToggleSwitch
-              checked={state.geminiDecisionEnabled}
-              onChange={(v) => onSetScannerConfig({ geminiDecisionEnabled: v })}
-              label={hasGeminiKey ? 'Gemini fallback' : 'Gemini fallback (no key)'}
             />
           </div>
         </section>
@@ -589,6 +578,8 @@ export const WatcherStudioView: React.FC<WatcherStudioViewProps> = ({
                   ? `Up to date (v${updateStatus.version || '1.0.0'})`
                   : updateStatus.state === 'checking'
                   ? 'Checking GitHub Releases…'
+                  : updateStatus.state === 'portable'
+                  ? updateStatus.message || `Portable build (v${updateStatus.version || '1.0.0'})`
                   : updateStatus.state === 'dev'
                   ? `Dev build (v${updateStatus.version || '1.0.0'})`
                   : updateStatus.message || 'Update check failed'}
