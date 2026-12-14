@@ -423,14 +423,14 @@ ipcMain.handle('window:set-mode', (_, mode) => {
   const prevMode = currentMode;
   currentMode = mode === 'deck' ? 'deck' : 'hud';
   const savedBounds = readJsonSafe(BOUNDS_FILE, {});
-  const display = screen.getPrimaryDisplay().workArea;
+  const display = screen.getDisplayMatching(mainWindow.getBounds()).workArea;
 
   if (currentMode === 'deck') {
     if (prevMode === 'hud') {
       lastHudPos = mainWindow.getPosition();
     }
-    const w = savedBounds?.deckWidth || 1220;
-    const h = savedBounds?.deckHeight || 780;
+    const w = Math.min(savedBounds?.deckWidth || 1220, Math.max(800, display.width - 24));
+    const h = Math.min(savedBounds?.deckHeight || 780, Math.max(540, display.height - 24));
     const x = Math.max(display.x + 12, Math.min(display.x + display.width - w - 12, mainWindow.getPosition()[0]));
     const y = Math.max(display.y + 12, Math.min(display.y + display.height - h - 12, mainWindow.getPosition()[1]));
     mainWindow.setBounds({ x, y, width: w, height: h }, false);
@@ -443,7 +443,10 @@ ipcMain.handle('window:set-mode', (_, mode) => {
     const w = savedBounds?.hudWidth || 412;
     const h = savedBounds?.hudHeight || 700;
     const curPos = lastHudPos || mainWindow.getPosition();
-    mainWindow.setBounds({ x: curPos[0], y: curPos[1], width: w, height: h }, false);
+    const hudDisplay = screen.getDisplayMatching({ x: curPos[0], y: curPos[1], width: w, height: h }).workArea;
+    const clampedX = Math.max(hudDisplay.x, Math.min(hudDisplay.x + hudDisplay.width - w, curPos[0]));
+    const clampedY = Math.max(hudDisplay.y, Math.min(hudDisplay.y + hudDisplay.height - h, curPos[1]));
+    mainWindow.setBounds({ x: clampedX, y: clampedY, width: w, height: h }, false);
   }
   mainWindow.setMenuBarVisibility(false);
 });

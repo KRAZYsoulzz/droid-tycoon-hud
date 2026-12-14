@@ -9,7 +9,6 @@ import {
   Plus,
   RotateCcw,
   Search,
-  Sparkles,
   Trash2,
 } from 'lucide-react';
 import {
@@ -114,17 +113,6 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
     return sorted[0];
   }, [state.inventory]);
 
-  const superRbRankMet = state.currentRebirth >= state.superRebirth.requiredRebirthRank;
-  const superRbDroidMet = useMemo(() => {
-    if (!state.superRebirth.requiredVariant || !state.superRebirth.requiredRarity) return false;
-    const reqRank = VARIANT_RANK[state.superRebirth.requiredVariant] ?? 1;
-    return state.inventory.some(
-      (item) =>
-        GAME_DATA.droids[item.droidId]?.rarity === state.superRebirth.requiredRarity &&
-        (VARIANT_RANK[item.variant] ?? 1) >= reqRank
-    );
-  }, [state.inventory, state.superRebirth.requiredRarity, state.superRebirth.requiredVariant]);
-
   const quickMatchDroids = useMemo(() => {
     const q = quickQuery.trim().toUpperCase();
     if (!q) return ALL_DROIDS;
@@ -214,7 +202,7 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
                   )}
                 </div>
 
-                {nextRb.slots.length > 0 && nextRb.metCount === nextRb.slots.length ? (
+                {nextRb.slots.length > 0 && nextRb.metCount === nextRb.slots.length && (
                   <button
                     type="button"
                     onClick={() => onCompleteRebirth(nextRb.step!.to)}
@@ -223,25 +211,6 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
                     <Check className="h-3.5 w-3.5" />
                     Complete Rebirth {nextRb.step.to}
                   </button>
-                ) : (
-                  <div className="flex items-center gap-2 text-xs text-slate-400 whitespace-nowrap">
-                    <Sparkles className="h-3.5 w-3.5 text-violet-300" />
-                    <span>SRB {state.superRebirth.superRebirthRank + 1}:</span>
-                    <span className={`font-mono-tabular font-semibold ${superRbRankMet ? 'text-emerald-300' : 'text-slate-200'}`}>
-                      RB {state.currentRebirth}/{state.superRebirth.requiredRebirthRank}
-                    </span>
-                    {state.superRebirth.requiredVariant && state.superRebirth.requiredRarity && (
-                      <span className="inline-flex items-center gap-1 font-semibold">
-                        <span>·</span>
-                        <span className={superRbDroidMet ? 'text-emerald-300' : VARIANT_STYLES[state.superRebirth.requiredVariant].text}>
-                          {VARIANT_STYLES[state.superRebirth.requiredVariant].label}
-                        </span>
-                        <span className={superRbDroidMet ? 'text-emerald-300' : RARITY_STYLES[state.superRebirth.requiredRarity].text}>
-                          {RARITY_STYLES[state.superRebirth.requiredRarity].label}
-                        </span>
-                      </span>
-                    )}
-                  </div>
                 )}
               </div>
 
@@ -345,7 +314,7 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
                   Path Complete · RB 50 Reached
                 </h2>
                 <p className="mt-0.5 text-xs text-slate-400">
-                  All 50 steps on {state.cycleId} are done. Ready for Super Rebirth!
+                  All 50 steps on {state.cycleId} are complete!
                 </p>
               </div>
             </div>
@@ -1026,17 +995,6 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
                     +
                   </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    onUpdateAdvisorOptions({
-                      targetRebirth: state.superRebirth.requiredRebirthRank,
-                    })
-                  }
-                  className="rounded-lg border border-violet-300/35 bg-violet-400/15 px-2 py-1 text-[11px] font-semibold text-violet-200 hover:bg-violet-400/25 whitespace-nowrap"
-                >
-                  Sync SRB
-                </button>
               </div>
             </div>
           )}

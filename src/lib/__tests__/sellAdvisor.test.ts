@@ -85,7 +85,7 @@ describe('sellAdvisor', () => {
     }
   });
 
-  it('protects an otherwise excess RAINBOW LEGENDARY droid for Super Rebirth without double-protecting duplicates', () => {
+  it('does not block selling excess RAINBOW LEGENDARY droids for Super Rebirth since Super Rebirth wipes all droids', () => {
     // Pick a LEGENDARY droid not needed on RBC6 after RB 45 (or check CB/similar)
     const legendaryNotNeeded = Object.values(GAME_DATA.droids).find(
       (d) =>

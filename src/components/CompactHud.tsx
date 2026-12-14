@@ -158,17 +158,6 @@ export const CompactHud: React.FC<CompactHudProps> = ({
   }, [quickQuery]);
 
   const latestAlert = state.alerts[0];
-  const superRbGoal = state.superRebirth;
-  const superRbRankMet = state.currentRebirth >= superRbGoal.requiredRebirthRank;
-  const superRbDroidMet = useMemo(() => {
-    if (!superRbGoal.requiredVariant || !superRbGoal.requiredRarity) return false;
-    const reqRank = VARIANT_RANK[superRbGoal.requiredVariant] ?? 1;
-    return state.inventory.some(
-      (item) =>
-        GAME_DATA.droids[item.droidId]?.rarity === superRbGoal.requiredRarity &&
-        (VARIANT_RANK[item.variant] ?? 1) >= reqRank
-    );
-  }, [state.inventory, superRbGoal.requiredRarity, superRbGoal.requiredVariant]);
 
   const missingNeedCount = useMemo(
     () => upcomingNeeds.filter((n) => n.status !== 'READY').length,
@@ -187,16 +176,10 @@ export const CompactHud: React.FC<CompactHudProps> = ({
   const latestIsSell = latestVerdict?.kind === 'SAFE_TO_SELL';
 
   const activeCycle = GAME_DATA.cycles.find((c) => c.id === state.cycleId);
-  const superVariantStyle = superRbGoal.requiredVariant
-    ? VARIANT_STYLES[superRbGoal.requiredVariant]
-    : null;
-  const superRarityStyle = superRbGoal.requiredRarity
-    ? RARITY_STYLES[superRbGoal.requiredRarity]
-    : null;
 
   return (
     <div
-      className="flex h-full w-full flex-col overflow-hidden rounded-[22px] border border-white/[0.15] bg-[#090e15] text-slate-100 shadow-2xl"
+      className="glass-shell-solid flex h-full w-full flex-col overflow-hidden rounded-[22px] border border-white/[0.15] text-slate-100"
       style={{ opacity: state.overlayOpacity }}
     >
       {/* Top Frosted Glass Header + 4-Tile Telemetry */}
@@ -573,34 +556,11 @@ export const CompactHud: React.FC<CompactHudProps> = ({
               })}
             </div>
 
-            {/* Super Rebirth + Protection Scope */}
+            {/* Sell Guard Protection Scope */}
             <div className="flex items-center justify-between gap-2 pt-0.5 text-[11px]">
-              <div className="flex items-center gap-1.5 min-w-0 truncate text-slate-400">
-                <span className="font-semibold text-violet-300 whitespace-nowrap">
-                  Super RB {superRbGoal.superRebirthRank + 1}
-                </span>
-                <span className="text-white/20" aria-hidden="true">·</span>
-                <span className={`font-mono-tabular font-semibold ${superRbRankMet ? 'text-emerald-300' : 'text-slate-200'}`}>
-                  {state.currentRebirth}/{superRbGoal.requiredRebirthRank}
-                </span>
-                {superVariantStyle && superRarityStyle && (
-                  <>
-                    <span className="text-white/20" aria-hidden="true">·</span>
-                    <span className="inline-flex items-center gap-1 truncate font-semibold">
-                      {superRbDroidMet ? (
-                        <span className="text-emerald-300">
-                          {superVariantStyle.label} {superRarityStyle.label}
-                        </span>
-                      ) : (
-                        <>
-                          <span className={superVariantStyle.text}>{superVariantStyle.label}</span>
-                          <span className={superRarityStyle.text}>{superRarityStyle.label}</span>
-                        </>
-                      )}
-                    </span>
-                  </>
-                )}
-              </div>
+              <span className="text-[10.5px] font-medium text-slate-400">
+                Sell Guard
+              </span>
 
               <div className="flex items-center gap-1 shrink-0">
                 <button

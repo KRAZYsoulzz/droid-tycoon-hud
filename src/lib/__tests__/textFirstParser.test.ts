@@ -412,7 +412,8 @@ describe('Text-First PaddleOCR ONNX Parser & PS5 Controller Triggers', () => {
     expect(desktopInitial.telemetry.creditsText).toBe('—');
 
     const webPreviewInitial = createInitialState(false);
-    expect(webPreviewInitial.inventory.length).toBe(12);
+    expect(webPreviewInitial.inventory.length).toBe(0);
+    expect(Object.keys(webPreviewInitial.droidex).length).toBe(0);
 
     const realDroid = {
       uid: 'real-1',
