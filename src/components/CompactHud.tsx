@@ -326,12 +326,12 @@ export const CompactHud: React.FC<CompactHudProps> = ({
           ].map((m) => (
             <div
               key={m.label}
-              className={`${m.tileClass} rounded-xl px-2.5 py-2`}
+              className={`${m.tileClass} rounded-xl px-2 py-1.5`}
             >
               <div className={`text-[10px] font-medium ${m.labelClass}`}>
                 {m.label}
               </div>
-              <div className={`font-mono-tabular mt-0.5 truncate text-[13px] font-bold ${m.valClass}`}>
+              <div className={`font-mono-tabular mt-0.5 truncate text-[11.5px] font-bold ${m.valClass}`}>
                 {m.val}
               </div>
             </div>
