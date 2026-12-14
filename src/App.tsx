@@ -16,7 +16,7 @@ import {
   type SellMachineState,
 } from './lib/sellStateMachine';
 import { WgcLiveWatcher } from './lib/wgcWatcher';
-import { parseTextFirstFrame } from './lib/textFirstParser';
+import { getHudRebirthRequiredFrames, parseTextFirstFrame } from './lib/textFirstParser';
 import {
   diagLogger,
   formatDiagnosticSummaryText,
@@ -840,31 +840,32 @@ export function App() {
         }
       }
 
-      // Debounced HUD rebirth sync: 2 consecutive frames for initial sync / normal +/-2 rebirth / SRB reset,
-      // 3 consecutive identical frames for larger jumps (blocks single-frame OCR spikes like 39 -> 48)
-      if (typeof parsed.hud.rebirthLevel === 'number') {
+      // Debounced HUD rebirth sync: blocks bright-sand digit truncation drops (e.g. 20 -> 2)
+      // and low-RB glitches while still holding >= 1B Credits.
+      if (state.autoSyncRebirthScreen && typeof parsed.hud.rebirthLevel === 'number') {
         const detectedRb = parsed.hud.rebirthLevel;
-        const smallOrInitialJump =
-          state.currentRebirth === 0 ||
-          Math.abs(detectedRb - state.currentRebirth) <= 2 ||
-          detectedRb <= 1;
-        const requiredFrames = smallOrInitialJump ? 2 : 3;
         if (isManual) {
-          pendingHudRbRef.current = { value: detectedRb, count: requiredFrames };
+          pendingHudRbRef.current = { value: detectedRb, count: 2 };
           if (detectedRb !== state.currentRebirth) {
             setCurrentRebirth(detectedRb);
           }
-        } else if (pendingHudRbRef.current?.value === detectedRb) {
-          pendingHudRbRef.current.count += 1;
-          if (pendingHudRbRef.current.count >= requiredFrames && detectedRb !== state.currentRebirth) {
-            setCurrentRebirth(detectedRb);
-            pushDetection({
-              type: 'hud',
-              summary: `HUD Rebirth Sync: RB ${detectedRb}`,
-            });
-          }
         } else {
-          pendingHudRbRef.current = { value: detectedRb, count: 1 };
+          const creditsVal = parseCompactNumber(parsed.hud.creditsText ?? state.telemetry.creditsText);
+          const requiredFrames = getHudRebirthRequiredFrames(state.currentRebirth, detectedRb, creditsVal);
+          if (requiredFrames === null) {
+            pendingHudRbRef.current = null;
+          } else if (pendingHudRbRef.current?.value === detectedRb) {
+            pendingHudRbRef.current.count += 1;
+            if (pendingHudRbRef.current.count >= requiredFrames && detectedRb !== state.currentRebirth) {
+              setCurrentRebirth(detectedRb);
+              pushDetection({
+                type: 'hud',
+                summary: `HUD Rebirth Sync: RB ${detectedRb}`,
+              });
+            }
+          } else {
+            pendingHudRbRef.current = { value: detectedRb, count: 1 };
+          }
         }
       }
 

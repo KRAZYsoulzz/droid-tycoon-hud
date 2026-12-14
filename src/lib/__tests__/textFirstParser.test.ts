@@ -3,7 +3,9 @@ import path from 'node:path';
 import sharp from 'sharp';
 import Ocr from '@gutenye/ocr-node';
 import { describe, expect, it } from 'vitest';
+import { parseScannerFrame } from '../ocrParser';
 import {
+  getHudRebirthRequiredFrames,
   hudUpdateToRois,
   parseHudCropFromTextBoxes,
   parseTextFirstFrame,
@@ -369,6 +371,59 @@ describe('Text-First PaddleOCR ONNX Parser & PS5 Controller Triggers', () => {
       expect(rois.hud_row_top).toEqual(['74.02K 895']);
       expect(rois.hud_row_bot).toEqual(['27 21']);
     }
+
+    // Lone bottom-row Kyber (at RB 0 or missed RB OCR) stays Kyber through hudUpdateToRois -> parseScannerFrame
+    const loneKyberHud = parseHudCropFromTextBoxes(
+      [
+        box(28, 100, 170, 144, '2.06T'),
+        box(190, 102, 270, 120, '14.83K'),
+        box(290, 102, 355, 120, '2.02K'),
+        box(290, 126, 345, 144, '20'),
+      ],
+      512,
+      220
+    );
+    expect(loneKyberHud.kyberCrystalsText).toBe('20');
+    expect(loneKyberHud.rebirthLevel).toBeUndefined();
+    const loneKyberRois = hudUpdateToRois(loneKyberHud);
+    expect(loneKyberRois.hud_row_bot).toBeUndefined();
+    expect(loneKyberRois.hud_kyber).toEqual(['20']);
+    const parsedLone = parseScannerFrame({ ok: true, screenKind: 'hud', rois: loneKyberRois });
+    expect(parsedLone.hud.kyberCrystalsText).toBe('20');
+    expect(parsedLone.hud.rebirthLevel).toBeUndefined();
+  });
+
+  it('strips circular RB icon prefixes (C20/C20620/G20/69) and blocks downward truncation glitches', () => {
+    const cases: Array<{ bot: string; rb: number; ky: string }> = [
+      { bot: 'C20 20', rb: 20, ky: '20' },
+      { bot: 'C20620', rb: 20, ky: '20' },
+      { bot: 'G20 20', rb: 20, ky: '20' },
+      { bot: 'C2O 20', rb: 20, ky: '20' },
+      { bot: 'O9 18', rb: 9, ky: '18' },
+      { bot: '620 20', rb: 20, ky: '20' },
+      { bot: '69 18', rb: 9, ky: '18' },
+    ];
+    for (const c of cases) {
+      const hud = parseHudCropFromTextBoxes(
+        [
+          box(30, 80, 420, 115, '10.85T 15.07K 2.02K'),
+          box(180, 125, 360, 155, c.bot),
+        ],
+        840,
+        280
+      );
+      expect(hud.rebirthLevel, `bot="${c.bot}" rb`).toBe(c.rb);
+      expect(hud.kyberCrystalsText, `bot="${c.bot}" ky`).toBe(c.ky);
+      const parsed = parseScannerFrame({ ok: true, screenKind: 'hud', rois: hudUpdateToRois(hud) });
+      expect(parsed.hud.rebirthLevel).toBe(c.rb);
+      expect(parsed.hud.kyberCrystalsText).toBe(c.ky);
+    }
+
+    expect(getHudRebirthRequiredFrames(20, 2, 10.85e12)).toBeNull();
+    expect(getHudRebirthRequiredFrames(20, 4, 10.85e12)).toBeNull();
+    expect(getHudRebirthRequiredFrames(2, 20, 10.85e12)).toBe(3);
+    expect(getHudRebirthRequiredFrames(19, 20, 2.06e12)).toBe(2);
+    expect(getHudRebirthRequiredFrames(40, 1, 50_000)).toBe(5);
   });
 
   it('detects center-screen modal luma jump and stabilizes perceptual hash when static', () => {

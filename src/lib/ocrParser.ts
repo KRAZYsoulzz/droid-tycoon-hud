@@ -1154,8 +1154,8 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
         if (firstRb >= 1 && firstRb <= 50) rb = firstRb;
         ky = rowBotTokens[rowBotTokens.length - 1];
       } else if (rowBotTokens.length === 1) {
-        const onlyNum = Number(rowBotTokens[0]);
-        if (onlyNum >= 1 && onlyNum <= 50) rb = onlyNum;
+        // A lone bottom-row token is Kyber (RB icon is hidden at RB 0 or missed OCR) — never set rb from it
+        ky = rowBotTokens[0];
       }
       return { c, ch, nv, ky, rb };
     };

@@ -442,6 +442,42 @@ export function parseTextFirstFrame(
   };
 }
 
+export function parseHudRebirthToken(rawRb: string): number | null {
+  const trimmed = rawRb.trim();
+  const directMatch = trimmed.match(/^(\d{1,2})$/);
+  if (directMatch) {
+    const val = Number(directMatch[1]);
+    if (val >= 1 && val <= 50) return val;
+  }
+  const prefixed2 = trimmed.match(/^[035689]([1-4]\d|50)$/);
+  if (prefixed2) return Number(prefixed2[1]);
+  const prefixed1 = trimmed.match(/^[6789]([1-9])$/);
+  if (prefixed1) return Number(prefixed1[1]);
+  return null;
+}
+
+export function getHudRebirthRequiredFrames(
+  currentRebirth: number,
+  detectedRb: number,
+  creditsValue: number | null
+): number | null {
+  if (!Number.isFinite(detectedRb) || detectedRb < 1 || detectedRb > 50) return null;
+  if (detectedRb === currentRebirth) return 1;
+  if (currentRebirth === 0) return 2;
+  if (detectedRb > currentRebirth) {
+    return detectedRb - currentRebirth <= 2 ? 2 : 3;
+  }
+  // Reject single-digit truncation of a 2-digit RB (e.g. "20" -> "2" on bright tan sand)
+  if (currentRebirth >= 10 && detectedRb < 10 && Math.floor(currentRebirth / 10) === detectedRb) {
+    return null;
+  }
+  // Reject dropping to low RB (1..9) while still holding >= 1B Credits (impossible after Super Rebirth)
+  if (detectedRb <= 9 && creditsValue !== null && creditsValue >= 1_000_000_000) {
+    return null;
+  }
+  return 5;
+}
+
 /**
  * Scale-independent spatial parser for a bottom-left HUD crop scanned by PaddleOCR!
  * Works at ANY Fortnite HUD scale (50%–125%) without needing Auto-Sync calibration:
@@ -483,7 +519,11 @@ export function parseHudCropFromTextBoxes(
         .replace(/\b\d+(?:\.\d+)?x\b/gi, ' ')
         .replace(/\b\d{1,2}:\d{2}\b/g, ' ')
         .replace(/\b\d+\s*\/\s*\d+\b/g, ' ')
-        // Split PaddleOCR merged "RB + Kyber crystal icon + Kyber" (e.g. "40646" -> "40 46")
+        // Normalize zero misread as O/Q in two-digit RB counts (e.g. "2O 20", "C2O 20" -> "20 20")
+        .replace(/(^|\s)([CGOQSDUceoq@©]?)([1-5])[OQ](?=\s|$|[01689]\d{1,3}\b)/g, '$1$2$30')
+        // Strip green circular Rebirth arrow icon misread as a leading letter/symbol (e.g. "C20 20" -> "20 20", "C20620" -> "20620")
+        .replace(/(^|\s)[CGOQSDUceoq@©]([1-4]\d|50|[1-9])(?=\s|$|[01689]\d{1,3}\b)/g, '$1$2')
+        // Split PaddleOCR merged "RB + Kyber crystal icon + Kyber" (e.g. "40646" -> "40 46", "20620" -> "20 20")
         .replace(/\b([1-4]\d|50)[01689](\d{1,3})\b/g, '$1 $2')
         .replace(/\s+/g, ' ')
         .trim();
@@ -546,12 +586,8 @@ export function parseHudCropFromTextBoxes(
     // Only assign rebirthLevel when BOTH Rebirth and Kyber (2+ tokens) are present on the bottom row.
     // At RB 0, the game hides the green Rebirth icon so only Kyber is shown — never mistake Kyber (e.g. 20) for RB 20!
     if (botTokens.length >= 2) {
-      const rawRb = botTokens[0];
-      const rbDirect = rawRb.match(/^(\d{1,2})$/);
-      // Handle green circular Rebirth arrow icon misread as a leading digit (e.g. "540" -> RB 40)
-      const rbIconPrefixed = !rbDirect ? rawRb.match(/^[035689](\d{2})$/) : null;
-      const rbVal = rbDirect ? Number(rbDirect[1]) : rbIconPrefixed ? Number(rbIconPrefixed[1]) : NaN;
-      if (Number.isFinite(rbVal) && rbVal >= 1 && rbVal <= 50) hud.rebirthLevel = rbVal;
+      const rbVal = parseHudRebirthToken(botTokens[0]);
+      if (rbVal !== null) hud.rebirthLevel = rbVal;
       hud.kyberCrystalsText = botTokens[1];
     } else if (botTokens.length === 1) {
       hud.kyberCrystalsText = botTokens[0];
@@ -618,11 +654,8 @@ export function parseHudCropFromTextBoxes(
   // Only assign rebirthLevel when BOTH Rebirth and Kyber (2+ tokens) are present on the bottom row.
   // At RB 0, the game hides the green Rebirth icon so only Kyber is shown — never mistake Kyber for RB!
   if (botTokens.length >= 2) {
-    const rawRb = botTokens[0];
-    const rbDirect = rawRb.match(/^(\d{1,2})$/);
-    const rbIconPrefixed = !rbDirect ? rawRb.match(/^[035689](\d{2})$/) : null;
-    const rbVal = rbDirect ? Number(rbDirect[1]) : rbIconPrefixed ? Number(rbIconPrefixed[1]) : NaN;
-    if (Number.isFinite(rbVal) && rbVal >= 1 && rbVal <= 50) hud.rebirthLevel = rbVal;
+    const rbVal = parseHudRebirthToken(botTokens[0]);
+    if (rbVal !== null) hud.rebirthLevel = rbVal;
     hud.kyberCrystalsText = botTokens[1];
   } else if (botTokens.length === 1) {
     hud.kyberCrystalsText = botTokens[0];
@@ -645,12 +678,15 @@ export function hudUpdateToRois(hud: ParsedHudUpdate): Record<string, string[]> 
   if (topTokens.length > 0) {
     rois.hud_row_top = [topTokens.join(' ')];
   }
-  const botTokens = [
-    typeof hud.rebirthLevel === 'number' ? String(hud.rebirthLevel) : undefined,
-    hud.kyberCrystalsText,
-  ].filter((v): v is string => Boolean(v));
-  if (botTokens.length > 0) {
-    rois.hud_row_bot = [botTokens.join(' ')];
+  if (typeof hud.rebirthLevel === 'number' && hud.kyberCrystalsText) {
+    rois.hud_row_bot = [`${hud.rebirthLevel} ${hud.kyberCrystalsText}`];
+  } else {
+    if (typeof hud.rebirthLevel === 'number') {
+      rois.hud_rebirth = [`RANK ${hud.rebirthLevel}`];
+    }
+    if (hud.kyberCrystalsText) {
+      rois.hud_kyber = [hud.kyberCrystalsText];
+    }
   }
   if (hud.companions.length > 0) {
     rois.hud_bottom_left = [...hud.companions];

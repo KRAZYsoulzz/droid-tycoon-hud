@@ -684,6 +684,20 @@ describe('ocrParser', () => {
     expect(res.hud.rebirthLevel).toBe(28);
     expect(res.hud.kyberCrystalsText).toBe('57');
   });
+
+  it('treats a lone bottom-row HUD token as Kyber and never overwrites rebirthLevel', () => {
+    const res = parseScannerFrame({
+      ok: true,
+      screenKind: 'hud',
+      rois: {
+        hud_credits: ['2.06T'],
+        hud_row_top: ['14.83K', '2.02K'],
+        hud_row_bot: ['20'],
+      },
+    });
+    expect(res.hud.kyberCrystalsText).toBe('20');
+    expect(res.hud.rebirthLevel).toBeUndefined();
+  });
 });
 
 
