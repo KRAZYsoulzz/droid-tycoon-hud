@@ -24,6 +24,8 @@ import type { CalibratedTemplate } from './roiMatcher';
 import { recordDiag, type LiveProbeSnapshot } from './diagnostics';
 import {
   hudUpdateToRois,
+  isolateHudTextRgba,
+  mergeHudUpdates,
   parseHudCropFromTextBoxes,
   parseTextFirstFrame,
   type OcrTextBox,
@@ -218,6 +220,8 @@ export class WgcLiveWatcher {
   private lastPaddleCenterHash = '';
   private lastPaddleHudAtMs = 0;
   private lastPaddleHudHash = '';
+  private lastSeenRebirthLevel = 0;
+  private lastHudRetryEmptyAtMs = 0;
   private paddleTriggerAtMs = 0;
   private paddleForceNext = false;
   private paddleCardRetryAtMs = 0;
@@ -998,6 +1002,8 @@ export class WgcLiveWatcher {
     this.queuedOcrPayload = null;
     this.resolvedCardHash = null;
     this.cardNeedsDeepRetry = false;
+    this.lastSeenRebirthLevel = 0;
+    this.lastHudRetryEmptyAtMs = 0;
     void window.droidHud?.stopInputHooks?.();
   }
 
@@ -1569,11 +1575,27 @@ export class WgcLiveWatcher {
           : { companions: [] };
       let rois = hudUpdateToRois(hud);
 
-      // Automatic high-contrast retry when sand/glare washes out top currency digits
-      if (Object.keys(rois).length === 0 || (!hud.creditsText && !hud.upgradeChipsText)) {
-        const pass2 = this.capturePaddleCropRgba(video, sx, sy, sw, sh, 840, true);
+      if (typeof hud.rebirthLevel === 'number' && hud.rebirthLevel > 0) {
+        this.lastSeenRebirthLevel = hud.rebirthLevel;
+      }
+
+      // Retry at 1080px with white + neon-green color isolation when glare/sand/walls hide any HUD metric
+      const missingCurrency =
+        !hud.creditsText ||
+        !hud.upgradeChipsText ||
+        !hud.novaCrystalsText ||
+        !hud.kyberCrystalsText;
+      const missingRebirth = hud.rebirthLevel === undefined && this.lastSeenRebirthLevel > 0;
+      const nowMs = performance.now();
+      const shouldRetry =
+        Object.keys(rois).length === 0 ||
+        ((missingCurrency || missingRebirth) && nowMs - this.lastHudRetryEmptyAtMs >= 1500);
+
+      if (shouldRetry) {
+        const pass2 = this.capturePaddleCropRgba(video, sx, sy, sw, sh, 1080, false);
+        const isoBytes = isolateHudTextRgba(pass2.rgbaBytes);
         const res2 = await bridge.ocrPaddleRaw({
-          rgbaBytes: pass2.rgbaBytes,
+          rgbaBytes: isoBytes,
           width: pass2.width,
           height: pass2.height,
         });
@@ -1584,12 +1606,25 @@ export class WgcLiveWatcher {
             res2.resizedImageWidth || pass2.width,
             res2.resizedImageHeight || pass2.height
           );
-          const rois2 = hudUpdateToRois(hud2);
-          if (Object.keys(rois2).length > Object.keys(rois).length) {
-            res = res2;
-            hud = hud2;
-            rois = rois2;
+          const merged = mergeHudUpdates(hud, hud2);
+          const gainedField =
+            Boolean(merged.creditsText && !hud.creditsText) ||
+            Boolean(merged.upgradeChipsText && !hud.upgradeChipsText) ||
+            Boolean(merged.novaCrystalsText && !hud.novaCrystalsText) ||
+            Boolean(merged.kyberCrystalsText && !hud.kyberCrystalsText) ||
+            (typeof merged.rebirthLevel === 'number' && hud.rebirthLevel === undefined);
+          if (gainedField) {
+            if (!res?.ok) res = res2;
+            hud = merged;
+            rois = hudUpdateToRois(merged);
+            if (typeof hud.rebirthLevel === 'number' && hud.rebirthLevel > 0) {
+              this.lastSeenRebirthLevel = hud.rebirthLevel;
+            }
+          } else {
+            this.lastHudRetryEmptyAtMs = nowMs;
           }
+        } else {
+          this.lastHudRetryEmptyAtMs = nowMs;
         }
       }
 

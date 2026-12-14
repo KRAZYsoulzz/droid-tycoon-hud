@@ -478,6 +478,72 @@ export function getHudRebirthRequiredFrames(
   return 5;
 }
 
+export function isolateHudTextRgba(rgba: Uint8Array): Uint8Array {
+  const out = new Uint8Array(rgba.length);
+  const clamp01 = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : x);
+  for (let i = 0; i < rgba.length; i += 4) {
+    const r = rgba[i];
+    const g = rgba[i + 1];
+    const b = rgba[i + 2];
+    const maxC = r > g ? (r > b ? r : b) : g > b ? g : b;
+    const minC = r < g ? (r < b ? r : b) : g < b ? g : b;
+
+    const wLum = clamp01((minC - 172) / 50);
+    const wSat = clamp01((65 - (maxC - minC)) / 38);
+    const whiteScore = wLum * wSat;
+
+    const gLum = clamp01((g - 145) / 55);
+    const gDomR = clamp01((g - r - 18) / 32);
+    const gDomB = clamp01((g - b - 14) / 28);
+    const greenScore = gLum * gDomR * gDomB;
+
+    const score = whiteScore > greenScore ? whiteScore : greenScore;
+    const v = Math.round(255 * score);
+    out[i] = v;
+    out[i + 1] = v;
+    out[i + 2] = v;
+    out[i + 3] = 255;
+  }
+  return out;
+}
+
+export function mergeHudUpdates(
+  primary: ParsedHudUpdate,
+  fallback: ParsedHudUpdate
+): ParsedHudUpdate {
+  const companions = [...primary.companions];
+  for (const name of fallback.companions) {
+    if (!companions.includes(name)) companions.push(name);
+  }
+  return {
+    creditsText: primary.creditsText ?? fallback.creditsText,
+    upgradeChipsText: primary.upgradeChipsText ?? fallback.upgradeChipsText,
+    novaCrystalsText: primary.novaCrystalsText ?? fallback.novaCrystalsText,
+    kyberCrystalsText: primary.kyberCrystalsText ?? fallback.kyberCrystalsText,
+    rebirthLevel:
+      typeof primary.rebirthLevel === 'number' ? primary.rebirthLevel : fallback.rebirthLevel,
+    companions,
+  };
+}
+
+function assignBottomRowTokens(hud: ParsedHudUpdate, rawBotTokens: string[]): void {
+  const tokens =
+    rawBotTokens.length >= 3 && /^0+$/.test(rawBotTokens[0])
+      ? rawBotTokens.slice(1)
+      : rawBotTokens;
+  const cleanKyber = (tok: string) => tok.replace(/^0+(\d+)$/, '$1');
+
+  // Only assign rebirthLevel when BOTH Rebirth and Kyber (2+ tokens) are present on the bottom row.
+  // At RB 0, the game hides the green Rebirth icon so only Kyber is shown — never mistake Kyber for RB!
+  if (tokens.length >= 2) {
+    const rbVal = parseHudRebirthToken(tokens[0]);
+    if (rbVal !== null) hud.rebirthLevel = rbVal;
+    hud.kyberCrystalsText = cleanKyber(tokens[tokens.length - 1]);
+  } else if (tokens.length === 1) {
+    hud.kyberCrystalsText = cleanKyber(tokens[0]);
+  }
+}
+
 /**
  * Scale-independent spatial parser for a bottom-left HUD crop scanned by PaddleOCR!
  * Works at ANY Fortnite HUD scale (50%–125%) without needing Auto-Sync calibration:
@@ -523,6 +589,8 @@ export function parseHudCropFromTextBoxes(
         .replace(/(^|\s)([CGOQSDUceoq@©]?)([1-5])[OQ](?=\s|$|[01689]\d{1,3}\b)/g, '$1$2$30')
         // Strip green circular Rebirth arrow icon misread as a leading letter/symbol (e.g. "C20 20" -> "20 20", "C20620" -> "20620")
         .replace(/(^|\s)[CGOQSDUceoq@©]([1-4]\d|50|[1-9])(?=\s|$|[01689]\d{1,3}\b)/g, '$1$2')
+        // Split 6-digit icon-prefixed "RB-icon + RB + Kyber-icon + Kyber" (e.g. "340646", "540646" -> "40 46")
+        .replace(/\b[035689]([1-4]\d|50)[01689](\d{1,3})\b/g, '$1 $2')
         // Split PaddleOCR merged "RB + Kyber crystal icon + Kyber" (e.g. "40646" -> "40 46", "20620" -> "20 20")
         .replace(/\b([1-4]\d|50)[01689](\d{1,3})\b/g, '$1 $2')
         .replace(/\s+/g, ' ')
@@ -583,15 +651,7 @@ export function parseHudCropFromTextBoxes(
       .sort((a, b) => a.line.nx0 - b.line.nx0)
       .flatMap((b) => (b.tokens.length > 0 ? b.tokens : b.single ? [b.single] : []));
 
-    // Only assign rebirthLevel when BOTH Rebirth and Kyber (2+ tokens) are present on the bottom row.
-    // At RB 0, the game hides the green Rebirth icon so only Kyber is shown — never mistake Kyber (e.g. 20) for RB 20!
-    if (botTokens.length >= 2) {
-      const rbVal = parseHudRebirthToken(botTokens[0]);
-      if (rbVal !== null) hud.rebirthLevel = rbVal;
-      hud.kyberCrystalsText = botTokens[1];
-    } else if (botTokens.length === 1) {
-      hud.kyberCrystalsText = botTokens[0];
-    }
+    assignBottomRowTokens(hud, botTokens);
     return hud;
   }
 
@@ -651,15 +711,7 @@ export function parseHudCropFromTextBoxes(
   if (topTokens.length >= 1) hud.upgradeChipsText = topTokens[0];
   if (topTokens.length >= 2) hud.novaCrystalsText = topTokens[1];
 
-  // Only assign rebirthLevel when BOTH Rebirth and Kyber (2+ tokens) are present on the bottom row.
-  // At RB 0, the game hides the green Rebirth icon so only Kyber is shown — never mistake Kyber for RB!
-  if (botTokens.length >= 2) {
-    const rbVal = parseHudRebirthToken(botTokens[0]);
-    if (rbVal !== null) hud.rebirthLevel = rbVal;
-    hud.kyberCrystalsText = botTokens[1];
-  } else if (botTokens.length === 1) {
-    hud.kyberCrystalsText = botTokens[0];
-  }
+  assignBottomRowTokens(hud, botTokens);
 
   return hud;
 }

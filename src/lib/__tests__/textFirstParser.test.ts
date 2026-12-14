@@ -7,6 +7,8 @@ import { parseScannerFrame } from '../ocrParser';
 import {
   getHudRebirthRequiredFrames,
   hudUpdateToRois,
+  isolateHudTextRgba,
+  mergeHudUpdates,
   parseHudCropFromTextBoxes,
   parseTextFirstFrame,
   stripRightButtonTokens,
@@ -424,6 +426,64 @@ describe('Text-First PaddleOCR ONNX Parser & PS5 Controller Triggers', () => {
     expect(getHudRebirthRequiredFrames(2, 20, 10.85e12)).toBe(3);
     expect(getHudRebirthRequiredFrames(19, 20, 2.06e12)).toBe(2);
     expect(getHudRebirthRequiredFrames(40, 1, 50_000)).toBe(5);
+  });
+
+  it('isolates white and neon-green HUD pixels from low-contrast sand/walls and merges partial HUD passes', () => {
+    const rgba = new Uint8Array([
+      220, 180, 110, 255, // tan sand -> 0
+      240, 110, 30, 255,  // orange wall -> 0
+      250, 250, 250, 255, // white HUD text -> >= 240
+      60, 235, 80, 255,   // neon green RB text -> >= 240
+    ]);
+    const iso = isolateHudTextRgba(rgba);
+    expect(iso[0]).toBe(0);
+    expect(iso[4]).toBe(0);
+    expect(iso[8]).toBeGreaterThanOrEqual(240);
+    expect(iso[12]).toBeGreaterThanOrEqual(240);
+
+    const merged = mergeHudUpdates(
+      {
+        creditsText: '543.25T',
+        upgradeChipsText: '16.09K',
+        companions: ['B2EMO'],
+      },
+      {
+        creditsText: '543.20T',
+        novaCrystalsText: '453',
+        kyberCrystalsText: '46',
+        rebirthLevel: 40,
+        companions: ['CYCLENS', 'B2EMO'],
+      }
+    );
+    expect(merged).toEqual({
+      creditsText: '543.25T',
+      upgradeChipsText: '16.09K',
+      novaCrystalsText: '453',
+      kyberCrystalsText: '46',
+      rebirthLevel: 40,
+      companions: ['B2EMO', 'CYCLENS'],
+    });
+
+    const bottomNoiseCases: Array<{ bot: string; rb: number; ky: string }> = [
+      { bot: '340646', rb: 40, ky: '46' },
+      { bot: '540646', rb: 40, ky: '46' },
+      { bot: 'C 40 7 46', rb: 40, ky: '46' },
+      { bot: 'C 40 49 46', rb: 40, ky: '46' },
+      { bot: '0 20 20', rb: 20, ky: '20' },
+      { bot: 'C9 018', rb: 9, ky: '18' },
+    ];
+    for (const c of bottomNoiseCases) {
+      const hud = parseHudCropFromTextBoxes(
+        [
+          box(30, 80, 420, 115, '543.25T 16.09K 453'),
+          box(180, 125, 380, 155, c.bot),
+        ],
+        840,
+        280
+      );
+      expect(hud.rebirthLevel, `bot="${c.bot}" rb`).toBe(c.rb);
+      expect(hud.kyberCrystalsText, `bot="${c.bot}" ky`).toBe(c.ky);
+    }
   });
 
   it('detects center-screen modal luma jump and stabilizes perceptual hash when static', () => {
