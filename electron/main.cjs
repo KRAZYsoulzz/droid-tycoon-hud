@@ -347,11 +347,13 @@ function createWindow() {
     minHeight: 460,
     ...(fs.existsSync(iconPath) ? { icon: iconPath } : {}),
     frame: false,
+    thickFrame: false,
     transparent: true,
     alwaysOnTop: true,
     skipTaskbar: false,
     resizable: true,
     hasShadow: false,
+    autoHideMenuBar: true,
     backgroundColor: '#00000000',
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -361,6 +363,8 @@ function createWindow() {
     },
   });
 
+  mainWindow.removeMenu();
+  mainWindow.setMenuBarVisibility(false);
   mainWindow.setAlwaysOnTop(true, 'screen-saver');
   mainWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
 
@@ -429,8 +433,7 @@ ipcMain.handle('window:set-mode', (_, mode) => {
     const h = savedBounds?.deckHeight || 780;
     const x = Math.max(display.x + 12, Math.min(display.x + display.width - w - 12, mainWindow.getPosition()[0]));
     const y = Math.max(display.y + 12, Math.min(display.y + display.height - h - 12, mainWindow.getPosition()[1]));
-    mainWindow.setSize(w, h, false);
-    mainWindow.setPosition(x, y, false);
+    mainWindow.setBounds({ x, y, width: w, height: h }, false);
     if (isClickThrough) {
       isClickThrough = false;
       mainWindow.setIgnoreMouseEvents(false);
@@ -439,10 +442,8 @@ ipcMain.handle('window:set-mode', (_, mode) => {
   } else {
     const w = savedBounds?.hudWidth || 412;
     const h = savedBounds?.hudHeight || 700;
-    mainWindow.setSize(w, h, false);
-    if (lastHudPos) {
-      mainWindow.setPosition(lastHudPos[0], lastHudPos[1], false);
-    }
+    const curPos = lastHudPos || mainWindow.getPosition();
+    mainWindow.setBounds({ x: curPos[0], y: curPos[1], width: w, height: h }, false);
   }
   mainWindow.setMenuBarVisibility(false);
 });

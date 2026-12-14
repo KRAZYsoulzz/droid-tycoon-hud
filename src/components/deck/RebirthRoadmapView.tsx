@@ -160,7 +160,7 @@ export const RebirthRoadmapView: React.FC<RebirthRoadmapViewProps> = ({
                 onChange={(e) => setOnlyRemainingRb(e.target.checked)}
                 className="accent-sky-400"
               />
-              Hide â‰¤ RB {state.currentRebirth}
+              Hide ≤ RB {state.currentRebirth}
             </label>
 
             <label className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-slate-300 whitespace-nowrap">
@@ -208,7 +208,7 @@ export const RebirthRoadmapView: React.FC<RebirthRoadmapViewProps> = ({
                     )}
                   </div>
                   <div className="font-mono-tabular text-[11px] text-slate-400 truncate">
-                    {step.credits} Â· {metCount}/{step.reqs.length}
+                    {step.credits} · {metCount}/{step.reqs.length}
                   </div>
                 </div>
 
@@ -241,7 +241,7 @@ export const RebirthRoadmapView: React.FC<RebirthRoadmapViewProps> = ({
                           met
                             ? 'Click to unmark owned'
                             : needsUpgrade && owned
-                            ? `Have ${VARIANT_STYLES[owned.variant].label} â†’ Upgrade to ${vStyle.label}${
+                            ? `Have ${VARIANT_STYLES[owned.variant].label} → Upgrade to ${vStyle.label}${
                                 typeof upgradeChips === 'number'
                                   ? ` (${upgradeChips.toLocaleString()} chips)`
                                   : ''
@@ -276,12 +276,12 @@ export const RebirthRoadmapView: React.FC<RebirthRoadmapViewProps> = ({
                                 <span className={VARIANT_STYLES[owned.variant].text}>
                                   {VARIANT_STYLES[owned.variant].label}
                                 </span>
-                                <span className="text-sky-200/70" aria-hidden="true">â†’</span>
+                                <span className="text-sky-200/70" aria-hidden="true">→</span>
                                 <span className="text-slate-300 font-normal">Need</span>
                                 <span className={vStyle.text}>{vStyle.label}</span>
                                 {typeof upgradeChips === 'number' && (
                                   <>
-                                    <span className="text-white/25" aria-hidden="true">Â·</span>
+                                    <span className="text-white/25" aria-hidden="true">·</span>
                                     <span
                                       className="font-mono-tabular text-sky-200"
                                       title={`${upgradeChips.toLocaleString()} upgrade chips needed`}
