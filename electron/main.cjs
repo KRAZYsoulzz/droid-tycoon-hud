@@ -1,4 +1,4 @@
-const { app, BrowserWindow, desktopCapturer, globalShortcut, ipcMain, dialog, screen, shell } = require('electron');
+const { app, BrowserWindow, desktopCapturer, globalShortcut, ipcMain, dialog, Menu, screen, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -409,8 +409,6 @@ function createWindow() {
   });
 
   mainWindow.on('page-title-updated', (e) => e.preventDefault());
-  mainWindow.removeMenu();
-  mainWindow.setMenuBarVisibility(false);
   mainWindow.setAlwaysOnTop(true, 'screen-saver');
   mainWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
 
@@ -494,7 +492,6 @@ ipcMain.handle('window:set-mode', (_, mode) => {
     const clampedY = Math.max(hudDisplay.y, Math.min(hudDisplay.y + hudDisplay.height - h, curPos[1]));
     mainWindow.setBounds({ x: clampedX, y: clampedY, width: w, height: h }, false);
   }
-  mainWindow.setMenuBarVisibility(false);
 });
 
 ipcMain.handle('window:set-click-through', (_, enabled) => {
@@ -508,6 +505,17 @@ ipcMain.handle('window:set-click-through', (_, enabled) => {
 ipcMain.handle('window:set-always-on-top', (_, enabled) => {
   if (!mainWindow) return;
   mainWindow.setAlwaysOnTop(Boolean(enabled), enabled ? 'screen-saver' : 'normal');
+});
+
+ipcMain.handle('window:set-opacity', (_, opacity) => {
+  if (!mainWindow) return 1;
+  const clamped = Math.max(0.35, Math.min(1, Number(opacity) || 1));
+  try {
+    mainWindow.setOpacity(clamped);
+  } catch {
+    // ignore on platforms without native window opacity
+  }
+  return clamped;
 });
 
 ipcMain.handle('window:set-capture-protection', (_, enabled) => {
@@ -1220,6 +1228,7 @@ ipcMain.handle('scanner:ocr-paddle-file', async (_, filePath, maxWidth = 960) =>
 
 if (gotSingleInstanceLock) {
   app.whenReady().then(() => {
+    Menu.setApplicationMenu(null);
     const displays = screen.getAllDisplays().map((d) => `${d.bounds.width}x${d.bounds.height}@${d.scaleFactor}x`);
     appendDiagLog('info', 'runtime', `App ready v${app.getVersion()}`, {
       platform: `${os.platform()} ${os.release()}`,

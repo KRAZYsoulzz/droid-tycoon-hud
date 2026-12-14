@@ -502,6 +502,7 @@ export function extractSellCreditCandidates(actionLines: string[], sellBtnLines:
   ]
     .join(' ')
     .replace(/,/g, '')
+    .replace(/\b\d{1,2}\s*:\s*\d{2}\b/g, ' ')
     .replace(/\d+\s*[/\\]\s*\d+/g, ' ')
     .replace(/\d+(?:\.\d+)?\s*(?:Qi|Qa|T|B|M|K)\b/gi, ' ');
   for (const m of sellFocused.matchAll(/(?<![A-Za-z0-9.])(\d{2,5})(?![A-Za-z0-9.%])/g)) {
@@ -516,8 +517,9 @@ export function extractSellCreditCandidates(actionLines: string[], sellBtnLines:
 export function extractSellChipCandidates(actionLines: string[], sellBtnLines: string[] = []): number[] {
   const joined = [...actionLines, ...sellBtnLines].join(' ').replace(/,/g, '').toUpperCase();
   if (!joined.includes('SELL') && sellBtnLines.length === 0) return [];
-  // Strip slot fractions like 30/33, 5/11, 1/3, 2/2 and suffixed currency numbers like 1.07B
+  // Strip clock timers like 15:31, slot fractions like 30/33, and suffixed currency numbers like 1.07B
   const cleaned = joined
+    .replace(/\b\d{1,2}\s*:\s*\d{2}\b/g, ' ')
     .replace(/\d+\s*[/\\]\s*\d+/g, ' ')
     .replace(/\d+(?:\.\d+)?\s*(?:QI|QA|T|B|M|K)\b/gi, ' ');
   const nums = new Set<number>();
@@ -973,7 +975,7 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
         ...cardNameRaw,
         ...cardTierRaw,
         ...cardTierAdaptive,
-        ...cardMeta.slice(0, 2),
+        ...cardMeta.slice(0, 5),
       ];
       const ocrHeaderVariant = extractVariantFromLines(cardHeaderLines, false);
       const ocrMetaVariant = extractVariantFromLines([...cardIncome, ...cardMeta], false);
@@ -1020,7 +1022,10 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
           parseSlotFraction([...cardActions, ...upgradeHeader], '');
         const loungeFrac = parseSlotFraction(cardActions, 'LOUNGE');
         const detectedLocation: DroidLocation =
-          /\bSWAP\b/.test(actionsUpper) && !/\bWORK\b/.test(actionsUpper) ? 'companion' : 'work';
+          (/\bUNEQUIP\b/.test(actionsUpper) || /\bSWAP\b/.test(actionsUpper)) &&
+          !/\b(?:WORK|WOAK|W0RK|FUSION|LOUNGE)\b/.test(cardTextUpper)
+            ? 'companion'
+            : 'work';
 
         modal = {
           kind: 'droid_card',

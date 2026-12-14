@@ -214,6 +214,10 @@ export function App() {
     });
   }, []);
 
+  useEffect(() => {
+    window.droidHud?.setOpacity?.(mode === 'hud' ? state.overlayOpacity : 1);
+  }, [mode, state.overlayOpacity]);
+
   const handleToggleClickThrough = useCallback(() => {
     setIsClickThrough((prev) => {
       const next = !prev;
@@ -755,19 +759,23 @@ export function App() {
         }
       }
 
-      // 2-frame debounce on HUD rebirth rank (ignore impossible >2 jumps unless Super RB reset <= 1)
+      // Debounced HUD rebirth sync: 2 consecutive frames for initial sync / normal +/-2 rebirth / SRB reset,
+      // 3 consecutive identical frames for larger jumps (blocks single-frame OCR spikes like 39 -> 48)
       if (typeof parsed.hud.rebirthLevel === 'number') {
         const detectedRb = parsed.hud.rebirthLevel;
-        const plausibleJump =
-          Math.abs(detectedRb - state.currentRebirth) <= 2 || detectedRb <= 1;
+        const smallOrInitialJump =
+          state.currentRebirth === 0 ||
+          Math.abs(detectedRb - state.currentRebirth) <= 2 ||
+          detectedRb <= 1;
+        const requiredFrames = smallOrInitialJump ? 2 : 3;
         if (isManual) {
-          pendingHudRbRef.current = { value: detectedRb, count: 2 };
+          pendingHudRbRef.current = { value: detectedRb, count: requiredFrames };
           if (detectedRb !== state.currentRebirth) {
             setCurrentRebirth(detectedRb);
           }
-        } else if (plausibleJump && pendingHudRbRef.current?.value === detectedRb) {
+        } else if (pendingHudRbRef.current?.value === detectedRb) {
           pendingHudRbRef.current.count += 1;
-          if (pendingHudRbRef.current.count >= 2 && detectedRb !== state.currentRebirth) {
+          if (pendingHudRbRef.current.count >= requiredFrames && detectedRb !== state.currentRebirth) {
             setCurrentRebirth(detectedRb);
             pushDetection({
               type: 'hud',

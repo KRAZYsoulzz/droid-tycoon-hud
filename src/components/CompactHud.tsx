@@ -177,10 +177,12 @@ export const CompactHud: React.FC<CompactHudProps> = ({
 
   const activeCycle = GAME_DATA.cycles.find((c) => c.id === state.cycleId);
 
+  const isElectron = typeof window !== 'undefined' && Boolean(window.droidHud?.isElectron);
+
   return (
     <div
       className="glass-shell-solid flex h-full w-full flex-col overflow-hidden rounded-[22px] border border-white/[0.15] text-slate-100"
-      style={{ opacity: state.overlayOpacity }}
+      style={isElectron ? undefined : { opacity: state.overlayOpacity }}
     >
       {/* Top Frosted Glass Header + 4-Tile Telemetry */}
       <div className="relative shrink-0 px-3.5 pt-2.5 pb-2">

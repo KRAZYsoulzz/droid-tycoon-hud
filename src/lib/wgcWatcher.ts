@@ -1213,9 +1213,9 @@ export class WgcLiveWatcher {
         const hudDue =
           this.lastKind === 'hud' &&
           !this.paddleForceNext &&
-          nowMs - this.lastModalAtMs >= 350 &&
-          ((hudChanged && nowMs - this.lastPaddleHudAtMs >= 450) ||
-            nowMs - this.lastPaddleHudAtMs >= 1200);
+          nowMs - this.lastModalAtMs >= 300 &&
+          ((hudChanged && nowMs - this.lastPaddleHudAtMs >= 350) ||
+            nowMs - this.lastPaddleHudAtMs >= 850);
 
         if (shouldForce || shouldOnSettle || shouldRetryCard) {
           this.paddleForceNext = false;
@@ -1545,13 +1545,13 @@ export class WgcLiveWatcher {
     if (!bridge?.ocrPaddleRaw) return;
     this.paddleInFlight = true;
     try {
-      // Native-sharp bottom-left HUD crop (covers 50%-125% HUD scales & keeps Rebirth/Kyber digits cleanly separated!)
+      // Native-sharp bottom-left HUD crop (1:1 pixels on 1080p so white digits over bright sand stay crisp!)
       const sx = 0;
-      const sy = Math.floor(vh * 0.66);
+      const sy = Math.floor(vh * 0.68);
       const sw = Math.max(64, Math.ceil(vw * 0.38));
-      const sh = Math.max(64, Math.min(vh - sy, Math.ceil(vh * 0.32)));
+      const sh = Math.max(64, Math.min(vh - sy, Math.ceil(vh * 0.22)));
 
-      const { rgbaBytes, width, height } = this.capturePaddleCropRgba(video, sx, sy, sw, sh, 640);
+      const { rgbaBytes, width, height } = this.capturePaddleCropRgba(video, sx, sy, sw, sh, 840);
       const res = await bridge.ocrPaddleRaw({ rgbaBytes, width, height });
       if (!this.running) return;
       if (!res?.ok || !Array.isArray(res.texts)) {

@@ -154,6 +154,7 @@ export interface DroidHudBridge {
   setMode: (mode: 'hud' | 'deck') => Promise<void>;
   setClickThrough: (enabled: boolean) => Promise<boolean>;
   setAlwaysOnTop: (enabled: boolean) => Promise<void>;
+  setOpacity?: (opacity: number) => Promise<number>;
   setCaptureProtection?: (enabled: boolean) => Promise<boolean>;
   minimize: () => Promise<void>;
   close: () => Promise<void>;
