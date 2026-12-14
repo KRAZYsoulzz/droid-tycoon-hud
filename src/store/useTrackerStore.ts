@@ -521,14 +521,40 @@ export function useTrackerStore() {
   }, []);
 
   const updateTelemetry = useCallback((patch: Partial<HudTelemetry>) => {
-    setState((s) => ({
-      ...s,
-      telemetry: { ...s.telemetry, ...patch, lastUpdatedAt: Date.now() },
-      currentRebirth:
+    setState((s) => {
+      const nextRebirth =
         typeof patch.rebirthLevel === 'number' && patch.rebirthLevel >= 0 && patch.rebirthLevel <= 50
           ? patch.rebirthLevel
-          : s.currentRebirth,
-    }));
+          : s.currentRebirth;
+
+      let changed = nextRebirth !== s.currentRebirth;
+      if (!changed) {
+        for (const key of Object.keys(patch) as Array<keyof HudTelemetry>) {
+          const nextVal = patch[key];
+          if (nextVal === undefined) continue;
+          const prevVal = s.telemetry[key];
+          if (key === 'companions') {
+            const a = Array.isArray(prevVal) ? prevVal : [];
+            const b = Array.isArray(nextVal) ? nextVal : [];
+            if (a.length !== b.length || a.some((v, idx) => v !== b[idx])) {
+              changed = true;
+              break;
+            }
+          } else if (prevVal !== nextVal) {
+            changed = true;
+            break;
+          }
+        }
+      }
+
+      if (!changed) return s;
+
+      return {
+        ...s,
+        telemetry: { ...s.telemetry, ...patch, lastUpdatedAt: Date.now() },
+        currentRebirth: nextRebirth,
+      };
+    });
   }, []);
 
   const pushAlert = useCallback((alert: Omit<SandcrawlerAlert, 'id' | 'timestamp'>) => {

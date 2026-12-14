@@ -546,11 +546,12 @@ export function parseHudCropFromTextBoxes(
     // Only assign rebirthLevel when BOTH Rebirth and Kyber (2+ tokens) are present on the bottom row.
     // At RB 0, the game hides the green Rebirth icon so only Kyber is shown — never mistake Kyber (e.g. 20) for RB 20!
     if (botTokens.length >= 2) {
-      const rbMatch = botTokens[0].match(/^(\d{1,2})$/);
-      if (rbMatch) {
-        const rbVal = Number(rbMatch[1]);
-        if (rbVal >= 1 && rbVal <= 50) hud.rebirthLevel = rbVal;
-      }
+      const rawRb = botTokens[0];
+      const rbDirect = rawRb.match(/^(\d{1,2})$/);
+      // Handle green circular Rebirth arrow icon misread as a leading digit (e.g. "540" -> RB 40)
+      const rbIconPrefixed = !rbDirect ? rawRb.match(/^[035689](\d{2})$/) : null;
+      const rbVal = rbDirect ? Number(rbDirect[1]) : rbIconPrefixed ? Number(rbIconPrefixed[1]) : NaN;
+      if (Number.isFinite(rbVal) && rbVal >= 1 && rbVal <= 50) hud.rebirthLevel = rbVal;
       hud.kyberCrystalsText = botTokens[1];
     } else if (botTokens.length === 1) {
       hud.kyberCrystalsText = botTokens[0];
@@ -617,11 +618,11 @@ export function parseHudCropFromTextBoxes(
   // Only assign rebirthLevel when BOTH Rebirth and Kyber (2+ tokens) are present on the bottom row.
   // At RB 0, the game hides the green Rebirth icon so only Kyber is shown — never mistake Kyber for RB!
   if (botTokens.length >= 2) {
-    const rbMatch = botTokens[0].match(/^(\d{1,2})$/);
-    if (rbMatch) {
-      const rbVal = Number(rbMatch[1]);
-      if (rbVal >= 1 && rbVal <= 50) hud.rebirthLevel = rbVal;
-    }
+    const rawRb = botTokens[0];
+    const rbDirect = rawRb.match(/^(\d{1,2})$/);
+    const rbIconPrefixed = !rbDirect ? rawRb.match(/^[035689](\d{2})$/) : null;
+    const rbVal = rbDirect ? Number(rbDirect[1]) : rbIconPrefixed ? Number(rbIconPrefixed[1]) : NaN;
+    if (Number.isFinite(rbVal) && rbVal >= 1 && rbVal <= 50) hud.rebirthLevel = rbVal;
     hud.kyberCrystalsText = botTokens[1];
   } else if (botTokens.length === 1) {
     hud.kyberCrystalsText = botTokens[0];

@@ -1215,7 +1215,7 @@ export class WgcLiveWatcher {
           !this.paddleForceNext &&
           nowMs - this.lastModalAtMs >= 300 &&
           ((hudChanged && nowMs - this.lastPaddleHudAtMs >= 350) ||
-            nowMs - this.lastPaddleHudAtMs >= 850);
+            nowMs - this.lastPaddleHudAtMs >= 3200);
 
         if (shouldForce || shouldOnSettle || shouldRetryCard) {
           this.paddleForceNext = false;

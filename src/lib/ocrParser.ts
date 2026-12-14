@@ -185,11 +185,19 @@ const NON_DROID_TOKENS = new Set([
 /**
  * Fuzzy-matches OCR lines or a token against all 111 known droids.
  */
-export function matchDroidName(input: string | string[]): string | null {
-  const lines = Array.isArray(input) ? input : [input];
-  const joined = lines.join(' ').trim();
-  if (!joined) return null;
+const MATCH_DROID_CACHE = new Map<string, string | null>();
+const MAX_MATCH_DROID_CACHE = 512;
 
+function cacheDroidMatch(key: string, result: string | null): string | null {
+  if (MATCH_DROID_CACHE.size >= MAX_MATCH_DROID_CACHE) {
+    const oldest = MATCH_DROID_CACHE.keys().next().value;
+    if (oldest !== undefined) MATCH_DROID_CACHE.delete(oldest);
+  }
+  MATCH_DROID_CACHE.set(key, result);
+  return result;
+}
+
+function matchDroidNameUncached(lines: string[], joined: string): string | null {
   // 1. Direct stripped exact match on individual lines or OCR skeleton match
   for (const line of lines) {
     const trimmed = line.trim();
@@ -249,6 +257,20 @@ export function matchDroidName(input: string | string[]): string | null {
   }
 
   return bestId;
+}
+
+export function matchDroidName(input: string | string[]): string | null {
+  const lines = Array.isArray(input) ? input : [input];
+  const joined = lines.join(' ').trim();
+  if (!joined) return null;
+
+  if (lines.length === 1) {
+    const cached = MATCH_DROID_CACHE.get(joined);
+    if (cached !== undefined) return cached;
+    return cacheDroidMatch(joined, matchDroidNameUncached(lines, joined));
+  }
+
+  return matchDroidNameUncached(lines, joined);
 }
 
 const VARIANT_KEYWORDS: Array<[string, VariantId]> = [
@@ -377,6 +399,8 @@ export function extractHudCountOrMetric(lines: string[]): string | undefined {
     .join(' ')
     .replace(/\b\d{1,2}\s*:\s*\d{2}\b/g, ' ')
     .replace(/\b\d+\s*\/\s*\d+\b/g, ' ')
+    .replace(/\b(\d{1,3}(?:[.,]\d{1,2})?)\s*[0O]a\b/gi, '$1Qa')
+    .replace(/\b(\d{1,3}(?:[.,]\d{1,2})?)\s*[0O]i\b/gi, '$1Qi')
     .replace(/\b(?:VAL|RANK)\b/gi, ' ')
     .trim();
   const intMatch = stripped.match(/(?<![A-Za-z0-9.])(\d{1,4})(?![A-Za-z0-9.%])/);
@@ -388,6 +412,8 @@ export function extractHudRowTokens(lines: string[]): string[] {
     .join(' ')
     .replace(/\b\d{1,2}\s*:\s*\d{2}\b/g, ' ')
     .replace(/\b\d+\s*\/\s*\d+\b/g, ' ')
+    .replace(/\b(\d{1,3}(?:[.,]\d{1,2})?)\s*[0O]a\b/gi, '$1Qa')
+    .replace(/\b(\d{1,3}(?:[.,]\d{1,2})?)\s*[0O]i\b/gi, '$1Qi')
     .replace(
       /\b([0-9Il]{1,3})\s*([.,-])\s*([0-9OQ]{1,2})\s*(Qi|Qa|T|B|M|K)\b/gi,
       (_, a: string, _dot: string, b: string, u: string) =>

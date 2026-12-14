@@ -66,13 +66,16 @@ async function initPaddleOcr() {
   }
 }
 
+let sharpModule = null;
 let queue = Promise.resolve();
 
 parentPort?.on('message', (msg) => {
   if (!msg || typeof msg !== 'object') return;
   const { id, cmd } = msg;
 
-  queue = queue.then(async () => {
+  queue = queue
+    .catch(() => {})
+    .then(async () => {
     if (!ocrInstance) {
       parentPort?.postMessage({
         id,
@@ -110,7 +113,8 @@ parentPort?.on('message', (msg) => {
       }
 
       if (cmd === 'detect_file') {
-        const sharp = require('sharp');
+        if (!sharpModule) sharpModule = require('sharp');
+        const sharp = sharpModule;
         const maxWidth = Math.max(320, Math.min(1280, Number(msg.maxWidth) || 960));
         const { data, info } = await sharp(msg.filePath)
           .resize({ width: maxWidth, withoutEnlargement: true })

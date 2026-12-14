@@ -37,6 +37,10 @@ let lastWorkerStderrTail = '';
 // Coalesced async state persistence so disk writes never stall IPC during rapid scanning
 let pendingStateWrite = null;
 let stateWriteInFlight = false;
+let stateWriteTimer = null;
+let pendingBoundsPatch = null;
+let boundsWriteTimer = null;
+let isAppQuitting = false;
 
 const STATE_FILE = path.join(app.getPath('userData'), 'droid-tycoon-state.json');
 const BOUNDS_FILE = path.join(app.getPath('userData'), 'window-bounds.json');
@@ -120,11 +124,20 @@ async function flushStateWriteAsync() {
   while (pendingStateWrite !== null) {
     const snapshot = pendingStateWrite;
     pendingStateWrite = null;
+    const json = JSON.stringify(snapshot);
+    const tmpPath = `${STATE_FILE}.tmp`;
     try {
       await fs.promises.mkdir(path.dirname(STATE_FILE), { recursive: true });
-      await fs.promises.writeFile(STATE_FILE, JSON.stringify(snapshot), 'utf8');
+      await fs.promises.writeFile(tmpPath, json, 'utf8');
+      try {
+        await fs.promises.rename(tmpPath, STATE_FILE);
+      } catch {
+        // Fallback if a transient Windows AV/indexer lock blocks atomic rename
+        await fs.promises.writeFile(STATE_FILE, json, 'utf8');
+        await fs.promises.unlink(tmpPath).catch(() => {});
+      }
     } catch {
-      // ignore transient write errors
+      await fs.promises.unlink(tmpPath).catch(() => {});
     }
   }
   stateWriteInFlight = false;
@@ -132,8 +145,40 @@ async function flushStateWriteAsync() {
 
 function scheduleStateWrite(data) {
   pendingStateWrite = data;
-  void flushStateWriteAsync();
+  if (stateWriteTimer) clearTimeout(stateWriteTimer);
+  stateWriteTimer = setTimeout(() => {
+    stateWriteTimer = null;
+    void flushStateWriteAsync();
+  }, 350);
   return true;
+}
+
+function flushBoundsPatchSync() {
+  if (!pendingBoundsPatch) return;
+  const patch = pendingBoundsPatch;
+  pendingBoundsPatch = null;
+  const cur = readJsonSafe(BOUNDS_FILE, {});
+  writeJsonSafe(BOUNDS_FILE, { ...cur, ...patch });
+}
+
+function scheduleBoundsPatch(patch) {
+  pendingBoundsPatch = pendingBoundsPatch ? { ...pendingBoundsPatch, ...patch } : { ...patch };
+  if (boundsWriteTimer) clearTimeout(boundsWriteTimer);
+  boundsWriteTimer = setTimeout(() => {
+    boundsWriteTimer = null;
+    if (!pendingBoundsPatch) return;
+    const toWrite = pendingBoundsPatch;
+    pendingBoundsPatch = null;
+    void (async () => {
+      try {
+        const cur = readJsonSafe(BOUNDS_FILE, {});
+        await fs.promises.mkdir(path.dirname(BOUNDS_FILE), { recursive: true });
+        await fs.promises.writeFile(BOUNDS_FILE, JSON.stringify({ ...cur, ...toWrite }), 'utf8');
+      } catch {
+        // ignore transient bounds write errors
+      }
+    })();
+  }, 250);
 }
 
 function resolveMonitorTarget(monitorIndex = -1) {
@@ -420,20 +465,18 @@ function createWindow() {
   }
 
   mainWindow.on('moved', () => {
-    if (!mainWindow) return;
+    if (!mainWindow || mainWindow.isDestroyed()) return;
     const [wx, wy] = mainWindow.getPosition();
-    const cur = readJsonSafe(BOUNDS_FILE, {});
-    writeJsonSafe(BOUNDS_FILE, { ...cur, x: wx, y: wy });
+    scheduleBoundsPatch({ x: wx, y: wy });
   });
 
   mainWindow.on('resized', () => {
-    if (!mainWindow) return;
+    if (!mainWindow || mainWindow.isDestroyed()) return;
     const [ww, wh] = mainWindow.getSize();
-    const cur = readJsonSafe(BOUNDS_FILE, {});
     if (currentMode === 'hud') {
-      writeJsonSafe(BOUNDS_FILE, { ...cur, hudWidth: ww, hudHeight: wh });
+      scheduleBoundsPatch({ hudWidth: ww, hudHeight: wh });
     } else {
-      writeJsonSafe(BOUNDS_FILE, { ...cur, deckWidth: ww, deckHeight: wh });
+      scheduleBoundsPatch({ deckWidth: ww, deckHeight: wh });
     }
   });
 }
@@ -1073,6 +1116,8 @@ ipcMain.handle('diag:open-logs-folder', async () => {
 let paddleWorker = null;
 let paddleReqSeq = 1;
 const pendingPaddleMap = new Map();
+let paddleRestartAttempts = 0;
+let paddleRestartTimer = null;
 let paddleStatus = {
   ready: false,
   loading: false,
@@ -1107,6 +1152,9 @@ function ensurePaddleWorker() {
   paddleWorker.on('message', (msg) => {
     if (!msg || typeof msg !== 'object') return;
     if (msg.event === 'ready') {
+      if (msg.ok) {
+        paddleRestartAttempts = 0;
+      }
       paddleStatus = {
         ready: Boolean(msg.ok),
         loading: false,
@@ -1151,6 +1199,22 @@ function ensurePaddleWorker() {
         loading: false,
         error: paddleStatus.error || `PaddleOCR worker exited (${code})`,
       };
+      if (!isAppQuitting && paddleRestartAttempts < 3) {
+        const delayMs = [1500, 3000, 5000][paddleRestartAttempts] ?? 5000;
+        paddleRestartAttempts += 1;
+        appendDiagLog(
+          'warn',
+          'worker',
+          `Scheduling PaddleOCR worker auto-restart (attempt ${paddleRestartAttempts}/3) in ${delayMs}ms`
+        );
+        if (paddleRestartTimer) clearTimeout(paddleRestartTimer);
+        paddleRestartTimer = setTimeout(() => {
+          paddleRestartTimer = null;
+          if (!isAppQuitting && !paddleWorker) {
+            ensurePaddleWorker();
+          }
+        }, delayMs);
+      }
     }
   });
 
@@ -1250,7 +1314,21 @@ if (gotSingleInstanceLock) {
 }
 
 app.on('will-quit', () => {
+  isAppQuitting = true;
   globalShortcut.unregisterAll();
+  if (paddleRestartTimer) {
+    clearTimeout(paddleRestartTimer);
+    paddleRestartTimer = null;
+  }
+  if (stateWriteTimer) {
+    clearTimeout(stateWriteTimer);
+    stateWriteTimer = null;
+  }
+  if (boundsWriteTimer) {
+    clearTimeout(boundsWriteTimer);
+    boundsWriteTimer = null;
+  }
+  flushBoundsPatchSync();
   if (pendingStateWrite !== null) {
     writeJsonSafe(STATE_FILE, pendingStateWrite);
     pendingStateWrite = null;
