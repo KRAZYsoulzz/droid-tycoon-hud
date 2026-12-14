@@ -256,6 +256,26 @@ export function parseTextFirstFrame(
     };
   }
 
+  // 3b. Ignore Workshop / Core Upgrades / Droidex menus so they never parse as a Droid Card
+  if (
+    /\b(CORE UPGRADES|CRAFTING SPEED|BLUEPRINT STORAGE|DROIDEX|HUYANG HOLOGRAM)\b/.test(fullUpper)
+  ) {
+    const scan: OcrScanOutput = {
+      ok: true,
+      elapsedMs: meta.elapsedMs ?? 0,
+      screenKind: 'hud',
+      frameHash: meta.frameHash,
+      monitorLabel: meta.monitorLabel,
+      rois: {},
+    };
+    return {
+      screenKind: 'hud',
+      scan,
+      parsed: parseScannerFrame(scan),
+      matchedControls: [],
+    };
+  }
+
   // 4. REBIRTH MODAL ("REBIRTH" + "PATH N" / "RANK N" / "YOUR CREDITS WILL RESET" without owner card stack)
   const { keys: matchedControls, controlLines } = findMatchedControls(lines);
   const nonCloseControls = matchedControls.filter((k) => k !== 'CLOSE');
