@@ -498,6 +498,7 @@ export function getUpcomingNeeds(
       maxRank: number;
       maxVariant: VariantId;
       firstRb: number;
+      stepReqs: Array<{ rb: number; tier: VariantId }>;
       rbs: Set<number>;
       fusions: Set<string>;
     }
@@ -512,11 +513,13 @@ export function getUpcomingNeeds(
           maxRank: rRank,
           maxVariant: req.tier,
           firstRb: step.to,
+          stepReqs: [{ rb: step.to, tier: req.tier }],
           rbs: new Set([step.to]),
           fusions: new Set(),
         });
       } else {
         cur.rbs.add(step.to);
+        cur.stepReqs.push({ rb: step.to, tier: req.tier });
         if (step.to < cur.firstRb) cur.firstRb = step.to;
         if (rRank > cur.maxRank) {
           cur.maxRank = rRank;
@@ -541,19 +544,32 @@ export function getUpcomingNeeds(
 
   const out: UpcomingNeed[] = [];
   for (const [droidId, info] of map.entries()) {
-    const match = findBestMatchForReq(inventory, droidId, info.maxVariant);
-    const bestOwned = match.metBy ?? match.upgradeCandidate;
+    const sortedReqs = [...info.stepReqs].sort((a, b) => a.rb - b.rb);
+    // Find the earliest remaining RB step that is NOT yet satisfied by owned inventory
+    let targetReq = sortedReqs[0];
+    let targetMatch = findBestMatchForReq(inventory, droidId, targetReq.tier);
+    for (const req of sortedReqs) {
+      const m = findBestMatchForReq(inventory, droidId, req.tier);
+      if (!m.metBy) {
+        targetReq = req;
+        targetMatch = m;
+        break;
+      }
+    }
+
+    const bestOwned = targetMatch.metBy ?? targetMatch.upgradeCandidate;
     const bestVar = bestOwned?.variant ?? null;
-    const status = match.metBy ? 'READY' : bestVar ? 'NEEDS_UPGRADE' : 'MISSING';
+    const status = targetMatch.metBy ? 'READY' : bestVar ? 'NEEDS_UPGRADE' : 'MISSING';
     const upgradeChipsNeeded =
       status === 'NEEDS_UPGRADE' && bestVar
-        ? getUpgradeChipsNeeded(droidId, bestVar, info.maxVariant) ?? undefined
+        ? getUpgradeChipsNeeded(droidId, bestVar, targetReq.tier) ?? undefined
         : undefined;
 
     out.push({
       droidId,
+      nextRequiredVariant: targetReq.tier,
       maxRequiredVariant: info.maxVariant,
-      firstNeededRb: info.firstRb,
+      firstNeededRb: targetReq.rb,
       rebirthsNeededIn: [...info.rbs].sort((a, b) => a - b),
       forFusionOf: [...info.fusions],
       bestOwnedVariant: bestVar,
@@ -563,4 +579,60 @@ export function getUpcomingNeeds(
   }
 
   return out.sort((a, b) => a.firstNeededRb - b.firstNeededRb);
+}
+
+export interface DroidNeedTimeline {
+  nextNeed: { tier: VariantId; rb: number } | null;
+  maxNeed: { tier: VariantId; rb: number } | null;
+  fusionNeed: { targetDroid: string; tier: VariantId; rb: number } | null;
+}
+
+/**
+ * Returns the next upcoming rebirth need, the maximum required variant + rebirth,
+ * and the nearest fusion-ingredient need for a single droid across remaining steps.
+ */
+export function getDroidNeedTimeline(
+  droidId: string,
+  cycleId: CycleId,
+  currentRebirth: number,
+  options: AdvisorOptions = DEFAULT_ADVISOR_OPTIONS
+): DroidNeedTimeline {
+  const cycle = getCycle(cycleId);
+  const remainingSteps = getRemainingSteps(
+    cycle,
+    currentRebirth,
+    options.lookaheadScope,
+    options.targetRebirth
+  );
+
+  let nextNeed: { tier: VariantId; rb: number } | null = null;
+  let maxNeed: { tier: VariantId; rb: number } | null = null;
+  let fusionNeed: { targetDroid: string; tier: VariantId; rb: number } | null = null;
+
+  for (const step of remainingSteps) {
+    for (const req of step.reqs) {
+      if (req.droid === droidId) {
+        if (!nextNeed || step.to < nextNeed.rb) {
+          nextNeed = { tier: req.tier, rb: step.to };
+        }
+        if (
+          !maxNeed ||
+          variantRank(req.tier) > variantRank(maxNeed.tier) ||
+          (variantRank(req.tier) === variantRank(maxNeed.tier) && step.to > maxNeed.rb)
+        ) {
+          maxNeed = { tier: req.tier, rb: step.to };
+        }
+      }
+
+      // Check if this droid is a fusion ingredient for req.droid
+      const ings = GAME_DATA.fusionRecipes[req.droid];
+      if (ings?.includes(droidId)) {
+        if (!fusionNeed || step.to < fusionNeed.rb) {
+          fusionNeed = { targetDroid: req.droid, tier: req.tier, rb: step.to };
+        }
+      }
+    }
+  }
+
+  return { nextNeed, maxNeed, fusionNeed };
 }

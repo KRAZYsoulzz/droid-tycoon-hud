@@ -100,6 +100,10 @@ export function App() {
   const [paddleStatus, setPaddleStatus] = useState<PaddleStatusResult | null>(null);
   const [visionInspection, setVisionInspection] = useState<VisionInspectionResult | null>(null);
   const [inspectingVision, setInspectingVision] = useState(false);
+  const [activeCardToast, setActiveCardToast] = useState<{
+    droidId: string;
+    variant: VariantId;
+  } | null>(null);
   const [showTipModal, setShowTipModal] = useState(false);
   const [showTutorialModal, setShowTutorialModal] = useState(() => {
     try {
@@ -277,6 +281,7 @@ export function App() {
       }
 
       if (action.type === 'commit_sell' || action.type === 'skip_add_and_commit_sell') {
+        setActiveCardToast(null);
         if (!state.autoRemoveSold) return;
         const match = findBestSellMatch(action.droidId, action.variant);
         lastCardKeyRef.current = null;
@@ -512,6 +517,11 @@ export function App() {
       }
       if (action.type !== 'none') {
         executeSellAction(action);
+      }
+
+      // Always show the live Droid Info Panel toast while the card is open (even if already in base)
+      if (hasOwnerControls) {
+        setActiveCardToast({ droidId, variant });
       }
 
       const cardKey = `${droidId}:${variant}`;
@@ -1136,6 +1146,9 @@ export function App() {
           tpl: ev.usedTemplate,
           ...(ev.diagnostics ? { diag: ev.diagnostics } : {}),
         });
+        if (ev.screenKind !== 'droid_card') {
+          setActiveCardToast(null);
+        }
         if (ev.screenKind === 'hud') {
           lastCardKeyRef.current = null;
           lastNativeDeepHashRef.current = null;
@@ -1975,6 +1988,7 @@ export function App() {
         updateStatus={updateStatus}
         onInstallUpdate={handleInstallUpdate}
         undoNotice={undoNotice}
+        activeCardToast={activeCardToast}
         onUndoNotice={handleUndoNotice}
         onDismissUndo={() => setUndoNotice(null)}
         onToggleMode={handleToggleMode}

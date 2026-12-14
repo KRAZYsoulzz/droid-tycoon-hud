@@ -158,6 +158,8 @@ export interface RebirthSlotStatus {
 
 export interface UpcomingNeed {
   droidId: string;
+  /** Exact variant required at `firstNeededRb` (the next unmet rebirth step). */
+  nextRequiredVariant: VariantId;
   maxRequiredVariant: VariantId;
   firstNeededRb: number;
   rebirthsNeededIn: number[];

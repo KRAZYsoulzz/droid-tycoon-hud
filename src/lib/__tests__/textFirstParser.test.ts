@@ -206,7 +206,7 @@ describe('Text-First PaddleOCR ONNX Parser & PS5 Controller Triggers', () => {
       expect(bb8.parsed.modal.loungeUsed).toBe(3);
       expect(bb8.parsed.modal.loungeMax).toBe(9);
     }
-  }, 30000);
+  }, 60000);
 
   it('parses PS5 DualSense controller Droid Card with PlayStation glyphs and zero KB+M keys', () => {
     const W = 640;

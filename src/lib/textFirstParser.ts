@@ -483,6 +483,8 @@ export function parseHudCropFromTextBoxes(
         .replace(/\b\d+(?:\.\d+)?x\b/gi, ' ')
         .replace(/\b\d{1,2}:\d{2}\b/g, ' ')
         .replace(/\b\d+\s*\/\s*\d+\b/g, ' ')
+        // Split PaddleOCR merged "RB + Kyber crystal icon + Kyber" (e.g. "40646" -> "40 46")
+        .replace(/\b([1-4]\d|50)[01689](\d{1,3})\b/g, '$1 $2')
         .replace(/\s+/g, ' ')
         .trim();
       const tokens = cleaned ? extractHudRowTokens([cleaned]) : [];
@@ -527,7 +529,7 @@ export function parseHudCropFromTextBoxes(
         (b) =>
           b !== mergedTopRow &&
           b.line.cy > mergedTopRow.line.cy + Math.max(0.03, mergedTopRow.line.h * 0.5) &&
-          b.line.cy <= mergedTopRow.line.cy + 0.24
+          b.line.cy <= mergedTopRow.line.cy + 0.48
       )
       .sort((a, b) => a.line.cy - b.line.cy || a.line.nx0 - b.line.nx0);
 
@@ -541,17 +543,17 @@ export function parseHudCropFromTextBoxes(
       .sort((a, b) => a.line.nx0 - b.line.nx0)
       .flatMap((b) => (b.tokens.length > 0 ? b.tokens : b.single ? [b.single] : []));
 
-    if (botTokens.length >= 1) {
+    // Only assign rebirthLevel when BOTH Rebirth and Kyber (2+ tokens) are present on the bottom row.
+    // At RB 0, the game hides the green Rebirth icon so only Kyber is shown — never mistake Kyber (e.g. 20) for RB 20!
+    if (botTokens.length >= 2) {
       const rbMatch = botTokens[0].match(/^(\d{1,2})$/);
       if (rbMatch) {
         const rbVal = Number(rbMatch[1]);
-        if (rbVal >= 0 && rbVal <= 50) hud.rebirthLevel = rbVal;
+        if (rbVal >= 1 && rbVal <= 50) hud.rebirthLevel = rbVal;
       }
-      if (botTokens.length >= 2) {
-        hud.kyberCrystalsText = botTokens[1];
-      } else if (!rbMatch) {
-        hud.kyberCrystalsText = botTokens[0];
-      }
+      hud.kyberCrystalsText = botTokens[1];
+    } else if (botTokens.length === 1) {
+      hud.kyberCrystalsText = botTokens[0];
     }
     return hud;
   }
@@ -585,7 +587,7 @@ export function parseHudCropFromTextBoxes(
       (b) =>
         b !== creditCandidate &&
         b.line.cx >= Math.max(0.22, creditRightX - 0.04) &&
-        b.line.cy <= creditMidY + 0.28
+        b.line.cy <= creditMidY + 0.48
     )
     .sort((a, b) => a.line.cy - b.line.cy || a.line.nx0 - b.line.nx0);
 
@@ -612,17 +614,17 @@ export function parseHudCropFromTextBoxes(
   if (topTokens.length >= 1) hud.upgradeChipsText = topTokens[0];
   if (topTokens.length >= 2) hud.novaCrystalsText = topTokens[1];
 
-  if (botTokens.length >= 1) {
+  // Only assign rebirthLevel when BOTH Rebirth and Kyber (2+ tokens) are present on the bottom row.
+  // At RB 0, the game hides the green Rebirth icon so only Kyber is shown — never mistake Kyber for RB!
+  if (botTokens.length >= 2) {
     const rbMatch = botTokens[0].match(/^(\d{1,2})$/);
     if (rbMatch) {
       const rbVal = Number(rbMatch[1]);
-      if (rbVal >= 0 && rbVal <= 50) hud.rebirthLevel = rbVal;
+      if (rbVal >= 1 && rbVal <= 50) hud.rebirthLevel = rbVal;
     }
-    if (botTokens.length >= 2) {
-      hud.kyberCrystalsText = botTokens[1];
-    } else if (!rbMatch) {
-      hud.kyberCrystalsText = botTokens[0];
-    }
+    hud.kyberCrystalsText = botTokens[1];
+  } else if (botTokens.length === 1) {
+    hud.kyberCrystalsText = botTokens[0];
   }
 
   return hud;

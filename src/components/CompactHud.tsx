@@ -25,7 +25,7 @@ import {
   formatChipCost,
   getNextVariant,
 } from '../data';
-import { getNextRebirthProgress, getUpcomingNeeds } from '../lib/sellAdvisor';
+import { getDroidNeedTimeline, getNextRebirthProgress, getUpcomingNeeds } from '../lib/sellAdvisor';
 import type { TrackerState } from '../store/useTrackerStore';
 import type {
   AdvisorOptions,
@@ -38,6 +38,7 @@ import type {
 import type { StreamMetricsEvent, UpdateStatusEvent } from '../types/global';
 import { ActionAlertBanner } from './ActionAlertBanner';
 import { BrandMark, RarityBadge, VariantBadge, VerdictBadge } from './Badges';
+import { LiveCardToast } from './LiveCardToast';
 
 interface CompactHudProps {
   state: TrackerState;
@@ -49,6 +50,7 @@ interface CompactHudProps {
   updateStatus?: UpdateStatusEvent | null;
   onInstallUpdate?: () => void;
   undoNotice: UndoableNotice | null;
+  activeCardToast?: { droidId: string; variant: VariantId } | null;
   onUndoNotice: () => void;
   onDismissUndo: () => void;
   onToggleMode: () => void;
@@ -85,6 +87,7 @@ export const CompactHud: React.FC<CompactHudProps> = ({
   updateStatus,
   onInstallUpdate,
   undoNotice,
+  activeCardToast,
   onUndoNotice,
   onDismissUndo,
   onToggleMode,
@@ -174,6 +177,26 @@ export const CompactHud: React.FC<CompactHudProps> = ({
 
   const latestVerdict = latestDroid ? verdicts[latestDroid.uid] : null;
   const latestIsSell = latestVerdict?.kind === 'SAFE_TO_SELL';
+
+  const activeCardVerdict = useMemo(() => {
+    if (!activeCardToast) return null;
+    const exact = state.inventory.find(
+      (i) => i.droidId === activeCardToast.droidId && i.variant === activeCardToast.variant
+    );
+    if (exact && verdicts[exact.uid]) return verdicts[exact.uid];
+    const anyMatch = state.inventory.find((i) => i.droidId === activeCardToast.droidId);
+    return anyMatch ? verdicts[anyMatch.uid] ?? null : null;
+  }, [activeCardToast, state.inventory, verdicts]);
+
+  const activeCardTimeline = useMemo(() => {
+    if (!activeCardToast) return null;
+    return getDroidNeedTimeline(
+      activeCardToast.droidId,
+      state.cycleId,
+      state.currentRebirth,
+      state.advisorOptions
+    );
+  }, [activeCardToast, state.cycleId, state.currentRebirth, state.advisorOptions]);
 
   const activeCycle = GAME_DATA.cycles.find((c) => c.id === state.cycleId);
 
@@ -397,6 +420,16 @@ export const CompactHud: React.FC<CompactHudProps> = ({
             <span className="shrink-0 font-bold text-emerald-300">Needed</span>
           )}
         </div>
+      )}
+
+      {/* Big Live Droid-Card Toast (auto-hides when Info Panel closes) */}
+      {activeCardToast && activeCardTimeline && (
+        <LiveCardToast
+          droidId={activeCardToast.droidId}
+          variant={activeCardToast.variant}
+          verdict={activeCardVerdict}
+          timeline={activeCardTimeline}
+        />
       )}
 
       {/* Compact Advisor Bar + Next Rebirth Cards & Inline Stepper */}
@@ -676,7 +709,7 @@ export const CompactHud: React.FC<CompactHudProps> = ({
                         <VariantBadge variant={need.bestOwnedVariant} />
                         <span className="text-slate-500" aria-hidden="true">→</span>
                         <span className="text-slate-400">Need</span>
-                        <VariantBadge variant={need.maxRequiredVariant} />
+                        <VariantBadge variant={need.nextRequiredVariant} />
                         {typeof need.upgradeChipsNeeded === 'number' && (
                           <>
                             <span className="text-white/25" aria-hidden="true">·</span>
@@ -703,13 +736,13 @@ export const CompactHud: React.FC<CompactHudProps> = ({
                     )}
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
-                    {!isUpgradeNeed && <VariantBadge variant={need.maxRequiredVariant} />}
+                    {!isUpgradeNeed && <VariantBadge variant={need.nextRequiredVariant} />}
                     <button
                       type="button"
-                      onClick={() => onFulfillRebirthReq(need.droidId, need.maxRequiredVariant)}
+                      onClick={() => onFulfillRebirthReq(need.droidId, need.nextRequiredVariant)}
                       title={
                         isUpgradeNeed && need.bestOwnedVariant
-                          ? `Upgrade ${VARIANT_STYLES[need.bestOwnedVariant].label} → ${VARIANT_STYLES[need.maxRequiredVariant].label}${
+                          ? `Upgrade ${VARIANT_STYLES[need.bestOwnedVariant].label} → ${VARIANT_STYLES[need.nextRequiredVariant].label}${
                               typeof need.upgradeChipsNeeded === 'number'
                                 ? ` (${need.upgradeChipsNeeded.toLocaleString()} chips)`
                                 : ''
