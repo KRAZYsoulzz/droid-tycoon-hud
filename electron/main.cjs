@@ -388,12 +388,15 @@ function createWindow() {
     minWidth: 360,
     minHeight: 460,
     ...(fs.existsSync(iconPath) ? { icon: iconPath } : {}),
+    title: '',
     frame: false,
     thickFrame: false,
     transparent: true,
     alwaysOnTop: true,
     skipTaskbar: false,
-    resizable: true,
+    resizable: false,
+    maximizable: false,
+    roundedCorners: false,
     hasShadow: false,
     autoHideMenuBar: true,
     backgroundColor: '#00000000',
@@ -405,6 +408,7 @@ function createWindow() {
     },
   });
 
+  mainWindow.on('page-title-updated', (e) => e.preventDefault());
   mainWindow.removeMenu();
   mainWindow.setMenuBarVisibility(false);
   mainWindow.setAlwaysOnTop(true, 'screen-saver');
