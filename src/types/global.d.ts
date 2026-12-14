@@ -267,6 +267,7 @@ export interface DroidHudBridge {
     error?: string;
   }>;
   openLogsFolder?: () => Promise<{ ok: boolean; dirPath?: string; error?: string }>;
+  openExternal?: (url: string) => Promise<{ ok: boolean; error?: string }>;
   captureNativeDebugSnapshot?: (
     monitorIndex?: number
   ) => Promise<{ ok: boolean; error?: string } & Partial<LiveProbeSnapshot>>;

@@ -1,33 +1,39 @@
 # Droid Tycoon HUD
 
-Transparent always-on-top desktop HUD overlay and live screen-watching companion for **Star Wars: Droid Tycoon** (Fortnite Creative).
+Always-on-top live companion overlay for **Star Wars: Droid Tycoon** (Fortnite Creative). Automatically tracks your currencies, scans Droid Cards in real time, protects future Rebirth & Fusion droids, and auto-updates from GitHub.
 
-## Features
-- **Compact Overlay HUD (`F10` to toggle Command Deck):** Always-on-top transparent Beskar datapad overlay with click-through toggle (`F8`), instant scan (`F9`), live inventory, Next Rebirth progress, Super Rebirth (`SRB`) tracker, and **Sell Guard** target level (`Goal: RB n`).
-- **Higher-Variant Safe-Sell Advisor:** Evaluates every owned droid against all remaining rebirths up to your chosen target (`RB 50` or `Goal RB`), fusion recipes, and `RIV-3T` shortcuts so you never sell a lower-tier droid needed at a higher variant later.
-- **Complete 2026 Database (`src/data/gameData.json`):** 111 droids, 28 fusion recipes, and all 6 Rebirth Paths (`RBC1`–`RBC6`, 50 rebirths each), plus interactive Droidex & Scourgedex checklists.
-- **Anti-Cheat-Safe External Screen Watcher:** Uses native Windows screen capture + WinRT OCR (`electron/scanner-worker.ps1`) plus a Stat-Fingerprint solver (`income/s + perk + rarity + type`) and green-circle-anchored HUD telemetry (`Credits`, `Upgrade Chips`, `Nova Crystals`, `Kyber Crystals`, `Rebirth`).
+## Community Download (Windows)
+1. Grab the latest installer (`Droid Tycoon HUD Setup.exe`) from **[GitHub Releases](https://github.com/KRAZYsoulzz/droid-tycoon-hud/releases/latest)**.
+2. Run the installer — all dependencies (including local OCR models) are bundled automatically.
+3. Set Fortnite Display Mode to **Windowed Fullscreen** so the overlay floats cleanly on top.
+4. Launch **Droid Tycoon HUD** — future updates download and install automatically!
 
-## Quick Start
+> **Note:** On first install, Windows SmartScreen may show a "Windows protected your PC" prompt because this is an indie community app. Click **More info → Run anyway**.
+
+## Key Features
+- **Live Always-On-Top Overlay (`F10` for Full Command Deck):** Tracks Credits, Upgrade Chips, Nova Crystals, and Kyber Crystals in real time using anti-cheat-safe external screen capture.
+- **Smart Sell Guard & Higher-Variant Advisor:** Scans Droid Cards as you open them and tells you immediately whether a droid is **Safe to Sell**, **Needed for Rebirth**, or **Needed for Fusion** — even if you need to upgrade it later.
+- **Auto-Synced Rebirth Paths:** Open your Rebirth screen once to automatically lock onto your Rebirth Path (`Path 1`–`Path 6`) and Rebirth level (`1–50`), with exact upgrade chip costs.
+- **Global Hotkeys:**
+  - `F8` — Lock / Unlock **Click-Through** (clicks pass straight through into Fortnite)
+  - `F9` — Force instant screen scan
+  - `F10` — Toggle between **Compact HUD** and **Full Command Deck** (remembers your HUD corner position)
+- **Built-in Animated Tutorial:** Click **Guide** in the HUD footer (or **Tutorial** in the Command Deck) anytime for a quick visual walkthrough.
+- **Auto-Sync HUD Layout:** Playing on a different monitor or resolution? Open **Watcher → Auto-Sync HUD** to calibrate automatically.
+
+## Support the Creator
+Droid Tycoon HUD is 100% free for the community. If it saved your rebirth droids or sped up your grind, tips are always appreciated!
+- **Chime:** `$GageEwalt`
+- **Venmo:** `@GageEwalt`
+- **Zelle:** `gage.ewalt@gmail.com`
+
+---
+
+## Development
 ```bash
 npm install
 npm test
 npm run build
 npm run electron
 ```
-
-- **Global Hotkeys:** `F8` Lock / Click-Through · `F9` Force Scan Now · `F10` Toggle Compact HUD / Full Command Deck
-
-## Key Files
-- `electron/main.cjs` — Electron transparent overlay window, hotkeys, monitor auto-follow, and IPC bridge (`scanner:scan-screen`, `scanner:scan-file`)
-- `electron/scanner-worker.ps1` — Fast C# screen classifier, WinRT OCR worker, and anchored HUD cropper
-- `src/lib/ocrParser.ts` — OCR line parsing, Stat-Fingerprint solver, and Sell-Chips tier fallback (`parseScannerFrame`)
-- `src/lib/sellAdvisor.ts` — Safe-sell evaluation, Goal RB filtering, Super Rebirth protection, and upcoming needs
-- `src/store/useTrackerStore.ts` — Persisted state, atomic scan deduplication (`addDroidFromScan`), and Super Rebirth reset
-- `src/data/gameData.json` — Complete droid, fusion, and rebirth cycle dataset
-
-## Continuing in AI Studio (`gemini-decision-1` / Gemma 4 Vision)
-To upgrade screen recognition from local WinRT OCR to **Gemini Decisions API (`gemini-decision-1`)** or **local Gemma 4**:
-1. Capture the active display or modal crop in `electron/main.cjs` inside `scanner:scan-screen` (or extend `electron/scanner-worker.ps1` to return a cropped base64 PNG/JPEG).
-2. Classify screen kind (`droid_card`, `upgrade_modal`, `rebirth_modal`, `super_rebirth_modal`, `hud`) and select `(droidId, variant, kyberColor)` with confidence scores.
-3. Map the result directly into `ParsedFrameResult` (`src/lib/ocrParser.ts`) consumed by `processScanResult` in `src/App.tsx` — all UI, Sell Advisor, Droidex, and deduplication logic work unchanged.
+Pushing to `main` automatically bumps the patch version and builds + publishes a new signed-metadata Windows release (`latest.yml` + `Setup.exe`) via GitHub Actions for automatic in-app updates.

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CommandDeck, type DeckTab } from './components/CommandDeck';
 import { CompactHud } from './components/CompactHud';
+import { TipCreatorModal } from './components/TipCreatorModal';
+import { TutorialModal } from './components/TutorialModal';
 import { GAME_DATA, VARIANT_RANK, VARIANT_STYLES, getNextVariant, getPreviousVariant, parseCompactNumber } from './data';
 import { parseScannerFrame, type OcrScanOutput } from './lib/ocrParser';
 import { evaluateInventory, getUpcomingNeeds } from './lib/sellAdvisor';
@@ -98,6 +100,23 @@ export function App() {
   const [paddleStatus, setPaddleStatus] = useState<PaddleStatusResult | null>(null);
   const [visionInspection, setVisionInspection] = useState<VisionInspectionResult | null>(null);
   const [inspectingVision, setInspectingVision] = useState(false);
+  const [showTipModal, setShowTipModal] = useState(false);
+  const [showTutorialModal, setShowTutorialModal] = useState(() => {
+    try {
+      return localStorage.getItem('droid_hud_tutorial_seen_v1') !== '1';
+    } catch {
+      return false;
+    }
+  });
+
+  const handleCloseTutorial = useCallback(() => {
+    setShowTutorialModal(false);
+    try {
+      localStorage.setItem('droid_hud_tutorial_seen_v1', '1');
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
 
   const sellMachineRef = useRef<SellMachineState>(createInitialSellMachineState());
   const wgcWatcherRef = useRef<WgcLiveWatcher | null>(null);
@@ -1915,7 +1934,16 @@ export function App() {
           onSetScannerConfig={setScannerConfig}
           onLoadDemo={loadDemoBase}
           onClearInventory={handleClearInventoryWithUndo}
+          onOpenTutorial={() => setShowTutorialModal(true)}
+          onOpenTip={() => setShowTipModal(true)}
         />
+        {showTutorialModal && (
+          <TutorialModal
+            onClose={handleCloseTutorial}
+            onOpenTip={() => setShowTipModal(true)}
+          />
+        )}
+        {showTipModal && <TipCreatorModal onClose={() => setShowTipModal(false)} />}
       </div>
     );
   }
@@ -1961,7 +1989,16 @@ export function App() {
         onSellAllSafe={handleSellAllSafe}
         onMinimize={() => window.droidHud?.minimize()}
         onClose={() => window.droidHud?.close()}
+        onOpenTutorial={() => setShowTutorialModal(true)}
+        onOpenTip={() => setShowTipModal(true)}
       />
+      {showTutorialModal && (
+        <TutorialModal
+          onClose={handleCloseTutorial}
+          onOpenTip={() => setShowTipModal(true)}
+        />
+      )}
+      {showTipModal && <TipCreatorModal onClose={() => setShowTipModal(false)} />}
       </div>
     </div>
   );

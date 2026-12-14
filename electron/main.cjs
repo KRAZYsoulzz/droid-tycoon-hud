@@ -470,6 +470,19 @@ ipcMain.handle('window:set-capture-protection', (_, enabled) => {
   }
 });
 
+ipcMain.handle('app:open-external', async (_, rawUrl) => {
+  try {
+    const parsed = new URL(String(rawUrl || ''));
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return { ok: false, error: 'Unsupported protocol' };
+    }
+    await shell.openExternal(parsed.toString());
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: String(err?.message || err) };
+  }
+});
+
 ipcMain.handle('window:minimize', () => mainWindow?.minimize());
 ipcMain.handle('window:close', () => app.quit());
 

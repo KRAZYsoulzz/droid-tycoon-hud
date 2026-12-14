@@ -2,6 +2,8 @@ import React, { useMemo, useState } from 'react';
 import {
   ArrowUp,
   Check,
+  Heart,
+  HelpCircle,
   Lock,
   Maximize2,
   Minus,
@@ -65,6 +67,8 @@ interface CompactHudProps {
   onSellAllSafe: (uids: string[]) => void;
   onMinimize: () => void;
   onClose: () => void;
+  onOpenTutorial: () => void;
+  onOpenTip: () => void;
 }
 
 type FilterTab = 'sell' | 'all' | 'keep' | 'needed';
@@ -99,6 +103,8 @@ export const CompactHud: React.FC<CompactHudProps> = ({
   onSellAllSafe: _onSellAllSafe,
   onMinimize,
   onClose,
+  onOpenTutorial,
+  onOpenTip,
 }) => {
   const [tab, setTab] = useState<FilterTab>('all');
   const [quickQuery, setQuickQuery] = useState('');
@@ -408,58 +414,31 @@ export const CompactHud: React.FC<CompactHudProps> = ({
         </div>
       )}
 
-      {/* Compact Advisor Bar + Inline Rebirth Stepper + Next Rebirth Cards */}
+      {/* Compact Advisor Bar + Next Rebirth Cards & Inline Stepper */}
       <section className="px-3.5 pt-2 pb-2 space-y-2">
-        <div className="flex items-center justify-between gap-2">
-          {!undoNotice && latestDroid && latestVerdict ? (
-            <div
-              className={`flex min-w-0 flex-1 items-center justify-between gap-1.5 rounded-xl px-2.5 py-1 ${
-                latestIsSell ? 'glass-tile-emerald' : 'glass-tile'
-              }`}
-            >
-              <div className="flex items-center gap-1.5 min-w-0">
-                <span className="font-display truncate text-[11px] font-bold text-white">
-                  {latestDroid.droidId}
-                </span>
-                <VariantBadge variant={latestDroid.variant} />
-              </div>
-              <VerdictBadge verdict={latestVerdict} />
+        {!undoNotice && latestDroid && latestVerdict && (
+          <div
+            className={`flex min-w-0 items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 ${
+              latestIsSell ? 'glass-tile-emerald' : 'glass-tile'
+            }`}
+          >
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="font-display truncate text-[11.5px] font-bold text-white">
+                {latestDroid.droidId}
+              </span>
+              <VariantBadge variant={latestDroid.variant} />
             </div>
-          ) : (
-            <div className="min-w-0 flex-1" />
-          )}
-
-          <div className="glass-track flex shrink-0 items-center rounded-full px-1 py-0.5">
-            <button
-              type="button"
-              onClick={() => onChangeRebirth(state.currentRebirth - 1)}
-              aria-label="Decrease Rebirth"
-              className="flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold text-slate-400 transition-colors hover:bg-white/[0.1] hover:text-white"
-            >
-              −
-            </button>
-            <span className="font-mono-tabular px-1.5 text-[11px] font-semibold text-white whitespace-nowrap">
-              <span className="text-slate-400 font-sans font-medium mr-1">RB</span>
-              {state.currentRebirth}
-            </span>
-            <button
-              type="button"
-              onClick={() => onChangeRebirth(state.currentRebirth + 1)}
-              aria-label="Increase Rebirth"
-              className="flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold text-slate-400 transition-colors hover:bg-white/[0.1] hover:text-white"
-            >
-              +
-            </button>
+            <VerdictBadge verdict={latestVerdict} />
           </div>
-        </div>
+        )}
 
         {/* Next Rebirth Requirement Cards */}
         {nextRb.step && (
           <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2 text-[11px]">
+            <div className="flex items-center justify-between gap-1.5 text-[11px]">
               <div className="flex items-center gap-1.5 min-w-0">
                 <span className="font-display font-semibold text-slate-200 whitespace-nowrap">
-                  Next: Rebirth {nextRb.step.to}
+                  Next: RB {nextRb.step.to}
                 </span>
                 <span
                   className={`font-mono-tabular font-semibold ${
@@ -473,22 +452,40 @@ export const CompactHud: React.FC<CompactHudProps> = ({
                 </span>
               </div>
 
-              {nextRb.slots.length > 0 && nextRb.metCount === nextRb.slots.length ? (
-                <button
-                  type="button"
-                  onClick={() => onCompleteRebirth(nextRb.step!.to)}
-                  className="glass-btn-emerald inline-flex items-center gap-1 rounded-lg px-2.5 py-0.5 text-[11px] font-bold whitespace-nowrap"
-                >
-                  <Check className="h-3 w-3" />
-                  Complete RB {nextRb.step.to}
-                </button>
-              ) : (
-                nextRb.step.unlocks && (
-                  <span className="truncate text-[10px] font-medium text-slate-400">
-                    {nextRb.step.unlocks}
+              <div className="flex items-center gap-1.5 shrink-0">
+                {nextRb.slots.length > 0 && nextRb.metCount === nextRb.slots.length && (
+                  <button
+                    type="button"
+                    onClick={() => onCompleteRebirth(nextRb.step!.to)}
+                    className="glass-btn-emerald inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[10.5px] font-bold whitespace-nowrap"
+                  >
+                    <Check className="h-3 w-3" />
+                    RB {nextRb.step.to}
+                  </button>
+                )}
+                <div className="glass-track flex shrink-0 items-center rounded-full px-0.5 py-0.5">
+                  <button
+                    type="button"
+                    onClick={() => onChangeRebirth(state.currentRebirth - 1)}
+                    aria-label="Decrease Rebirth"
+                    className="flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-bold text-slate-400 transition-colors hover:bg-white/[0.1] hover:text-white"
+                  >
+                    −
+                  </button>
+                  <span className="font-mono-tabular px-1 text-[10.5px] font-semibold text-white whitespace-nowrap">
+                    <span className="text-slate-400 font-sans font-medium mr-0.5">RB</span>
+                    {state.currentRebirth}
                   </span>
-                )
-              )}
+                  <button
+                    type="button"
+                    onClick={() => onChangeRebirth(state.currentRebirth + 1)}
+                    aria-label="Increase Rebirth"
+                    className="flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-bold text-slate-400 transition-colors hover:bg-white/[0.1] hover:text-white"
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
             </div>
 
             <div className="grid grid-cols-3 gap-2">
@@ -519,7 +516,7 @@ export const CompactHud: React.FC<CompactHudProps> = ({
                         : 'Click to mark owned'
                     }
                     onClick={() => onFulfillRebirthReq(slot.droid, slot.requiredTier)}
-                    className={`relative flex flex-col justify-between overflow-hidden rounded-xl text-left cursor-pointer transition-all px-2.5 py-2 ${
+                    className={`relative flex flex-col justify-between overflow-hidden rounded-xl text-left cursor-pointer transition-all px-2 py-1.5 ${
                       isMet
                         ? 'glass-tile-emerald hover:brightness-110'
                         : isUpgrade
@@ -528,7 +525,7 @@ export const CompactHud: React.FC<CompactHudProps> = ({
                     }`}
                   >
                     <div className="flex items-center justify-between gap-1">
-                      <span className="font-display truncate text-[12px] font-bold text-white">
+                      <span className="font-display truncate text-[11.5px] font-bold text-white">
                         {slot.droid}
                       </span>
                       {isMet ? (
@@ -537,7 +534,7 @@ export const CompactHud: React.FC<CompactHudProps> = ({
                         <ArrowUp className="h-3.5 w-3.5 shrink-0 text-sky-200" />
                       ) : null}
                     </div>
-                    <div className="mt-1 flex items-center justify-between gap-1 text-[10px]">
+                    <div className="mt-1 flex items-center justify-between gap-1 text-[9.5px]">
                       {isUpgrade && ownedStyle ? (
                         <div className="min-w-0 w-full space-y-0.5 leading-tight">
                           <div className="flex items-center gap-1 whitespace-nowrap">
@@ -927,15 +924,35 @@ export const CompactHud: React.FC<CompactHudProps> = ({
           </button>
         </form>
 
-        <div className="flex items-center justify-between text-[10px] text-slate-500">
-          <span className="font-mono-tabular">F8 Lock · F9 Scan · F10 Full Deck</span>
-          <button
-            type="button"
-            onClick={onToggleMode}
-            className="font-semibold text-sky-300 hover:text-sky-200 whitespace-nowrap transition-colors"
-          >
-            Open Command Deck →
-          </button>
+        <div className="flex items-center justify-between gap-2 text-[10px] text-slate-500">
+          <span className="font-mono-tabular truncate">F8 Lock · F9 Scan · F10 Deck</span>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={onOpenTutorial}
+              title="Open interactive tutorial"
+              className="inline-flex items-center gap-1 font-medium text-slate-400 hover:text-sky-200 transition-colors"
+            >
+              <HelpCircle className="h-3 w-3" />
+              Guide
+            </button>
+            <button
+              type="button"
+              onClick={onOpenTip}
+              title="Tip the creator"
+              className="inline-flex items-center gap-1 font-semibold text-rose-300/90 hover:text-rose-200 transition-colors"
+            >
+              <Heart className="h-3 w-3 fill-rose-400/35" />
+              Tip
+            </button>
+            <button
+              type="button"
+              onClick={onToggleMode}
+              className="font-semibold text-sky-300 hover:text-sky-200 whitespace-nowrap transition-colors"
+            >
+              Deck →
+            </button>
+          </div>
         </div>
       </footer>
     </div>

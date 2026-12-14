@@ -63,6 +63,7 @@ contextBridge.exposeInMainWorld('droidHud', {
   getDiagInfo: () => ipcRenderer.invoke('diag:get-info'),
   exportBugReport: (bundle) => ipcRenderer.invoke('diag:export-bundle', bundle),
   openLogsFolder: () => ipcRenderer.invoke('diag:open-logs-folder'),
+  openExternal: (url) => ipcRenderer.invoke('app:open-external', url),
   captureNativeDebugSnapshot: (monitorIndex = -1) =>
     ipcRenderer.invoke('diag:capture-native-snapshot', monitorIndex),
 });

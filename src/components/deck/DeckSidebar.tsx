@@ -3,11 +3,12 @@ import {
   Compass,
   FlaskConical,
   Grid3X3,
+  Heart,
+  HelpCircle,
   Layers,
   Minimize2,
   Radar,
   Route,
-  ShieldAlert,
 } from 'lucide-react';
 import { GAME_DATA } from '../../data';
 import type { TrackerState } from '../../store/useTrackerStore';
@@ -32,6 +33,8 @@ interface DeckSidebarProps {
   onOpenCycleFinder: () => void;
   onToggleVisitingMode: () => void;
   onToggleMode: () => void;
+  onOpenTutorial: () => void;
+  onOpenTip: () => void;
 }
 
 export const DeckSidebar: React.FC<DeckSidebarProps> = ({
@@ -47,8 +50,10 @@ export const DeckSidebar: React.FC<DeckSidebarProps> = ({
   onChangeCycle,
   onChangeRebirth,
   onOpenCycleFinder,
-  onToggleVisitingMode,
+  onToggleVisitingMode: _onToggleVisitingMode,
   onToggleMode,
+  onOpenTutorial,
+  onOpenTip,
 }) => {
   const rbPct = Math.min(100, Math.max(0, (state.currentRebirth / 50) * 100));
 
@@ -242,23 +247,24 @@ export const DeckSidebar: React.FC<DeckSidebarProps> = ({
 
       {/* Bottom Utility Actions */}
       <div className="border-t border-white/[0.09] p-2.5 space-y-1">
-        <button
-          type="button"
-          onClick={onToggleVisitingMode}
-          className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap ${
-            state.visitingMode
-              ? 'glass-tile-amber text-amber-200'
-              : 'text-slate-400 hover:bg-white/[0.05] hover:text-slate-100'
-          }`}
-        >
-          <span className="flex items-center gap-2">
-            <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
-            Visiting Mode
-          </span>
-          <span className="font-mono-tabular text-[11px] font-semibold">
-            {state.visitingMode ? 'ON' : 'OFF'}
-          </span>
-        </button>
+        <div className="grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            onClick={onOpenTutorial}
+            className="flex items-center justify-center gap-1.5 rounded-xl border border-white/[0.09] bg-white/[0.03] px-2 py-1.5 text-[11.5px] font-medium text-slate-300 transition-colors hover:bg-white/[0.08] hover:text-white whitespace-nowrap"
+          >
+            <HelpCircle className="h-3.5 w-3.5 shrink-0 text-sky-300" />
+            Tutorial
+          </button>
+          <button
+            type="button"
+            onClick={onOpenTip}
+            className="flex items-center justify-center gap-1.5 rounded-xl border border-rose-300/25 bg-rose-500/10 px-2 py-1.5 text-[11.5px] font-semibold text-rose-200 transition-colors hover:bg-rose-500/20 hover:text-white whitespace-nowrap"
+          >
+            <Heart className="h-3.5 w-3.5 shrink-0 fill-rose-400/40 text-rose-300" />
+            Tip
+          </button>
+        </div>
 
         <button
           type="button"

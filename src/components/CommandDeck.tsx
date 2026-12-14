@@ -117,6 +117,8 @@ interface CommandDeckProps {
   ) => void;
   onLoadDemo: () => void;
   onClearInventory: () => void;
+  onOpenTutorial: () => void;
+  onOpenTip: () => void;
 }
 
 const ALL_DROIDS = Object.values(GAME_DATA.droids);
@@ -187,6 +189,8 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
   onSetScannerConfig,
   onLoadDemo,
   onClearInventory,
+  onOpenTutorial,
+  onOpenTip,
 }) => {
   const [showCycleFinder, setShowCycleFinder] = useState(false);
 
@@ -272,6 +276,8 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
         onOpenCycleFinder={() => setShowCycleFinder(true)}
         onToggleVisitingMode={onToggleVisitingMode}
         onToggleMode={onToggleMode}
+        onOpenTutorial={onOpenTutorial}
+        onOpenTip={onOpenTip}
       />
 
       {/* Right Main Viewport */}
