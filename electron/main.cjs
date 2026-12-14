@@ -380,7 +380,11 @@ function prewarmScannerWorker() {
   if (process.platform !== 'win32') return;
   try {
     ensureScannerWorker();
-    void sendScannerCommand({ cmd: 'ping' }, 15000);
+    void sendScannerCommand({ cmd: 'ping' }, 15000).then((res) => {
+      if (res && res.ok !== false && mainWindow && !mainWindow.isDestroyed()) {
+        void applyNativeRoundedCorners(mainWindow, false);
+      }
+    });
   } catch {
     // ignore pre-warm failures on non-Windows dev environments
   }
@@ -420,6 +424,8 @@ function resolveInitialWindowBounds(savedBounds) {
   };
 }
 
+let lastCornerLogOk = null;
+
 function applyNativeRoundedCorners(win, clear = false) {
   if (process.platform !== 'win32' || !win || win.isDestroyed()) return Promise.resolve(false);
   try {
@@ -427,9 +433,29 @@ function applyNativeRoundedCorners(win, clear = false) {
     if (!buf || buf.length < 4) return Promise.resolve(false);
     const hwnd = buf.length >= 8 ? Number(buf.readBigUInt64LE(0)) : buf.readUInt32LE(0);
     if (!hwnd) return Promise.resolve(false);
-    return sendScannerCommand({ cmd: 'strip_window_frame', hwnd, ...(clear ? { clear: true } : {}) }, 2500).catch(
-      () => false
-    );
+    let scaleFactor = 1;
+    try {
+      scaleFactor = screen.getDisplayMatching(win.getBounds()).scaleFactor || 1;
+    } catch {
+      scaleFactor = 1;
+    }
+    const diameter = Math.max(2, Math.round(36 * scaleFactor));
+    return sendScannerCommand(
+      { cmd: 'strip_window_frame', hwnd, diameter, ...(clear ? { clear: true } : {}) },
+      10000
+    )
+      .then((res) => {
+        const ok = Boolean(res && res.ok);
+        if (!clear && ok !== lastCornerLogOk) {
+          lastCornerLogOk = ok;
+          appendDiagLog(ok ? 'info' : 'warn', 'window', `Rounded corners region ${ok ? 'applied' : 'failed'}`, {
+            diameter,
+            scaleFactor,
+          });
+        }
+        return ok;
+      })
+      .catch(() => false);
   } catch {
     return Promise.resolve(false);
   }

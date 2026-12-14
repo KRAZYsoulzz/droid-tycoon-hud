@@ -251,7 +251,7 @@ public static class FastOcrHelper {
         }
     }
 
-    public static bool StripWindowFrame(long hwndLong) {
+    public static bool StripWindowFrame(long hwndLong, int diameter = 36) {
         try {
             IntPtr hwnd = new IntPtr(hwndLong);
             if (hwnd == IntPtr.Zero) return false;
@@ -260,7 +260,8 @@ public static class FastOcrHelper {
             int w = rect.Right - rect.Left;
             int h = rect.Bottom - rect.Top;
             if (w <= 0 || h <= 0) return false;
-            IntPtr rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, 36, 36);
+            int d = diameter > 0 ? diameter : 36;
+            IntPtr rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, d, d);
             if (rgn == IntPtr.Zero) return false;
             SetWindowRgn(hwnd, rgn, true);
             return true;
@@ -2694,7 +2695,8 @@ try {
                     if ($req.clear -eq $true) {
                         $okStrip = [NativeStreamWatcher]::ClearWindowRegion([int64]$req.hwnd)
                     } else {
-                        $okStrip = [NativeStreamWatcher]::StripWindowFrame([int64]$req.hwnd)
+                        $diam = if ($null -ne $req.diameter) { [int]$req.diameter } else { 36 }
+                        $okStrip = [NativeStreamWatcher]::StripWindowFrame([int64]$req.hwnd, $diam)
                     }
                 }
                 $reply = @{ ok = $okStrip }
