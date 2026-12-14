@@ -1068,7 +1068,7 @@ export class WgcLiveWatcher {
     const centerHash = `manual-${Date.now().toString(36)}`;
     const resKind = await this.runPaddleCenterScan(this.video, safe, vw, vh, centerHash, 768, true);
     if (resKind === 'hud') {
-      await this.runPaddleHudScan(this.video, vw, vh);
+      await this.runPaddleHudScan(this.video, safe, vw, vh);
     }
     return true;
   }
@@ -1227,7 +1227,7 @@ export class WgcLiveWatcher {
         } else if (hudDue) {
           this.lastPaddleHudAtMs = nowMs;
           this.lastPaddleHudHash = hudHash;
-          void this.runPaddleHudScan(this.video, vw, vh);
+          void this.runPaddleHudScan(this.video, safe, vw, vh);
         } else if (shouldHeartbeat) {
           this.lastPaddleCenterAtMs = nowMs;
           void this.runPaddleCenterScan(this.video, safe, vw, vh, centerHash, 640, false);
@@ -1368,7 +1368,8 @@ export class WgcLiveWatcher {
     sy: number,
     sw: number,
     sh: number,
-    targetMaxWidth: number
+    targetMaxWidth: number,
+    highContrast = false
   ): { rgbaBytes: Uint8Array; width: number; height: number } {
     const scale = sw > targetMaxWidth ? targetMaxWidth / sw : 1;
     const dw = Math.max(64, Math.round(sw * scale));
@@ -1378,7 +1379,9 @@ export class WgcLiveWatcher {
       this.paddleCanvas.height = dh;
     }
     this.paddleCtx.imageSmoothingEnabled = true;
+    this.paddleCtx.filter = highContrast ? 'contrast(1.38) brightness(0.92)' : 'none';
     this.paddleCtx.drawImage(video, sx, sy, sw, sh, 0, 0, dw, dh);
+    this.paddleCtx.filter = 'none';
     const imgData = this.paddleCtx.getImageData(0, 0, dw, dh);
     return {
       rgbaBytes: new Uint8Array(imgData.data.buffer, imgData.data.byteOffset, imgData.data.byteLength),
@@ -1538,6 +1541,7 @@ export class WgcLiveWatcher {
 
   private async runPaddleHudScan(
     video: HTMLVideoElement,
+    safe: SafeRect,
     vw: number,
     vh: number
   ): Promise<void> {
@@ -1545,26 +1549,55 @@ export class WgcLiveWatcher {
     if (!bridge?.ocrPaddleRaw) return;
     this.paddleInFlight = true;
     try {
-      // Native-sharp bottom-left HUD crop (1:1 pixels on 1080p so white digits over bright sand stay crisp!)
-      const sx = 0;
-      const sy = Math.floor(vh * 0.68);
-      const sw = Math.max(64, Math.ceil(vw * 0.38));
-      const sh = Math.max(64, Math.min(vh - sy, Math.ceil(vh * 0.22)));
+      // Safe-viewport bottom-left HUD crop (handles 16:9, 16:10, 21:9 ultrawide, 32:9 & 50%-125% HUD scales!)
+      const sx = safe.x;
+      const sy = safe.y + Math.floor(safe.h * 0.66);
+      const sw = Math.max(64, Math.min(vw - sx, Math.ceil(safe.w * 0.40)));
+      const sh = Math.max(64, Math.min(vh - sy, Math.ceil(safe.h * 0.26)));
 
-      const { rgbaBytes, width, height } = this.capturePaddleCropRgba(video, sx, sy, sw, sh, 840);
-      const res = await bridge.ocrPaddleRaw({ rgbaBytes, width, height });
+      const pass1 = this.capturePaddleCropRgba(video, sx, sy, sw, sh, 840, false);
+      let res = await bridge.ocrPaddleRaw({ rgbaBytes: pass1.rgbaBytes, width: pass1.width, height: pass1.height });
       if (!this.running) return;
+
+      let hud =
+        res?.ok && Array.isArray(res.texts)
+          ? parseHudCropFromTextBoxes(
+              res.texts,
+              res.resizedImageWidth || pass1.width,
+              res.resizedImageHeight || pass1.height
+            )
+          : { companions: [] };
+      let rois = hudUpdateToRois(hud);
+
+      // Automatic high-contrast retry when sand/glare washes out top currency digits
+      if (Object.keys(rois).length === 0 || (!hud.creditsText && !hud.upgradeChipsText)) {
+        const pass2 = this.capturePaddleCropRgba(video, sx, sy, sw, sh, 840, true);
+        const res2 = await bridge.ocrPaddleRaw({
+          rgbaBytes: pass2.rgbaBytes,
+          width: pass2.width,
+          height: pass2.height,
+        });
+        if (!this.running) return;
+        if (res2?.ok && Array.isArray(res2.texts)) {
+          const hud2 = parseHudCropFromTextBoxes(
+            res2.texts,
+            res2.resizedImageWidth || pass2.width,
+            res2.resizedImageHeight || pass2.height
+          );
+          const rois2 = hudUpdateToRois(hud2);
+          if (Object.keys(rois2).length > Object.keys(rois).length) {
+            res = res2;
+            hud = hud2;
+            rois = rois2;
+          }
+        }
+      }
+
       if (!res?.ok || !Array.isArray(res.texts)) {
         recordDiag('warn', 'ocr', `HUD crop OCR failed: ${res?.error || 'no texts'}`);
         return;
       }
 
-      const hud = parseHudCropFromTextBoxes(
-        res.texts,
-        res.resizedImageWidth || width,
-        res.resizedImageHeight || height
-      );
-      const rois = hudUpdateToRois(hud);
       if (Object.keys(rois).length === 0) {
         recordDiag('warn', 'ocr', 'HUD crop OCR returned empty ROIs', {
           elapsedMs: res.elapsedMs ?? 0,

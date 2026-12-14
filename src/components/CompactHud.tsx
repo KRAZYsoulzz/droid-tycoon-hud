@@ -109,7 +109,7 @@ export const CompactHud: React.FC<CompactHudProps> = ({
   onOpenTutorial,
   onOpenTip,
 }) => {
-  const [tab, setTab] = useState<FilterTab>('all');
+  const [tab, setTab] = useState<FilterTab>('needed');
   const [quickQuery, setQuickQuery] = useState('');
   const [quickVariant, setQuickVariant] = useState<VariantId>('BASE');
 
@@ -648,34 +648,32 @@ export const CompactHud: React.FC<CompactHudProps> = ({
         )}
       </section>
 
-      {/* Segmented Glass Filter Pill Bar + Emerald Sell All CTA */}
+      {/* Segmented Glass Filter Pill Bar */}
       <div className="px-3.5 pb-2">
-        <div className="glass-track flex items-center justify-between gap-2 rounded-xl p-1">
-          <div className="flex items-center gap-0.5 min-w-0">
-            {(
-              [
-                ['all', `Base (${state.inventory.length})`],
-                ['sell', `Sell (${safeToSellItems.length})`],
-                ['keep', 'Keep'],
-                ['needed', `Need (${missingNeedCount})`],
-              ] as Array<[FilterTab, string]>
-            ).map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() => setTab(id)}
-                className={`font-mono-tabular rounded-lg px-2 py-1 text-[11px] font-semibold whitespace-nowrap transition-all ${
-                  tab === id
-                    ? id === 'sell'
-                      ? 'glass-btn-emerald'
-                      : 'glass-thumb-active'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+        <div className="glass-track grid grid-cols-4 gap-1 rounded-xl p-1">
+          {(
+            [
+              ['needed', `Need (${missingNeedCount})`],
+              ['sell', `Sell (${safeToSellItems.length})`],
+              ['keep', 'Keep'],
+              ['all', `Base (${state.inventory.length})`],
+            ] as Array<[FilterTab, string]>
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setTab(id)}
+              className={`font-mono-tabular w-full truncate rounded-lg px-1.5 py-1 text-center text-[11px] font-semibold whitespace-nowrap transition-all ${
+                tab === id
+                  ? id === 'sell'
+                    ? 'glass-btn-emerald'
+                    : 'glass-thumb-active'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
         </div>
       </div>
 

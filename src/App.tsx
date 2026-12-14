@@ -128,6 +128,14 @@ export function App() {
   const lastRebirthKeyRef = useRef<string | null>(null);
   const lastSuperKeyRef = useRef<string | null>(null);
   const pendingHudRbRef = useRef<{ value: number; count: number } | null>(null);
+  const pendingCurrencyRef = useRef<
+    Partial<
+      Record<
+        'creditsText' | 'upgradeChipsText' | 'novaCrystalsText' | 'kyberCrystalsText',
+        { value: string; count: number }
+      >
+    >
+  >({});
   const pendingUpgradeRef = useRef<{
     droidId: string;
     fromVariant: VariantId;
@@ -701,7 +709,7 @@ export function App() {
         setLastHudOcrDebug(ocrSnap);
       }
 
-      // Update live HUD numbers immediately
+      // Update live HUD numbers (with 2-frame spike guard against single-frame OCR glitches like CR 1 or Kyber 646)
       if (
         parsed.hud.creditsText ||
         parsed.hud.upgradeChipsText ||
@@ -709,13 +717,63 @@ export function App() {
         parsed.hud.kyberCrystalsText ||
         parsed.hud.companions.length > 0
       ) {
-        updateTelemetry({
-          ...(parsed.hud.creditsText ? { creditsText: parsed.hud.creditsText } : {}),
-          ...(parsed.hud.upgradeChipsText ? { upgradeChipsText: parsed.hud.upgradeChipsText } : {}),
-          ...(parsed.hud.novaCrystalsText ? { novaCrystalsText: parsed.hud.novaCrystalsText } : {}),
-          ...(parsed.hud.kyberCrystalsText ? { kyberCrystalsText: parsed.hud.kyberCrystalsText } : {}),
+        const guardCurrency = (
+          field: 'creditsText' | 'upgradeChipsText' | 'novaCrystalsText' | 'kyberCrystalsText',
+          incoming: string | undefined,
+          current: string | undefined
+        ): string | undefined => {
+          if (!incoming) return undefined;
+          if (isManual || !current || current === '—') {
+            delete pendingCurrencyRef.current[field];
+            return incoming;
+          }
+          const prevNum = parseCompactNumber(current);
+          const nextNum = parseCompactNumber(incoming);
+          if (prevNum !== null && prevNum > 0 && nextNum !== null) {
+            const suddenDrop = nextNum < prevNum * 0.1 && prevNum >= 100;
+            const suddenSpike = nextNum > prevNum * 5 && nextNum - prevNum >= 50;
+            if (suddenDrop || suddenSpike) {
+              const prevPending = pendingCurrencyRef.current[field];
+              if (prevPending && prevPending.value === incoming) {
+                prevPending.count += 1;
+                if (prevPending.count >= 2) {
+                  delete pendingCurrencyRef.current[field];
+                  return incoming;
+                }
+              } else {
+                pendingCurrencyRef.current[field] = { value: incoming, count: 1 };
+              }
+              return undefined;
+            }
+          }
+          delete pendingCurrencyRef.current[field];
+          return incoming;
+        };
+
+        const guardedCredits = guardCurrency('creditsText', parsed.hud.creditsText, state.telemetry.creditsText);
+        const guardedChips = guardCurrency(
+          'upgradeChipsText',
+          parsed.hud.upgradeChipsText,
+          state.telemetry.upgradeChipsText
+        );
+        const guardedNova = guardCurrency('novaCrystalsText', parsed.hud.novaCrystalsText, state.telemetry.novaCrystalsText);
+        const guardedKyber = guardCurrency(
+          'kyberCrystalsText',
+          parsed.hud.kyberCrystalsText,
+          state.telemetry.kyberCrystalsText
+        );
+
+        const telemetryPatch: Partial<typeof state.telemetry> = {
+          ...(guardedCredits ? { creditsText: guardedCredits } : {}),
+          ...(guardedChips ? { upgradeChipsText: guardedChips } : {}),
+          ...(guardedNova ? { novaCrystalsText: guardedNova } : {}),
+          ...(guardedKyber ? { kyberCrystalsText: guardedKyber } : {}),
           ...(parsed.hud.companions.length > 0 ? { companions: parsed.hud.companions } : {}),
-        });
+        };
+
+        if (Object.keys(telemetryPatch).length > 0) {
+          updateTelemetry(telemetryPatch);
+        }
         if (!loggedFirstHudLockRef.current) {
           loggedFirstHudLockRef.current = true;
           const parts = [
