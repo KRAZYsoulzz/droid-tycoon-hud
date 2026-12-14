@@ -2,11 +2,13 @@
 
 Always-on-top live companion overlay for **Star Wars: Droid Tycoon** (Fortnite Creative). Automatically tracks your currencies, scans Droid Cards in real time, protects future Rebirth & Fusion droids, and auto-updates from GitHub.
 
-## Community Download (Windows)
+## Community Download & First-Time Setup (Windows)
 1. Grab the latest installer (`Droid Tycoon HUD Setup.exe`) from **[GitHub Releases](https://github.com/KRAZYsoulzz/droid-tycoon-hud/releases/latest)**.
 2. Run the installer — all dependencies (including local OCR models) are bundled automatically.
 3. Set Fortnite Display Mode to **Windowed Fullscreen** so the overlay floats cleanly on top.
-4. Launch **Droid Tycoon HUD** — future updates download and install automatically!
+4. **Initial Base Sync:** Your tracker starts completely empty. Walk around your base and open each droid's card for **~1 second** to log it automatically (zero manual typing).
+5. **Logging & Selling Tip:** Whenever you log a new droid or sell one, leave the card open for **~1 second** to ensure a clean capture.
+6. **Sync Rebirth Path:** Open your in-game Rebirth screen once to lock onto your exact Path (1–6) and Rebirth level.
 
 > **Note:** On first install, Windows SmartScreen may show a "Windows protected your PC" prompt because this is an indie community app. Click **More info → Run anyway**.
 

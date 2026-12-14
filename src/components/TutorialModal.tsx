@@ -35,19 +35,19 @@ interface SlideMeta {
 const SLIDES: SlideMeta[] = [
   {
     id: 'overlay',
-    tag: '01 · LIVE OVERLAY',
-    title: 'Always-On-Top Companion HUD',
+    tag: '01 · FIRST-TIME SYNC',
+    title: 'Walk Your Base (~1s Per Card)',
     subtitle:
-      'Floats cleanly over Fortnite in borderless windowed mode. Reads your Credits, Chips, Nova, and Kyber automatically — 100% external and anti-cheat safe.',
+      'Your inventory starts completely empty. To sync your base, walk around and open each droid card for ~1 second — it logs automatically with zero typing. Leave cards open ~1s when logging or selling to ensure capture.',
     icon: Radar,
     accent: 'from-sky-400/30 via-cyan-400/15 to-transparent',
   },
   {
     id: 'advisor',
-    tag: '02 · SMART SELL GUARD',
-    title: 'Never Sell a Needed Droid Again',
+    tag: '02 · SMART FEEDS & SELL GUARD',
+    title: 'Safe to Sell & Needed Next Feeds',
     subtitle:
-      'Open any Droid Card in-game and the HUD scans it in milliseconds. It checks all future Rebirths & Fusion recipes so you know instantly: Keep, Upgrade, or Safe to Sell.',
+      'Set your Target Rebirth Goal and everything adapts to you. Dedicated Safe to Sell, Keep, and Needed Next feeds separate your base so you never sell a droid needed for future Rebirths or Fusions.',
     icon: ShieldCheck,
     accent: 'from-emerald-400/30 via-sky-400/15 to-transparent',
   },
@@ -239,8 +239,8 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({ onClose, onOpenTip
                   ))}
                 </div>
                 <div className="mt-2.5 flex items-center justify-between rounded-xl border border-emerald-400/30 bg-emerald-500/10 px-2.5 py-1.5 text-[10.5px]">
-                  <span className="font-semibold text-emerald-200">External Screen Capture</span>
-                  <span className="font-mono-tabular text-emerald-300 font-bold">Anti-Cheat Safe</span>
+                  <span className="font-semibold text-emerald-200">Hold Droid Card ~1s</span>
+                  <span className="font-mono-tabular text-emerald-300 font-bold">Auto-Logs Live</span>
                 </div>
               </div>
             </div>
