@@ -204,7 +204,7 @@ export const CompactHud: React.FC<CompactHudProps> = ({
 
   return (
     <div
-      className="glass-shell-solid flex h-full w-full flex-col overflow-hidden rounded-[22px] border border-white/[0.15] text-slate-100"
+      className="glass-shell-solid flex h-full w-full flex-col overflow-hidden rounded-[18px] border border-white/[0.15] text-slate-100"
       style={isElectron ? undefined : { opacity: state.overlayOpacity }}
     >
       {/* Top Frosted Glass Header + 4-Tile Telemetry */}

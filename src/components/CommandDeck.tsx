@@ -259,7 +259,7 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
   const activeTitle = TAB_TITLES[activeTab];
 
   return (
-    <div className="glass-shell flex h-full w-full overflow-hidden rounded-[20px] border border-white/[0.14] text-slate-100">
+    <div className="glass-shell flex h-full w-full overflow-hidden rounded-[18px] border border-white/[0.14] text-slate-100">
       {/* Left Navigation Rail */}
       <DeckSidebar
         state={state}

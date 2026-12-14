@@ -420,16 +420,18 @@ function resolveInitialWindowBounds(savedBounds) {
   };
 }
 
-function stripNativeWindowFrame(win) {
-  if (process.platform !== 'win32' || !win || win.isDestroyed()) return;
+function applyNativeRoundedCorners(win, clear = false) {
+  if (process.platform !== 'win32' || !win || win.isDestroyed()) return Promise.resolve(false);
   try {
     const buf = win.getNativeWindowHandle();
-    if (!buf || buf.length < 4) return;
+    if (!buf || buf.length < 4) return Promise.resolve(false);
     const hwnd = buf.length >= 8 ? Number(buf.readBigUInt64LE(0)) : buf.readUInt32LE(0);
-    if (!hwnd) return;
-    void sendScannerCommand({ cmd: 'strip_window_frame', hwnd }, 4000).catch(() => {});
+    if (!hwnd) return Promise.resolve(false);
+    return sendScannerCommand({ cmd: 'strip_window_frame', hwnd, ...(clear ? { clear: true } : {}) }, 2500).catch(
+      () => false
+    );
   } catch {
-    // ignore on non-Windows
+    return Promise.resolve(false);
   }
 }
 
@@ -449,15 +451,15 @@ function createWindow() {
     title: '',
     frame: false,
     thickFrame: false,
-    transparent: true,
+    transparent: false,
     alwaysOnTop: true,
     skipTaskbar: false,
     resizable: false,
     maximizable: false,
-    roundedCorners: false,
+    roundedCorners: true,
     hasShadow: false,
     autoHideMenuBar: true,
-    backgroundColor: '#00000000',
+    backgroundColor: '#090d14',
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -469,10 +471,8 @@ function createWindow() {
   mainWindow.on('page-title-updated', (e) => e.preventDefault());
   mainWindow.setAlwaysOnTop(true, 'screen-saver');
   mainWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
-  mainWindow.once('ready-to-show', () => stripNativeWindowFrame(mainWindow));
-  mainWindow.webContents.once('did-finish-load', () => stripNativeWindowFrame(mainWindow));
-  mainWindow.on('show', () => stripNativeWindowFrame(mainWindow));
-  mainWindow.on('restore', () => stripNativeWindowFrame(mainWindow));
+  mainWindow.once('ready-to-show', () => applyNativeRoundedCorners(mainWindow));
+  mainWindow.webContents.once('did-finish-load', () => applyNativeRoundedCorners(mainWindow));
 
   const devUrl = process.env.VITE_DEV_SERVER_URL;
   if (devUrl) {
@@ -490,6 +490,7 @@ function createWindow() {
   mainWindow.on('resized', () => {
     if (!mainWindow || mainWindow.isDestroyed()) return;
     const [ww, wh] = mainWindow.getSize();
+    applyNativeRoundedCorners(mainWindow);
     if (currentMode === 'hud') {
       scheduleBoundsPatch({ hudWidth: ww, hudHeight: wh });
     } else {
@@ -503,7 +504,6 @@ function registerShortcuts() {
     if (!mainWindow) return;
     isClickThrough = !isClickThrough;
     mainWindow.setIgnoreMouseEvents(isClickThrough, { forward: true });
-    stripNativeWindowFrame(mainWindow);
     mainWindow.webContents.send('hud:click-through-changed', isClickThrough);
   });
 
@@ -523,7 +523,7 @@ ipcMain.handle('state:save', (_, state) => scheduleStateWrite(state));
 
 let lastHudPos = null;
 
-ipcMain.handle('window:set-mode', (_, mode) => {
+ipcMain.handle('window:set-mode', async (_, mode) => {
   if (!mainWindow) return;
   const prevMode = currentMode;
   currentMode = mode === 'deck' ? 'deck' : 'hud';
@@ -538,6 +538,8 @@ ipcMain.handle('window:set-mode', (_, mode) => {
     const h = Math.min(savedBounds?.deckHeight || 780, Math.max(540, display.height - 24));
     const x = Math.max(display.x + 12, Math.min(display.x + display.width - w - 12, mainWindow.getPosition()[0]));
     const y = Math.max(display.y + 12, Math.min(display.y + display.height - h - 12, mainWindow.getPosition()[1]));
+    await applyNativeRoundedCorners(mainWindow, true);
+    if (!mainWindow || mainWindow.isDestroyed()) return;
     mainWindow.setBounds({ x, y, width: w, height: h }, false);
     if (isClickThrough) {
       isClickThrough = false;
@@ -553,14 +555,13 @@ ipcMain.handle('window:set-mode', (_, mode) => {
     const clampedY = Math.max(hudDisplay.y, Math.min(hudDisplay.y + hudDisplay.height - h, curPos[1]));
     mainWindow.setBounds({ x: clampedX, y: clampedY, width: w, height: h }, false);
   }
-  stripNativeWindowFrame(mainWindow);
+  void applyNativeRoundedCorners(mainWindow, false);
 });
 
 ipcMain.handle('window:set-click-through', (_, enabled) => {
   if (!mainWindow) return false;
   isClickThrough = Boolean(enabled);
   mainWindow.setIgnoreMouseEvents(isClickThrough, { forward: true });
-  stripNativeWindowFrame(mainWindow);
   mainWindow.webContents.send('hud:click-through-changed', isClickThrough);
   return isClickThrough;
 });
@@ -575,7 +576,6 @@ ipcMain.handle('window:set-opacity', (_, opacity) => {
   const clamped = Math.max(0.35, Math.min(1, Number(opacity) || 1));
   try {
     mainWindow.setOpacity(clamped);
-    stripNativeWindowFrame(mainWindow);
   } catch {
     // ignore on platforms without native window opacity
   }

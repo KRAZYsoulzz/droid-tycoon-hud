@@ -1947,7 +1947,7 @@ export function App() {
       <div
         className={`h-screen w-screen ${
           isElectron
-            ? 'p-1.5'
+            ? ''
             : 'bg-[radial-gradient(ellipse_at_top,#1B2332_0%,#0B0D13_55%,#07080C_100%)] p-2.5'
         }`}
       >
@@ -2031,7 +2031,7 @@ export function App() {
     <div
       className={`h-screen w-screen ${
         isElectron
-          ? 'p-1'
+          ? ''
           : 'flex items-center justify-center bg-[radial-gradient(ellipse_at_top,#1B2332_0%,#0B0D13_55%,#07080C_100%)] p-3'
       }`}
     >

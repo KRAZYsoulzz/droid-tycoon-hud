@@ -226,23 +226,43 @@ public static class FastOcrHelper {
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int dwAttribute, ref int pvAttribute, int cbAttribute);
 
+    [DllImport("gdi32.dll")]
+    private static extern IntPtr CreateRoundRectRgn(int nLeftRect, int nTopRect, int nRightRect, int nBottomRect, int nWidthEllipse, int nHeightEllipse);
+
+    [DllImport("user32.dll")]
+    private static extern int SetWindowRgn(IntPtr hWnd, IntPtr hRgn, bool bRedraw);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WIN_RECT {
+        public int Left, Top, Right, Bottom;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool GetWindowRect(IntPtr hWnd, out WIN_RECT lpRect);
+
+    public static bool ClearWindowRegion(long hwndLong) {
+        try {
+            IntPtr hwnd = new IntPtr(hwndLong);
+            if (hwnd == IntPtr.Zero) return false;
+            SetWindowRgn(hwnd, IntPtr.Zero, false);
+            return true;
+        } catch {
+            return false;
+        }
+    }
+
     public static bool StripWindowFrame(long hwndLong) {
         try {
             IntPtr hwnd = new IntPtr(hwndLong);
             if (hwnd == IntPtr.Zero) return false;
-            int ncrp = 1; // DWMNCRP_DISABLED
-            DwmSetWindowAttribute(hwnd, 2, ref ncrp, sizeof(int));
-            int corner = 1; // DWMWCP_DONOTROUND
-            DwmSetWindowAttribute(hwnd, 33, ref corner, sizeof(int));
-            int noBorder = unchecked((int)0xFFFFFFFE); // DWMWA_COLOR_NONE
-            DwmSetWindowAttribute(hwnd, 34, ref noBorder, sizeof(int));
-
-            int style = GetWindowLong(hwnd, -16); // GWL_STYLE
-            int stripMask = 0x00C00000 | 0x00040000 | 0x00800000 | 0x00400000 | 0x00080000 | 0x00010000; // WS_CAPTION|WS_THICKFRAME|WS_BORDER|WS_DLGFRAME|WS_SYSMENU|WS_MAXIMIZEBOX
-            int newStyle = (style & ~stripMask) | unchecked((int)0x80000000); // WS_POPUP
-            SetWindowLong(hwnd, -16, newStyle);
-            // SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE|SWP_FRAMECHANGED
-            SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0, 0x0002 | 0x0001 | 0x0004 | 0x0010 | 0x0020);
+            WIN_RECT rect;
+            if (!GetWindowRect(hwnd, out rect)) return false;
+            int w = rect.Right - rect.Left;
+            int h = rect.Bottom - rect.Top;
+            if (w <= 0 || h <= 0) return false;
+            IntPtr rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, 36, 36);
+            if (rgn == IntPtr.Zero) return false;
+            SetWindowRgn(hwnd, rgn, true);
             return true;
         } catch {
             return false;
@@ -2671,7 +2691,11 @@ try {
             elseif ($req.cmd -eq 'strip_window_frame') {
                 $okStrip = $false
                 if ($null -ne $req.hwnd) {
-                    $okStrip = [NativeStreamWatcher]::StripWindowFrame([int64]$req.hwnd)
+                    if ($req.clear -eq $true) {
+                        $okStrip = [NativeStreamWatcher]::ClearWindowRegion([int64]$req.hwnd)
+                    } else {
+                        $okStrip = [NativeStreamWatcher]::StripWindowFrame([int64]$req.hwnd)
+                    }
                 }
                 $reply = @{ ok = $okStrip }
                 if ($rid -ge 0) { $reply['_rid'] = $rid }
