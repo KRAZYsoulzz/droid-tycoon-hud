@@ -146,6 +146,15 @@ export interface SellVerdict {
   estimatedCredits: number;
 }
 
+export interface UpgradeOption {
+  droidId: string;
+  ownedUid: string;
+  currentVariant: VariantId;
+  targetVariant: VariantId;
+  upgradeChipsNeeded?: number;
+  isFusion: boolean;
+}
+
 export interface RebirthSlotStatus {
   droid: string;
   requiredTier: VariantId;
@@ -154,6 +163,7 @@ export interface RebirthSlotStatus {
   matchedOwned?: OwnedDroid;
   fulfilledViaShortcut?: string;
   upgradeChipsNeeded?: number;
+  upgradeOptions?: UpgradeOption[];
 }
 
 export interface UpcomingNeed {
@@ -165,8 +175,10 @@ export interface UpcomingNeed {
   rebirthsNeededIn: number[];
   forFusionOf: string[];
   bestOwnedVariant: VariantId | null;
+  bestOwnedDroidId?: string | null;
   status: 'READY' | 'NEEDS_UPGRADE' | 'MISSING';
   upgradeChipsNeeded?: number;
+  upgradeOptions?: UpgradeOption[];
 }
 
 export interface DetectionEvent {

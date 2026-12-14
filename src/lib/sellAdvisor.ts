@@ -16,6 +16,7 @@ import type {
   SellVerdict,
   SuperRebirthGoal,
   UpcomingNeed,
+  UpgradeOption,
   VariantId,
 } from '../types/game';
 
@@ -70,13 +71,20 @@ function getRemainingSteps(
 }
 
 /**
- * Checks whether any owned copy satisfies a rebirth requirement (including all fusion droids covering their ingredients).
+ * Checks whether any owned copy satisfies a rebirth requirement (including all fusion droids covering their ingredients),
+ * and otherwise collects & ranks all owned direct + covering-fusion upgrade options cheapest chip-cost first.
  */
 function findBestMatchForReq(
   inventory: OwnedDroid[],
   droidId: string,
   requiredTier: VariantId
-): { metBy?: OwnedDroid; upgradeCandidate?: OwnedDroid; shortcutBy?: string } {
+): {
+  metBy?: OwnedDroid;
+  upgradeCandidate?: OwnedDroid;
+  shortcutBy?: string;
+  upgradeChipsNeeded?: number;
+  upgradeOptions?: UpgradeOption[];
+} {
   const reqRank = variantRank(requiredTier);
 
   // Direct matches sorted highest variant first
@@ -89,8 +97,10 @@ function findBestMatchForReq(
 
   // Fusion coverage matches across all fusion recipes (e.g. LOW-MO -> A-LT / LOADLIFTER, RIV-3T -> RIC / IG / KX)
   let bestFusionMet: OwnedDroid | undefined;
+  const coveringFusionIds: string[] = [];
   for (const [fusionId, covers] of FUSION_COVERAGE.entries()) {
     if (!covers.includes(droidId)) continue;
+    coveringFusionIds.push(fusionId);
     for (const item of inventory) {
       if (item.droidId !== fusionId) continue;
       if (variantRank(item.variant) < reqRank) continue;
@@ -101,9 +111,63 @@ function findBestMatchForReq(
   }
   if (bestFusionMet) return { metBy: bestFusionMet, shortcutBy: bestFusionMet.droidId };
 
-  if (direct.length > 0) {
-    return { upgradeCandidate: direct[0] };
+  // Collect all upgradeable owned options (highest owned copy of direct droid + highest copy of each covering fusion)
+  const upgradeOptions: UpgradeOption[] = [];
+  if (direct.length > 0 && variantRank(direct[0].variant) < reqRank) {
+    const item = direct[0];
+    const chips = getUpgradeChipsNeeded(droidId, item.variant, requiredTier);
+    if (chips !== null) {
+      upgradeOptions.push({
+        droidId,
+        ownedUid: item.uid,
+        currentVariant: item.variant,
+        targetVariant: requiredTier,
+        upgradeChipsNeeded: chips,
+        isFusion: false,
+      });
+    }
   }
+
+  for (const fusionId of coveringFusionIds) {
+    const fusionOwned = inventory
+      .filter((item) => item.droidId === fusionId && variantRank(item.variant) < reqRank)
+      .sort((a, b) => variantRank(b.variant) - variantRank(a.variant))[0];
+    if (!fusionOwned) continue;
+    const chips = getUpgradeChipsNeeded(fusionId, fusionOwned.variant, requiredTier);
+    if (chips !== null) {
+      upgradeOptions.push({
+        droidId: fusionId,
+        ownedUid: fusionOwned.uid,
+        currentVariant: fusionOwned.variant,
+        targetVariant: requiredTier,
+        upgradeChipsNeeded: chips,
+        isFusion: true,
+      });
+    }
+  }
+
+  if (upgradeOptions.length > 0) {
+    upgradeOptions.sort((a, b) => {
+      const aChips = a.upgradeChipsNeeded ?? Number.POSITIVE_INFINITY;
+      const bChips = b.upgradeChipsNeeded ?? Number.POSITIVE_INFINITY;
+      if (aChips !== bChips) return aChips - bChips;
+      const rankDiff = variantRank(b.currentVariant) - variantRank(a.currentVariant);
+      if (rankDiff !== 0) return rankDiff;
+      if (a.isFusion !== b.isFusion) return a.isFusion ? 1 : -1;
+      return a.droidId.localeCompare(b.droidId);
+    });
+    const best = upgradeOptions[0];
+    const bestOwned = inventory.find((item) => item.uid === best.ownedUid);
+    if (bestOwned) {
+      return {
+        upgradeCandidate: bestOwned,
+        shortcutBy: best.isFusion ? best.droidId : undefined,
+        upgradeChipsNeeded: best.upgradeChipsNeeded,
+        upgradeOptions,
+      };
+    }
+  }
+
   return {};
 }
 
@@ -136,14 +200,18 @@ export function getNextRebirthProgress(
     }
     if (match.upgradeCandidate) {
       const upgradeChipsNeeded =
-        getUpgradeChipsNeeded(req.droid, match.upgradeCandidate.variant, req.tier) ?? undefined;
+        match.upgradeChipsNeeded ??
+        getUpgradeChipsNeeded(match.upgradeCandidate.droidId, match.upgradeCandidate.variant, req.tier) ??
+        undefined;
       return {
         droid: req.droid,
         requiredTier: req.tier,
         requiredColour: req.colour,
         status: 'UPGRADE_OWNED',
         matchedOwned: match.upgradeCandidate,
+        fulfilledViaShortcut: match.shortcutBy,
         upgradeChipsNeeded,
+        upgradeOptions: match.upgradeOptions,
       };
     }
     return {
@@ -269,7 +337,7 @@ export function evaluateInventory(
   }
 
   // Track which fusion droids already satisfy all future needs of a base droid,
-  // and protect fusion droids actively covering ingredient rebirth steps not covered directly
+  // and protect fusion droids actively covering or offering cheaper upgrade paths for ingredient rebirth steps
   const shortcutSatisfied = new Set<string>();
   const fusionCoverageNeeds = new Map<
     string,
@@ -280,6 +348,7 @@ export function evaluateInventory(
       maxTier: VariantId;
       maxRank: number;
       isCurrentRb: boolean;
+      currentRbTier?: VariantId;
     }
   >();
 
@@ -297,16 +366,24 @@ export function evaluateInventory(
         shortcutSatisfied.add(covered);
       }
 
-      const bestDirectRank = (byDroid.get(covered) ?? []).reduce(
-        (best, item) => Math.max(best, variantRank(item.variant)),
-        0
-      );
+      const bestDirect = (byDroid.get(covered) ?? []).sort(
+        (a, b) => variantRank(b.variant) - variantRank(a.variant)
+      )[0];
+      const bestDirectRank = bestDirect ? variantRank(bestDirect.variant) : 0;
 
       for (const step of remainingSteps) {
         for (const req of step.reqs) {
           if (req.droid !== covered) continue;
           const rRank = variantRank(req.tier);
-          if (fusionRank < rRank || bestDirectRank >= rRank) continue;
+          if (bestDirectRank >= rRank) continue;
+
+          const fusionChips =
+            fusionRank >= rRank ? 0 : getUpgradeChipsNeeded(fusionId, ownedFusion.variant, req.tier);
+          if (fusionChips === null) continue;
+          const directChips = bestDirect
+            ? getUpgradeChipsNeeded(covered, bestDirect.variant, req.tier) ?? Number.POSITIVE_INFINITY
+            : Number.POSITIVE_INFINITY;
+          if (fusionRank < rRank && bestDirect && fusionChips >= directChips) continue;
 
           const existing = fusionCoverageNeeds.get(fusionId);
           const isCur = step.to === currentRebirth + 1;
@@ -318,6 +395,7 @@ export function evaluateInventory(
               maxTier: req.tier,
               maxRank: rRank,
               isCurrentRb: isCur,
+              currentRbTier: isCur ? req.tier : undefined,
             });
           } else {
             if (!existing.coveredDroids.includes(covered)) {
@@ -332,7 +410,12 @@ export function evaluateInventory(
               existing.maxTier = req.tier;
               existing.maxTierRb = step.to;
             }
-            if (isCur) existing.isCurrentRb = true;
+            if (isCur) {
+              existing.isCurrentRb = true;
+              if (!existing.currentRbTier || rRank > variantRank(existing.currentRbTier)) {
+                existing.currentRbTier = req.tier;
+              }
+            }
           }
         }
       }
@@ -471,11 +554,49 @@ export function evaluateInventory(
         continue;
       }
 
-      // Priority 1b: Owned fusion droid actively covering an ingredient's rebirth steps
+      // Priority 1b: Owned fusion droid actively covering or providing an upgrade path for an ingredient's rebirth steps
       const cov = !directReserved ? fusionCoverageNeeds.get(droidId) : undefined;
       if (cov) {
         directReserved = true;
         const coveredLabel = cov.coveredDroids.join(' / ');
+        const haveLabel = VARIANT_STYLES[item.variant].label;
+
+        if (cov.isCurrentRb && cov.currentRbTier && itemRank < variantRank(cov.currentRbTier)) {
+          const curNeedLabel = VARIANT_STYLES[cov.currentRbTier].label;
+          const upChips = getUpgradeChipsNeeded(item.droidId, item.variant, cov.currentRbTier) ?? undefined;
+          const chipTag = formatChipCost(upChips);
+          verdicts[item.uid] = {
+            uid: item.uid,
+            kind: 'KEEP_UPGRADE',
+            headline: `Upgrade → ${curNeedLabel} (for ${coveredLabel} · RB ${currentRebirth + 1})`,
+            detail: `Have ${haveLabel} → Upgrade ${droidId} to ${curNeedLabel} for ${coveredLabel} (RB ${currentRebirth + 1})${chipTag ? ` · ${chipTag}` : ''}`,
+            targetRb: currentRebirth + 1,
+            targetVariant: cov.currentRbTier,
+            upgradeChipsNeeded: upChips,
+            estimatedChips: chips,
+            estimatedCredits: credits,
+          };
+          continue;
+        }
+
+        if (itemRank < cov.maxRank) {
+          const maxNeedLabel = VARIANT_STYLES[cov.maxTier].label;
+          const upChips = getUpgradeChipsNeeded(item.droidId, item.variant, cov.maxTier) ?? undefined;
+          const chipTag = formatChipCost(upChips);
+          verdicts[item.uid] = {
+            uid: item.uid,
+            kind: 'KEEP_UPGRADE',
+            headline: `Upgrade → ${maxNeedLabel} (for ${coveredLabel} · RB ${cov.maxTierRb})`,
+            detail: `Have ${haveLabel} → Upgrade ${droidId} to ${maxNeedLabel} for ${coveredLabel} (RB ${cov.maxTierRb})${chipTag ? ` · ${chipTag}` : ''}`,
+            targetRb: cov.maxTierRb,
+            targetVariant: cov.maxTier,
+            upgradeChipsNeeded: upChips,
+            estimatedChips: chips,
+            estimatedCredits: credits,
+          };
+          continue;
+        }
+
         verdicts[item.uid] = {
           uid: item.uid,
           kind: cov.isCurrentRb ? 'KEEP_CURRENT_RB' : 'KEEP_FUTURE_RB',
@@ -657,8 +778,10 @@ export function getUpcomingNeeds(
     const bestVar = bestOwned?.variant ?? null;
     const status = targetMatch.metBy ? 'READY' : bestVar ? 'NEEDS_UPGRADE' : 'MISSING';
     const upgradeChipsNeeded =
-      status === 'NEEDS_UPGRADE' && bestVar
-        ? getUpgradeChipsNeeded(droidId, bestVar, targetReq.tier) ?? undefined
+      status === 'NEEDS_UPGRADE' && bestOwned
+        ? targetMatch.upgradeChipsNeeded ??
+          getUpgradeChipsNeeded(bestOwned.droidId, bestOwned.variant, targetReq.tier) ??
+          undefined
         : undefined;
 
     out.push({
@@ -669,8 +792,10 @@ export function getUpcomingNeeds(
       rebirthsNeededIn: [...info.rbs].sort((a, b) => a - b),
       forFusionOf: [...info.fusions],
       bestOwnedVariant: bestVar,
+      bestOwnedDroidId: bestOwned?.droidId ?? null,
       status,
       upgradeChipsNeeded,
+      upgradeOptions: status === 'NEEDS_UPGRADE' ? targetMatch.upgradeOptions : undefined,
     });
   }
 

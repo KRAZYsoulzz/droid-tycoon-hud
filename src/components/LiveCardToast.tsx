@@ -1,6 +1,6 @@
 import React from 'react';
 import { CheckCircle2, FlaskConical, ShieldAlert, Sparkles } from 'lucide-react';
-import { VARIANT_STYLES } from '../data';
+import { VARIANT_STYLES, formatChipCost } from '../data';
 import type { DroidNeedTimeline } from '../lib/sellAdvisor';
 import type { SellVerdict, VariantId } from '../types/game';
 import { VariantBadge } from './Badges';
@@ -24,6 +24,7 @@ export const LiveCardToast: React.FC<LiveCardToastProps> = ({
   const nextNeed = timeline.nextNeed ?? (coveredNeed ? { tier: coveredNeed.nextTier, rb: coveredNeed.nextRb } : null);
   const maxNeed = timeline.maxNeed ?? (coveredNeed ? { tier: coveredNeed.maxTier, rb: coveredNeed.maxRb } : null);
   const isCovering = !timeline.nextNeed && Boolean(coveredNeed);
+  const isCoveringUpgrade = isCovering && verdict?.kind === 'KEEP_UPGRADE';
   const hasDistinctMax =
     Boolean(nextNeed && maxNeed) &&
     (maxNeed!.rb !== nextNeed!.rb || maxNeed!.tier !== nextNeed!.tier);
@@ -70,28 +71,37 @@ export const LiveCardToast: React.FC<LiveCardToastProps> = ({
       ) : (
         <div className="mt-2 space-y-1.5">
           <div
-            className={`flex items-center gap-2 rounded-xl border px-2.5 py-1.5 ${
+            className={`flex items-center justify-between gap-2 rounded-xl border px-2.5 py-1.5 ${
               isFusion
                 ? 'border-fuchsia-400/35 bg-fuchsia-500/15'
                 : 'border-amber-400/35 bg-amber-500/15'
             }`}
           >
-            {isFusion ? (
-              <FlaskConical className="h-4 w-4 shrink-0 text-fuchsia-300" />
-            ) : (
-              <ShieldAlert className="h-4 w-4 shrink-0 text-amber-300" />
+            <div className="flex items-center gap-2 min-w-0">
+              {isFusion ? (
+                <FlaskConical className="h-4 w-4 shrink-0 text-fuchsia-300" />
+              ) : (
+                <ShieldAlert className="h-4 w-4 shrink-0 text-amber-300" />
+              )}
+              <span
+                className={`font-display truncate text-[12px] font-black tracking-wide ${
+                  isFusion ? 'text-fuchsia-200' : 'text-amber-200'
+                }`}
+              >
+                {isFusion
+                  ? 'KEEP · FUSION INGREDIENT'
+                  : isCoveringUpgrade && coveredNeed
+                  ? `KEEP · UPGRADE FOR ${coveredNeed.droidIds.join(' / ')}`
+                  : isCovering && coveredNeed
+                  ? `KEEP · COVERS ${coveredNeed.droidIds.join(' / ')}`
+                  : 'KEEP · NEEDED FOR REBIRTH'}
+              </span>
+            </div>
+            {isCoveringUpgrade && typeof verdict?.upgradeChipsNeeded === 'number' && (
+              <span className="shrink-0 rounded-md bg-black/35 px-1.5 py-0.5 font-mono-tabular text-[10px] font-bold text-amber-100">
+                {formatChipCost(verdict.upgradeChipsNeeded)}
+              </span>
             )}
-            <span
-              className={`font-display text-[12px] font-black tracking-wide ${
-                isFusion ? 'text-fuchsia-200' : 'text-amber-200'
-              }`}
-            >
-              {isFusion
-                ? 'KEEP · FUSION INGREDIENT'
-                : isCovering && coveredNeed
-                ? `KEEP · COVERS ${coveredNeed.droidIds.join(' / ')}`
-                : 'KEEP · NEEDED FOR REBIRTH'}
-            </span>
           </div>
 
           {/* Next Needed + Max Needed Grid */}

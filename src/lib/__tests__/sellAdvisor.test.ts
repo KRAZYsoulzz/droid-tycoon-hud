@@ -263,7 +263,78 @@ describe('sellAdvisor', () => {
       getUpcomingNeeds([mkDroid('lowmo_gold', 'LOW-MO', 'GOLD')], 'RBC3', 24, 'target', 35).find(
         (n) => n.droidId === 'LOADLIFTER'
       )
-    ).toMatchObject({ status: 'MISSING', firstNeededRb: 33, nextRequiredVariant: 'GALACTIC' });
+    ).toMatchObject({
+      status: 'NEEDS_UPGRADE',
+      firstNeededRb: 33,
+      nextRequiredVariant: 'GALACTIC',
+      bestOwnedDroidId: 'LOW-MO',
+      bestOwnedVariant: 'GOLD',
+    });
     expect(evaluateInventory(partialInv, 'RBC3', 24, opts)['load_gal'].kind).not.toBe('SAFE_TO_SELL');
+  });
+
+  it('ranks direct vs covering fusion upgrade options by chip cost and surfaces nested secondary options', () => {
+    const opts = { ...DEFAULT_ADVISOR_OPTIONS, lookaheadScope: 'target' as const, targetRebirth: 35 };
+
+    // 1. Only LOW-MO BESKAR owned at RB 32 on RBC3 (RB 33 requires LOADLIFTER GALACTIC)
+    const fusionOnly = [mkDroid('lm_bes', 'LOW-MO', 'BESKAR')];
+    const progOnly = getNextRebirthProgress(fusionOnly, 'RBC3', 32);
+    expect(progOnly.slots.find((s) => s.droid === 'LOADLIFTER')).toMatchObject({
+      status: 'UPGRADE_OWNED',
+      fulfilledViaShortcut: 'LOW-MO',
+      upgradeChipsNeeded: 60000,
+    });
+    expect(progOnly.slots.find((s) => s.droid === 'LOADLIFTER')?.matchedOwned?.droidId).toBe('LOW-MO');
+    expect(progOnly.slots.find((s) => s.droid === 'LOADLIFTER')?.upgradeOptions).toHaveLength(1);
+    const verOnly = evaluateInventory(fusionOnly, 'RBC3', 32, opts);
+    expect(verOnly['lm_bes'].kind).toBe('KEEP_UPGRADE');
+    expect(verOnly['lm_bes'].headline).toContain('LOADLIFTER');
+    expect(verOnly['lm_bes'].targetRb).toBe(33);
+
+    // 2. Both LOW-MO BESKAR (60K) and LOADLIFTER BASE (116K) owned -> LOW-MO leads, LOADLIFTER nested second
+    const fusionCheaper = [
+      mkDroid('lm_bes', 'LOW-MO', 'BESKAR'),
+      mkDroid('ll_base', 'LOADLIFTER', 'BASE'),
+    ];
+    const progFusionFirst = getNextRebirthProgress(fusionCheaper, 'RBC3', 32);
+    const slotFusionFirst = progFusionFirst.slots.find((s) => s.droid === 'LOADLIFTER')!;
+    expect(slotFusionFirst.fulfilledViaShortcut).toBe('LOW-MO');
+    expect(slotFusionFirst.upgradeChipsNeeded).toBe(60000);
+    expect(slotFusionFirst.upgradeOptions?.map((o) => [o.droidId, o.upgradeChipsNeeded])).toEqual([
+      ['LOW-MO', 60000],
+      ['LOADLIFTER', 116000],
+    ]);
+    const needFusionFirst = getUpcomingNeeds(fusionCheaper, 'RBC3', 32, 'target', 35).find(
+      (n) => n.droidId === 'LOADLIFTER'
+    )!;
+    expect(needFusionFirst.bestOwnedDroidId).toBe('LOW-MO');
+    expect(needFusionFirst.upgradeChipsNeeded).toBe(60000);
+    expect(needFusionFirst.upgradeOptions?.map((o) => o.droidId)).toEqual(['LOW-MO', 'LOADLIFTER']);
+
+    // 3. Both LOW-MO BASE (116K) and LOADLIFTER BESKAR (60K) owned -> LOADLIFTER leads, LOW-MO nested second
+    const directCheaper = [
+      mkDroid('lm_base', 'LOW-MO', 'BASE'),
+      mkDroid('ll_bes', 'LOADLIFTER', 'BESKAR'),
+    ];
+    const slotDirectFirst = getNextRebirthProgress(directCheaper, 'RBC3', 32).slots.find(
+      (s) => s.droid === 'LOADLIFTER'
+    )!;
+    expect(slotDirectFirst.fulfilledViaShortcut).toBeUndefined();
+    expect(slotDirectFirst.upgradeChipsNeeded).toBe(60000);
+    expect(slotDirectFirst.upgradeOptions?.map((o) => [o.droidId, o.upgradeChipsNeeded])).toEqual([
+      ['LOADLIFTER', 60000],
+      ['LOW-MO', 116000],
+    ]);
+
+    // 4. Rarity chip-cost check: Mythic LUG-G DIAMOND (14K) vs Common R5 GOLD (65 chips) for R5 RAINBOW at RB 9
+    const rarityDiffInv = [
+      mkDroid('lugg', 'LUG-G', 'DIAMOND'),
+      mkDroid('r5', 'R5', 'GOLD'),
+    ];
+    const r5Slot = getNextRebirthProgress(rarityDiffInv, 'RBC3', 8).slots.find((s) => s.droid === 'R5')!;
+    expect(r5Slot.upgradeOptions?.map((o) => [o.droidId, o.upgradeChipsNeeded])).toEqual([
+      ['R5', 65],
+      ['LUG-G', 14000],
+    ]);
   });
 });

@@ -221,6 +221,10 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
                   const vStyle = VARIANT_STYLES[slot.requiredTier];
                   const meta = GAME_DATA.droids[slot.droid];
                   const ownedStyle = slot.matchedOwned ? VARIANT_STYLES[slot.matchedOwned.variant] : null;
+                  const upgradeTargetId =
+                    isUpgrade && slot.matchedOwned ? slot.matchedOwned.droidId : slot.droid;
+                  const secondaryOptions =
+                    isUpgrade && slot.upgradeOptions ? slot.upgradeOptions.slice(1) : [];
 
                   return (
                     <button
@@ -230,14 +234,16 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
                         isMet
                           ? 'Click to unmark owned'
                           : isUpgrade && ownedStyle
-                          ? `Have ${ownedStyle.label} → Upgrade to ${vStyle.label}${
+                          ? `${
+                              slot.fulfilledViaShortcut ? `Via ${slot.fulfilledViaShortcut} · ` : ''
+                            }Have ${ownedStyle.label} → Upgrade to ${vStyle.label}${
                               typeof slot.upgradeChipsNeeded === 'number'
                                 ? ` (${slot.upgradeChipsNeeded.toLocaleString()} chips)`
                                 : ''
                             }`
                           : 'Click to mark owned'
                       }
-                      onClick={() => onFulfillRebirthReq(slot.droid, slot.requiredTier)}
+                      onClick={() => onFulfillRebirthReq(upgradeTargetId, slot.requiredTier)}
                       className={`group relative flex flex-col justify-between overflow-hidden rounded-xl text-left cursor-pointer transition-all px-3 py-2.5 ${
                         isMet
                           ? 'glass-tile-emerald hover:brightness-110'
@@ -263,26 +269,45 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
                       </div>
                       <div className="mt-1.5 flex items-center justify-between gap-1.5 text-xs">
                         {isUpgrade && ownedStyle ? (
-                          <div className="flex flex-wrap items-center gap-x-1 gap-y-0.5 text-[11px] leading-snug">
-                            <span className="text-slate-300">Have</span>
-                            <span className={`font-semibold ${ownedStyle.text}`}>
-                              {ownedStyle.label}
-                            </span>
-                            <span className="text-sky-200/75" aria-hidden="true">→</span>
-                            <span className="text-slate-300">Need</span>
-                            <span className={`font-semibold ${vStyle.text}`}>
-                              {vStyle.label}
-                            </span>
-                            {typeof slot.upgradeChipsNeeded === 'number' && (
-                              <>
-                                <span className="text-sky-200/45" aria-hidden="true">·</span>
-                                <span
-                                  className="font-mono-tabular font-semibold text-sky-200 whitespace-nowrap"
-                                  title={`${slot.upgradeChipsNeeded.toLocaleString()} upgrade chips needed`}
-                                >
-                                  {formatChipCost(slot.upgradeChipsNeeded)}
-                                </span>
-                              </>
+                          <div className="w-full space-y-1">
+                            {slot.fulfilledViaShortcut && (
+                              <div className="text-[10.5px] font-semibold text-fuchsia-300">
+                                Via {slot.fulfilledViaShortcut}
+                              </div>
+                            )}
+                            <div className="flex flex-wrap items-center gap-x-1 gap-y-0.5 text-[11px] leading-snug">
+                              <span className="text-slate-300">Have</span>
+                              <span className={`font-semibold ${ownedStyle.text}`}>
+                                {ownedStyle.label}
+                              </span>
+                              <span className="text-sky-200/75" aria-hidden="true">→</span>
+                              <span className="text-slate-300">Need</span>
+                              <span className={`font-semibold ${vStyle.text}`}>
+                                {vStyle.label}
+                              </span>
+                              {typeof slot.upgradeChipsNeeded === 'number' && (
+                                <>
+                                  <span className="text-sky-200/45" aria-hidden="true">·</span>
+                                  <span
+                                    className="font-mono-tabular font-semibold text-sky-200 whitespace-nowrap"
+                                    title={`${slot.upgradeChipsNeeded.toLocaleString()} upgrade chips needed`}
+                                  >
+                                    {formatChipCost(slot.upgradeChipsNeeded)}
+                                  </span>
+                                </>
+                              )}
+                            </div>
+                            {secondaryOptions.length > 0 && (
+                              <div className="mt-1.5 ml-1.5 border-l-2 border-white/15 pl-2 space-y-0.5 text-[10px] text-slate-400">
+                                {secondaryOptions.map((opt) => (
+                                  <div key={opt.ownedUid} className="truncate font-mono-tabular">
+                                    or {opt.isFusion ? `Via ${opt.droidId}` : opt.droidId}
+                                    {typeof opt.upgradeChipsNeeded === 'number'
+                                      ? ` · ${formatChipCost(opt.upgradeChipsNeeded)}`
+                                      : ''}
+                                  </div>
+                                ))}
+                              </div>
                             )}
                           </div>
                         ) : (
@@ -845,87 +870,134 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
               remainingNeeds.slice(0, 35).map((need) => {
                 const meta = GAME_DATA.droids[need.droidId];
                 const isUpgradeNeed = need.status === 'NEEDS_UPGRADE' && Boolean(need.bestOwnedVariant);
+                const primaryDroidId =
+                  isUpgradeNeed && need.bestOwnedDroidId ? need.bestOwnedDroidId : need.droidId;
+                const isPrimaryFusion = Boolean(
+                  isUpgradeNeed && need.bestOwnedDroidId && need.bestOwnedDroidId !== need.droidId
+                );
+                const secondaryOptions =
+                  isUpgradeNeed && need.upgradeOptions ? need.upgradeOptions.slice(1) : [];
                 return (
                   <div
                     key={need.droidId}
-                    className="flex items-center justify-between gap-2.5 px-4 py-2.5 transition-colors hover:bg-white/[0.035]"
+                    className="px-4 py-2.5 transition-colors hover:bg-white/[0.035]"
                   >
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <div className="flex items-center gap-2">
-                        <span className="font-display truncate text-[13px] font-bold text-white">
-                          {need.droidId}
-                        </span>
-                        {meta && <RarityBadge rarity={meta.rarity} compact />}
-                        <span className="font-mono-tabular text-[11px] font-semibold text-sky-300">
-                          RB {need.firstNeededRb}
-                        </span>
-                      </div>
-
-                      {isUpgradeNeed && need.bestOwnedVariant ? (
-                        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px]">
-                          <span className="text-slate-400">Have</span>
-                          <VariantBadge variant={need.bestOwnedVariant} compact />
-                          <span className="text-slate-500" aria-hidden="true">→</span>
-                          <span className="text-slate-400">Need</span>
-                          <VariantBadge variant={need.maxRequiredVariant} compact />
-                          {typeof need.upgradeChipsNeeded === 'number' && (
-                            <>
-                              <span className="text-white/25" aria-hidden="true">·</span>
-                              <span
-                                className="font-mono-tabular font-semibold text-sky-300"
-                                title={`${need.upgradeChipsNeeded.toLocaleString()} upgrade chips needed`}
-                              >
-                                {formatChipCost(need.upgradeChipsNeeded)}
-                              </span>
-                            </>
-                          )}
+                    <div className="flex items-center justify-between gap-2.5">
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex items-center gap-2">
+                          <span className="font-display truncate text-[13px] font-bold text-white">
+                            {need.droidId}
+                          </span>
+                          {meta && <RarityBadge rarity={meta.rarity} compact />}
+                          <span className="font-mono-tabular text-[11px] font-semibold text-sky-300">
+                            RB {need.firstNeededRb}
+                          </span>
                         </div>
-                      ) : (
-                        need.forFusionOf.length > 0 && (
+
+                        {isUpgradeNeed && need.bestOwnedVariant ? (
+                          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px]">
+                            {isPrimaryFusion && (
+                              <span className="rounded bg-fuchsia-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-fuchsia-300">
+                                Via {need.bestOwnedDroidId}
+                              </span>
+                            )}
+                            <span className="text-slate-400">Have</span>
+                            <VariantBadge variant={need.bestOwnedVariant} compact />
+                            <span className="text-slate-500" aria-hidden="true">→</span>
+                            <span className="text-slate-400">Need</span>
+                            <VariantBadge variant={need.nextRequiredVariant} compact />
+                            {typeof need.upgradeChipsNeeded === 'number' && (
+                              <>
+                                <span className="text-white/25" aria-hidden="true">·</span>
+                                <span
+                                  className="font-mono-tabular font-semibold text-sky-300"
+                                  title={`${need.upgradeChipsNeeded.toLocaleString()} upgrade chips needed`}
+                                >
+                                  {formatChipCost(need.upgradeChipsNeeded)}
+                                </span>
+                              </>
+                            )}
+                          </div>
+                        ) : (
+                          need.forFusionOf.length > 0 && (
+                            <div className="truncate text-[11px] text-fuchsia-300">
+                              Fuse {need.forFusionOf.join(', ')}
+                            </div>
+                          )
+                        )}
+
+                        {isUpgradeNeed && need.forFusionOf.length > 0 && (
                           <div className="truncate text-[11px] text-fuchsia-300">
                             Fuse {need.forFusionOf.join(', ')}
                           </div>
-                        )
-                      )}
-
-                      {isUpgradeNeed && need.forFusionOf.length > 0 && (
-                        <div className="truncate text-[11px] text-fuchsia-300">
-                          Fuse {need.forFusionOf.join(', ')}
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="flex items-center gap-2 shrink-0">
-                      {!isUpgradeNeed && (
-                        <VariantBadge variant={need.maxRequiredVariant} compact />
-                      )}
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onFulfillRebirthReq(need.droidId, need.maxRequiredVariant)
-                        }
-                        title={
-                          isUpgradeNeed && need.bestOwnedVariant
-                            ? `Upgrade ${VARIANT_STYLES[need.bestOwnedVariant].label} → ${VARIANT_STYLES[need.maxRequiredVariant].label}${
-                                typeof need.upgradeChipsNeeded === 'number'
-                                  ? ` (${need.upgradeChipsNeeded.toLocaleString()} chips)`
-                                  : ''
-                              }`
-                            : 'Mark owned'
-                        }
-                        className={`rounded-lg border p-1.5 transition-colors ${
-                          isUpgradeNeed
-                            ? 'border-sky-300/40 bg-sky-400/15 text-sky-200 hover:bg-sky-400/25'
-                            : 'border-white/[0.12] bg-white/[0.05] text-slate-300 hover:border-sky-300/50 hover:text-sky-200'
-                        }`}
-                      >
-                        {need.status === 'NEEDS_UPGRADE' ? (
-                          <ArrowUp className="h-3.5 w-3.5" />
-                        ) : (
-                          <Plus className="h-3.5 w-3.5" />
                         )}
-                      </button>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        {!isUpgradeNeed && (
+                          <VariantBadge variant={need.nextRequiredVariant} compact />
+                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onFulfillRebirthReq(primaryDroidId, need.nextRequiredVariant)
+                          }
+                          title={
+                            isUpgradeNeed && need.bestOwnedVariant
+                              ? `${isPrimaryFusion ? `Upgrade ${need.bestOwnedDroidId}: ` : 'Upgrade '}${VARIANT_STYLES[need.bestOwnedVariant].label} → ${VARIANT_STYLES[need.nextRequiredVariant].label}${
+                                  typeof need.upgradeChipsNeeded === 'number'
+                                    ? ` (${need.upgradeChipsNeeded.toLocaleString()} chips)`
+                                    : ''
+                                }`
+                              : 'Mark owned'
+                          }
+                          className={`rounded-lg border p-1.5 transition-colors ${
+                            isUpgradeNeed
+                              ? 'border-sky-300/40 bg-sky-400/15 text-sky-200 hover:bg-sky-400/25'
+                              : 'border-white/[0.12] bg-white/[0.05] text-slate-300 hover:border-sky-300/50 hover:text-sky-200'
+                          }`}
+                        >
+                          {need.status === 'NEEDS_UPGRADE' ? (
+                            <ArrowUp className="h-3.5 w-3.5" />
+                          ) : (
+                            <Plus className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+                      </div>
                     </div>
+                    {secondaryOptions.length > 0 && (
+                      <div className="mt-1.5 ml-3 border-l-2 border-white/[0.14] pl-2.5 space-y-1">
+                        {secondaryOptions.map((opt) => (
+                          <div
+                            key={opt.ownedUid}
+                            className="flex items-center justify-between gap-2 text-[10.5px] text-slate-400"
+                          >
+                            <div className="flex flex-wrap items-center gap-1 min-w-0">
+                              <span className="text-slate-500">or</span>
+                              <span className="font-semibold text-slate-300">
+                                {opt.isFusion ? `Via ${opt.droidId}` : opt.droidId}
+                              </span>
+                              <VariantBadge variant={opt.currentVariant} compact />
+                              <span className="text-slate-500" aria-hidden="true">→</span>
+                              <VariantBadge variant={opt.targetVariant} compact />
+                              {typeof opt.upgradeChipsNeeded === 'number' && (
+                                <span className="font-mono-tabular text-slate-300">
+                                  · {formatChipCost(opt.upgradeChipsNeeded)}
+                                </span>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => onFulfillRebirthReq(opt.droidId, opt.targetVariant)}
+                              title={`Upgrade ${opt.droidId}: ${VARIANT_STYLES[opt.currentVariant].label} → ${VARIANT_STYLES[opt.targetVariant].label}`}
+                              className="shrink-0 rounded border border-white/[0.12] bg-white/[0.04] p-1 text-slate-300 hover:border-sky-300/40 hover:text-sky-200 transition-colors"
+                            >
+                              <ArrowUp className="h-3 w-3" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 );
               })
