@@ -1021,8 +1021,33 @@ ipcMain.handle('updater:check', async () => {
   }
 });
 
+function terminateWorkerProcesses() {
+  isAppQuitting = true;
+  if (paddleRestartTimer) {
+    clearTimeout(paddleRestartTimer);
+    paddleRestartTimer = null;
+  }
+  if (paddleWorker) {
+    try {
+      void paddleWorker.terminate();
+    } catch {
+      // ignore
+    }
+    paddleWorker = null;
+  }
+  if (scannerProc && !scannerProc.killed) {
+    try {
+      scannerProc.stdin.write(JSON.stringify({ cmd: 'exit' }) + '\n');
+      scannerProc.kill();
+    } catch {
+      // ignore
+    }
+  }
+}
+
 ipcMain.handle('updater:install', () => {
   if (autoUpdater) {
+    terminateWorkerProcesses();
     autoUpdater.quitAndInstall(false, true);
   }
 });
@@ -1337,10 +1362,6 @@ if (gotSingleInstanceLock) {
 app.on('will-quit', () => {
   isAppQuitting = true;
   globalShortcut.unregisterAll();
-  if (paddleRestartTimer) {
-    clearTimeout(paddleRestartTimer);
-    paddleRestartTimer = null;
-  }
   if (stateWriteTimer) {
     clearTimeout(stateWriteTimer);
     stateWriteTimer = null;
@@ -1354,22 +1375,9 @@ app.on('will-quit', () => {
     writeJsonSafe(STATE_FILE, pendingStateWrite);
     pendingStateWrite = null;
   }
-  if (paddleWorker) {
-    try {
-      void paddleWorker.terminate();
-    } catch {
-      // ignore
-    }
-    paddleWorker = null;
-  }
-  if (scannerProc && !scannerProc.killed) {
-    try {
-      scannerProc.stdin.write(JSON.stringify({ cmd: 'exit' }) + '\n');
-      scannerProc.kill();
-    } catch {
-      // ignore
-    }
-  }
+  terminateWorkerProcesses();
+  // Ensure native ONNX Runtime C++ threads never keep a zombie headless Electron process alive during NSIS updates
+  setTimeout(() => process.exit(0), 250).unref();
 });
 
 app.on('window-all-closed', () => {

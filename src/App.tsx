@@ -174,6 +174,19 @@ export function App() {
     };
   }, []);
 
+  // Ensure Windows Graphics Capture tracks always release cleanly before Chromium unloads
+  useEffect(() => {
+    const stopWatcher = () => {
+      wgcWatcherRef.current?.stop();
+    };
+    window.addEventListener('beforeunload', stopWatcher);
+    window.addEventListener('pagehide', stopWatcher);
+    return () => {
+      window.removeEventListener('beforeunload', stopWatcher);
+      window.removeEventListener('pagehide', stopWatcher);
+    };
+  }, []);
+
   // Auto-dismiss bug report status notice
   useEffect(() => {
     if (!bugReportNotice) return;
@@ -1521,6 +1534,8 @@ export function App() {
   }, []);
 
   const handleInstallUpdate = useCallback(async () => {
+    wgcWatcherRef.current?.stop();
+    await new Promise((r) => window.setTimeout(r, 150));
     await window.droidHud?.installUpdate?.();
   }, []);
 
