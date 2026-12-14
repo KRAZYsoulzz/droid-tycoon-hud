@@ -420,6 +420,19 @@ function resolveInitialWindowBounds(savedBounds) {
   };
 }
 
+function stripNativeWindowFrame(win) {
+  if (process.platform !== 'win32' || !win || win.isDestroyed()) return;
+  try {
+    const buf = win.getNativeWindowHandle();
+    if (!buf || buf.length < 4) return;
+    const hwnd = buf.length >= 8 ? Number(buf.readBigUInt64LE(0)) : buf.readUInt32LE(0);
+    if (!hwnd) return;
+    void sendScannerCommand({ cmd: 'strip_window_frame', hwnd }, 4000).catch(() => {});
+  } catch {
+    // ignore on non-Windows
+  }
+}
+
 function createWindow() {
   const savedBounds = readJsonSafe(BOUNDS_FILE, null);
   const { x, y, width, height } = resolveInitialWindowBounds(savedBounds);
@@ -456,6 +469,10 @@ function createWindow() {
   mainWindow.on('page-title-updated', (e) => e.preventDefault());
   mainWindow.setAlwaysOnTop(true, 'screen-saver');
   mainWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  mainWindow.once('ready-to-show', () => stripNativeWindowFrame(mainWindow));
+  mainWindow.webContents.once('did-finish-load', () => stripNativeWindowFrame(mainWindow));
+  mainWindow.on('show', () => stripNativeWindowFrame(mainWindow));
+  mainWindow.on('restore', () => stripNativeWindowFrame(mainWindow));
 
   const devUrl = process.env.VITE_DEV_SERVER_URL;
   if (devUrl) {
@@ -486,6 +503,7 @@ function registerShortcuts() {
     if (!mainWindow) return;
     isClickThrough = !isClickThrough;
     mainWindow.setIgnoreMouseEvents(isClickThrough, { forward: true });
+    stripNativeWindowFrame(mainWindow);
     mainWindow.webContents.send('hud:click-through-changed', isClickThrough);
   });
 
@@ -535,12 +553,14 @@ ipcMain.handle('window:set-mode', (_, mode) => {
     const clampedY = Math.max(hudDisplay.y, Math.min(hudDisplay.y + hudDisplay.height - h, curPos[1]));
     mainWindow.setBounds({ x: clampedX, y: clampedY, width: w, height: h }, false);
   }
+  stripNativeWindowFrame(mainWindow);
 });
 
 ipcMain.handle('window:set-click-through', (_, enabled) => {
   if (!mainWindow) return false;
   isClickThrough = Boolean(enabled);
   mainWindow.setIgnoreMouseEvents(isClickThrough, { forward: true });
+  stripNativeWindowFrame(mainWindow);
   mainWindow.webContents.send('hud:click-through-changed', isClickThrough);
   return isClickThrough;
 });
@@ -555,6 +575,7 @@ ipcMain.handle('window:set-opacity', (_, opacity) => {
   const clamped = Math.max(0.35, Math.min(1, Number(opacity) || 1));
   try {
     mainWindow.setOpacity(clamped);
+    stripNativeWindowFrame(mainWindow);
   } catch {
     // ignore on platforms without native window opacity
   }

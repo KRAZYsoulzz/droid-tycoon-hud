@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 
 Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName System.Windows.Forms
@@ -213,6 +213,41 @@ public static class FastOcrHelper {
     private static extern IntPtr CreateDIBSection(
         IntPtr hdc, ref BITMAPINFO pbmi, uint iUsage,
         out IntPtr ppvBits, IntPtr hSection, uint dwOffset);
+
+    [DllImport("user32.dll")]
+    private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+
+    [DllImport("user32.dll")]
+    private static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int dwAttribute, ref int pvAttribute, int cbAttribute);
+
+    public static bool StripWindowFrame(long hwndLong) {
+        try {
+            IntPtr hwnd = new IntPtr(hwndLong);
+            if (hwnd == IntPtr.Zero) return false;
+            int ncrp = 1; // DWMNCRP_DISABLED
+            DwmSetWindowAttribute(hwnd, 2, ref ncrp, sizeof(int));
+            int corner = 1; // DWMWCP_DONOTROUND
+            DwmSetWindowAttribute(hwnd, 33, ref corner, sizeof(int));
+            int noBorder = unchecked((int)0xFFFFFFFE); // DWMWA_COLOR_NONE
+            DwmSetWindowAttribute(hwnd, 34, ref noBorder, sizeof(int));
+
+            int style = GetWindowLong(hwnd, -16); // GWL_STYLE
+            int stripMask = 0x00C00000 | 0x00040000 | 0x00800000 | 0x00400000 | 0x00080000 | 0x00010000; // WS_CAPTION|WS_THICKFRAME|WS_BORDER|WS_DLGFRAME|WS_SYSMENU|WS_MAXIMIZEBOX
+            int newStyle = (style & ~stripMask) | unchecked((int)0x80000000); // WS_POPUP
+            SetWindowLong(hwnd, -16, newStyle);
+            // SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE|SWP_FRAMECHANGED
+            SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0, 0x0002 | 0x0001 | 0x0004 | 0x0010 | 0x0020);
+            return true;
+        } catch {
+            return false;
+        }
+    }
 
     private static readonly object _probeGdiLock = new object();
     private static IntPtr _probeMemDc = IntPtr.Zero;
@@ -2630,6 +2665,15 @@ try {
 
             if ($req.cmd -eq 'ping') {
                 $reply = @{ ok = $true; warm = $true }
+                if ($rid -ge 0) { $reply['_rid'] = $rid }
+                [NativeStreamWatcher]::EmitLine(($reply | ConvertTo-Json -Compress))
+            }
+            elseif ($req.cmd -eq 'strip_window_frame') {
+                $okStrip = $false
+                if ($null -ne $req.hwnd) {
+                    $okStrip = [NativeStreamWatcher]::StripWindowFrame([int64]$req.hwnd)
+                }
+                $reply = @{ ok = $okStrip }
                 if ($rid -ge 0) { $reply['_rid'] = $rid }
                 [NativeStreamWatcher]::EmitLine(($reply | ConvertTo-Json -Compress))
             }

@@ -142,12 +142,15 @@ export function onDroidCardResolved(
  */
 export function onInputSignal(
   state: SellMachineState,
-  signal: { action: 'click_sell' | 'confirm_sell' | 'cancel_sell' | 'close_card'; source: string },
+  signal: { action: 'click_sell' | 'confirm_sell' | 'cancel_sell' | 'close_card'; source: string; screenKind?: string },
   now: number
 ): { next: SellMachineState; action: SellMachineAction } {
   const recentCard = getFreshActiveCard(state, now);
 
   if (signal.action === 'click_sell') {
+    if (signal.source === 'hook_key_f' && signal.screenKind === 'hud' && !recentCard && !state.pendingSell) {
+      return { next: state, action: { type: 'none' } };
+    }
     const targetDroidId = state.pendingSell?.droidId ?? recentCard?.droidId ?? null;
     const targetVariant = state.pendingSell?.variant ?? recentCard?.variant ?? null;
     return {
@@ -186,6 +189,13 @@ export function onInputSignal(
   }
 
   if (signal.action === 'confirm_sell') {
+    if (
+      (signal.source === 'hook_space' || signal.source === 'hook_enter') &&
+      signal.screenKind === 'hud' &&
+      !state.pendingSell
+    ) {
+      return { next: state, action: { type: 'none' } };
+    }
     // Prevent double-committing the same sale within 650ms
     if (now - state.lastCommittedSaleAt < 650) {
       return { next: { ...state, pendingSell: null }, action: { type: 'none' } };

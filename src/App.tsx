@@ -1189,7 +1189,7 @@ export function App() {
         });
         const { next, action } = onInputSignal(
           sellMachineRef.current,
-          { action: ev.action, source: ev.source },
+          { action: ev.action, source: ev.source, screenKind: ev.screenKind },
           ev.ts || Date.now()
         );
         sellMachineRef.current = next;
