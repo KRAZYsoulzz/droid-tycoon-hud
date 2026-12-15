@@ -988,16 +988,22 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
     const ownerControlsPresent = hasOwnedCardControls(actionsUpper, cardTextUpper);
 
     if (ownerControlsPresent) {
-      const cleanMetaNameLines = cardMeta.filter((l) => !/[/%+]/.test(l));
+      const isNoiseCardLine = (l: string) =>
+        /spawned|sandcrawler|live\s*panel|ltve\s*pangl|safe\s*to\s*sell|keep\s*[·.]|upgrade\s*for|covers\s+/i.test(l);
+      const cleanCardName = cardName.filter((l) => !isNoiseCardLine(l));
+      const cleanCardNamePrefixed = cardNamePrefixed.filter((l) => !isNoiseCardLine(l));
+      const cleanCardNameRaw = cardNameRaw.filter((l) => !isNoiseCardLine(l));
+      const cleanCardNameAdaptive = cardNameAdaptive.filter((l) => !isNoiseCardLine(l));
+      const cleanMetaNameLines = cardMeta.filter((l) => !/[/%+]/.test(l) && !isNoiseCardLine(l));
       const metaMatch = matchDroidName(cleanMetaNameLines);
       // Never accept 2-char IDs (IG, R3, R5, PZ, etc.) from noisy cardMeta fallback lines
       // (cowboy-hat CUSTOMIZE icon is routinely read as standalone "IG" in droid_card_meta).
       const safeMetaMatch = metaMatch && metaMatch.length >= 3 ? metaMatch : null;
       const matchedName =
-        matchDroidName(cardName) ||
-        matchDroidName(cardNamePrefixed) ||
-        matchDroidName(cardNameRaw) ||
-        matchDroidName(cardNameAdaptive) ||
+        matchDroidName(cleanCardName) ||
+        matchDroidName(cleanCardNamePrefixed) ||
+        matchDroidName(cleanCardNameRaw) ||
+        matchDroidName(cleanCardNameAdaptive) ||
         safeMetaMatch;
       const cardHeaderLines = [
         ...cardName,
@@ -1033,9 +1039,9 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
       if (resolved) {
         const sellVariant = inferVariantFromSellChips(resolved.droidId, cardActions, cardSellBtn);
         const visualHint = scan.visualVariant ? normalizeVariantToken(scan.visualVariant) : null;
-        // Priority: stat-verified income match -> explicit header tier -> exact sell-button value -> meta fallback -> visual color hint
+        // Priority: explicit header tier text -> exact sell-button value -> stat-verified income match -> meta fallback -> visual color hint.
+        // Never let a noisy income OCR guess override a literal tier keyword printed on the card header.
         const variant =
-          (resolved.variant && resolved.variant !== ocrVariant ? resolved.variant : null) ??
           ocrHeaderVariant ??
           sellVariant ??
           resolved.variant ??

@@ -350,6 +350,39 @@ describe('ocrParser', () => {
     expect(beskarWithIncomeHatNoise.modal).toBeNull();
   });
 
+  it('prefers explicit header tier over noisy income stat guesses and strips spawn banners from card names', () => {
+    const r8Stellar = parseScannerFrame({
+      ok: true,
+      screenKind: 'droid_card',
+      rois: {
+        droid_card_name: ['R8', 'STELLAR COMMON SWAP2/2', '+7 piekaxe tovel 777', '128/s Astremech'],
+        droid_card_meta: ['R8', 'STELLAR COMMON SWAP2/2', '128/s Astremech'],
+        droid_card_actions: ['WORK 16/18', 'CUSTOMIZE', 'SELL', 'CLOSE'],
+        droid_card_income: ['WORK16/S', '128/s Astremech'],
+      },
+    });
+    expect(r8Stellar.modal?.kind).toBe('droid_card');
+    if (r8Stellar.modal?.kind === 'droid_card') {
+      expect(r8Stellar.modal.droidId).toBe('R8');
+      expect(r8Stellar.modal.variant).toBe('STELLAR');
+    }
+
+    const r9WithSpawnBanner = parseScannerFrame({
+      ok: true,
+      screenKind: 'droid_card',
+      rois: {
+        droid_card_name: ['Beskar Droid (Rare] spawned at the Sa VECT-ARM', 'R9', 'GALACTIC RARE'],
+        droid_card_meta: ['R9', 'GALACTIC RARE', 'SAFE TO SELL'],
+        droid_card_actions: ['SAFE TO SELL', 'WORK 9/15', 'SELL', 'CLOSE'],
+      },
+    });
+    expect(r9WithSpawnBanner.modal?.kind).toBe('droid_card');
+    if (r9WithSpawnBanner.modal?.kind === 'droid_card') {
+      expect(r9WithSpawnBanner.modal.droidId).toBe('R9');
+      expect(r9WithSpawnBanner.modal.variant).toBe('GALACTIC');
+    }
+  });
+
   it('parses the nameless SELL DROID? confirmation modal and fixes C-3P0 / OCR skeleton droid matching', () => {
     const sellConfirm = parseScannerFrame({
       ok: true,

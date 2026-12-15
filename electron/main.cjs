@@ -516,6 +516,11 @@ function ensureToastWindow(monitorIndex = -1) {
   toastWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   toastWindow.setIgnoreMouseEvents(true);
   try {
+    toastWindow.setContentProtection(true);
+  } catch {
+    // ignore on platforms without content protection
+  }
+  try {
     toastWindow.setOpacity(0.96);
   } catch {
     // ignore on platforms without native opacity
