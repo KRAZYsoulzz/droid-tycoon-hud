@@ -66,7 +66,7 @@ export const LiveCardToast: React.FC<LiveCardToastProps> = ({
       {/* Top Row: Heavy Italic Droid Name + Variant + Live Tag */}
       <div className="flex items-center justify-between gap-2 pt-0.5">
         <div className="flex items-center gap-1.5 min-w-0">
-          <span className="font-display truncate text-[15px] font-black italic tracking-tight uppercase text-white drop-shadow-[0_2px_0_rgba(0,0,0,0.8)]">
+          <span className="font-display truncate pr-1 text-[15px] font-black italic tracking-tight uppercase text-white drop-shadow-[0_2px_0_rgba(0,0,0,0.8)]">
             {droidId}
           </span>
           <VariantBadge variant={variant} />
@@ -82,7 +82,7 @@ export const LiveCardToast: React.FC<LiveCardToastProps> = ({
         <div className="mt-2 flex items-center gap-2 rounded-lg border-2 border-[#053b27] bg-gradient-to-b from-[#34ffba] to-[#0fd18b] px-2.5 py-1.5 shadow-[0_3px_0_#064e36]">
           <CheckCircle2 className="h-5 w-5 shrink-0 text-[#042419]" strokeWidth={2.75} />
           <div className="min-w-0 leading-tight">
-            <div className="font-display text-[13.5px] font-black italic uppercase tracking-wide text-[#042419]">
+            <div className="font-display pr-1 text-[13.5px] font-black italic uppercase tracking-wide text-[#042419]">
               SAFE TO SELL
             </div>
             <div className="text-[10px] font-bold text-[#053b27]">
@@ -106,7 +106,7 @@ export const LiveCardToast: React.FC<LiveCardToastProps> = ({
                 <ShieldAlert className="h-4 w-4 shrink-0 text-[#2b1d00]" strokeWidth={2.75} />
               )}
               <span
-                className={`font-display truncate text-[12.5px] font-black italic uppercase tracking-wide ${
+                className={`font-display truncate pr-1 text-[12.5px] font-black italic uppercase tracking-wide ${
                   isFusion ? 'text-[#240038]' : 'text-[#1c1300]'
                 }`}
               >
@@ -132,12 +132,12 @@ export const LiveCardToast: React.FC<LiveCardToastProps> = ({
               className={`grid gap-1.5 ${hasDistinctMax ? 'grid-cols-2' : 'grid-cols-1'}`}
             >
               <div className="rounded-lg border border-[#00eeff]/35 bg-[#07151f]/90 px-2.5 py-1.5">
-                <div className="text-[9px] font-extrabold italic uppercase tracking-wider text-[#6ee7f9]">
+                <div className="pr-1 text-[9px] font-extrabold italic uppercase tracking-wider text-[#6ee7f9]">
                   Next Needed
                 </div>
                 <div className="mt-0.5 flex items-center justify-between gap-1">
                   <span
-                    className={`font-display text-[12px] font-black italic uppercase ${
+                    className={`font-display pr-1 text-[12px] font-black italic uppercase ${
                       VARIANT_STYLES[nextNeed.tier].text
                     }`}
                   >
@@ -151,12 +151,12 @@ export const LiveCardToast: React.FC<LiveCardToastProps> = ({
 
               {hasDistinctMax && maxNeed && (
                 <div className="rounded-lg border border-[#00eeff]/35 bg-[#07151f]/90 px-2.5 py-1.5">
-                  <div className="text-[9px] font-extrabold italic uppercase tracking-wider text-[#6ee7f9]">
+                  <div className="pr-1 text-[9px] font-extrabold italic uppercase tracking-wider text-[#6ee7f9]">
                     Max Needed
                   </div>
                   <div className="mt-0.5 flex items-center justify-between gap-1">
                     <span
-                      className={`font-display text-[12px] font-black italic uppercase ${
+                      className={`font-display pr-1 text-[12px] font-black italic uppercase ${
                         VARIANT_STYLES[maxNeed.tier].text
                       }`}
                     >
@@ -174,7 +174,7 @@ export const LiveCardToast: React.FC<LiveCardToastProps> = ({
           {/* Fusion Target Row */}
           {timeline.fusionNeed && (
             <div className="flex items-center justify-between gap-2 rounded-lg border border-[#e879f9]/45 bg-[#1b0826]/90 px-2.5 py-1.5 text-[11px]">
-              <span className="inline-flex items-center gap-1 font-extrabold italic uppercase text-[#f5d0fe] truncate">
+              <span className="inline-flex items-center gap-1 pr-1 font-extrabold italic uppercase text-[#f5d0fe] truncate">
                 <Sparkles className="h-3 w-3 shrink-0" />
                 Fuse → {timeline.fusionNeed.targetDroid}
               </span>

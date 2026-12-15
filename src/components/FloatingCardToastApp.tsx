@@ -87,7 +87,7 @@ export const FloatingCardToastApp: React.FC = () => {
         >
           {flashStyle.icon ?? <CheckCircle2 className="h-4 w-4 shrink-0 text-slate-300" />}
           <div className="min-w-0 leading-tight">
-            <div className={`font-display truncate text-[12px] font-black italic uppercase tracking-wide ${flashStyle.title}`}>
+            <div className={`font-display truncate pr-1 text-[12px] font-black italic uppercase tracking-wide ${flashStyle.title}`}>
               {payload.flash.title}
             </div>
             {payload.flash.subtitle && (

@@ -479,7 +479,19 @@ function computeToastBounds(monitorIndex = -1, height = lastToastHeight) {
   // Centered directly above the right-hand button stack (WORK / SWAP / FUSION / LOUNGE / CUSTOMIZE / SELL / CLOSE)
   const buttonColCenterX = safeX + safeW * 0.71;
   const x = Math.round(Math.max(wa.x + 8, Math.min(wa.x + wa.width - w - 8, buttonColCenterX - w / 2)));
-  const y = Math.round(Math.max(wa.y + 8, safeY + Math.max(8, Math.round(safeH * 0.04))));
+  let y = Math.round(Math.max(wa.y + 8, safeY + Math.max(8, Math.round(safeH * 0.04))));
+  // When Top Bar mode is active on the same monitor, anchor the card toast cleanly BELOW the bar so nothing overlaps.
+  if (currentMode === 'bar' && mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) {
+    const barBounds = mainWindow.getBounds();
+    const sameMonitor =
+      barBounds.x < full.x + full.width &&
+      barBounds.x + barBounds.width > full.x &&
+      barBounds.y < full.y + full.height &&
+      barBounds.y + barBounds.height > full.y;
+    if (sameMonitor) {
+      y = Math.max(y, barBounds.y + barBounds.height + 6);
+    }
+  }
   return { x, y, width: w, height: h };
 }
 
