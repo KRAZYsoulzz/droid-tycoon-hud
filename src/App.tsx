@@ -19,6 +19,13 @@ import {
   type SellMachineState,
 } from './lib/sellStateMachine';
 import { WgcLiveWatcher } from './lib/wgcWatcher';
+import {
+  buildMyFriendSnapshot,
+  fetchFriendProfiles,
+  findFriendsNeedingDroid,
+  pushMyFriendSnapshot,
+  subscribeFriendProfiles,
+} from './lib/friendSync';
 import { getHudRebirthRequiredFrames, parseTextFirstFrame } from './lib/textFirstParser';
 import {
   diagLogger,
@@ -29,7 +36,7 @@ import {
   type LiveProbeSnapshot,
 } from './lib/diagnostics';
 import { useTrackerStore } from './store/useTrackerStore';
-import type { CycleId, DroidLocation, KyberColor, OwnedDroid, UndoableNotice, VariantId } from './types/game';
+import type { CycleId, DroidLocation, FriendProfileSnapshot, KyberColor, OwnedDroid, UndoableNotice, VariantId } from './types/game';
 import type {
   CalibrationSummary,
   CardToastFlash,
@@ -82,6 +89,9 @@ export function App() {
     setScannerConfig,
     updateSuperRebirth,
     performSuperRebirth,
+    updateFriendSync,
+    addFriendLink,
+    removeFriendLink,
     loadDemoBase,
     clearInventory,
   } = useTrackerStore();
@@ -112,6 +122,14 @@ export function App() {
     droidId: string;
     variant: VariantId;
   } | null>(null);
+  const [friendProfiles, setFriendProfiles] = useState<Record<string, FriendProfileSnapshot>>({});
+  const [friendSyncStatus, setFriendSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'error'>('idle');
+  const [friendSyncError, setFriendSyncError] = useState<string | null>(null);
+  const lastFriendPushRef = useRef<string>('');
+  const friendSyncCodesKey = useMemo(
+    () => state.friendSync.friends.map((f) => f.code).sort().join(','),
+    [state.friendSync.friends]
+  );
   const [flashToast, setFlashToast] = useState<CardToastFlash | null>(null);
   const lastRebirthReadyRef = useRef<number | null>(null);
   const lastFlashNoticeTsRef = useRef<number | null>(null);
@@ -2173,6 +2191,92 @@ export function App() {
     }
   }, [isElectron, nextRbProgress, state.telemetry.creditsText]);
 
+  const refreshFriendProfiles = useCallback(async () => {
+    const codes = friendSyncCodesKey ? friendSyncCodesKey.split(',') : [];
+    if (codes.length === 0) {
+      setFriendProfiles({});
+      return;
+    }
+    const res = await fetchFriendProfiles(codes);
+    if (res.ok) {
+      setFriendProfiles(res.profiles);
+      setFriendSyncError(null);
+    } else if (res.error) {
+      setFriendSyncError(res.error);
+    }
+  }, [friendSyncCodesKey]);
+
+  // Live Realtime + 30s fallback refresh for linked friends (strictly read-only; never mutates local state)
+  useEffect(() => {
+    const codes = friendSyncCodesKey ? friendSyncCodesKey.split(',') : [];
+    if (codes.length === 0) {
+      setFriendProfiles({});
+      return;
+    }
+    void refreshFriendProfiles();
+    const unsubscribe = subscribeFriendProfiles(codes, (profile) => {
+      setFriendProfiles((prev) => ({
+        ...prev,
+        [profile.shareCode]: profile,
+      }));
+    });
+    const timer = window.setInterval(() => {
+      void refreshFriendProfiles();
+    }, 30000);
+    return () => {
+      unsubscribe();
+      window.clearInterval(timer);
+    };
+  }, [friendSyncCodesKey, refreshFriendProfiles]);
+
+  // Debounced live publish of my own progress snapshot when Live Share is enabled
+  useEffect(() => {
+    if (!state.friendSync.enabled) {
+      setFriendSyncStatus('idle');
+      return;
+    }
+    const snapshot = buildMyFriendSnapshot(state, nextRbProgress, upcomingNeeds);
+    const dedupeKey = JSON.stringify({
+      share_code: snapshot.share_code,
+      display_name: snapshot.display_name,
+      cycle_id: snapshot.cycle_id,
+      current_rebirth: snapshot.current_rebirth,
+      lookahead_scope: snapshot.lookahead_scope,
+      target_rebirth: snapshot.target_rebirth,
+      next_rebirth: snapshot.next_rebirth,
+      upcoming_needs: snapshot.upcoming_needs,
+      inventory_count: snapshot.inventory_count,
+    });
+    if (dedupeKey === lastFriendPushRef.current) return;
+
+    const timer = window.setTimeout(() => {
+      setFriendSyncStatus('syncing');
+      void pushMyFriendSnapshot(state.friendSync.writeSecret, snapshot).then((res) => {
+        if (res.ok) {
+          lastFriendPushRef.current = dedupeKey;
+          setFriendSyncStatus('synced');
+          setFriendSyncError(null);
+        } else {
+          setFriendSyncStatus('error');
+          setFriendSyncError(res.error ?? 'Friend sync failed');
+        }
+      });
+    }, 900);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    state.friendSync.enabled,
+    state.friendSync.shareCode,
+    state.friendSync.writeSecret,
+    state.friendSync.displayName,
+    state.cycleId,
+    state.currentRebirth,
+    state.advisorOptions,
+    state.inventory,
+    nextRbProgress,
+    upcomingNeeds,
+  ]);
+
   // Sync live Droid Info Panel verdict banner + transient flash pills to the floating top-right overlay window in Electron.
   // Guarded with a semantic key so unrelated inventory/verdict ticks never spam IPC or DWM during a toast.
   useEffect(() => {
@@ -2198,11 +2302,18 @@ export function App() {
             state.currentRebirth,
             state.advisorOptions
           );
+          const friendMatches = findFriendsNeedingDroid(
+            activeCardToast.droidId,
+            activeCardToast.variant,
+            state.friendSync.friends,
+            friendProfiles
+          );
           return {
             droidId: activeCardToast.droidId,
             variant: activeCardToast.variant,
             verdict,
             timeline,
+            friendMatches,
           };
         })()
       : null;
@@ -2211,6 +2322,7 @@ export function App() {
       cardPayload?.droidId ?? '',
       cardPayload?.variant ?? '',
       cardPayload?.verdict?.kind ?? '',
+      cardPayload?.friendMatches?.map((m) => `${m.shareCode}:${m.firstNeededRb}:${m.viaShortcutFor ?? ''}`).join(',') ?? '',
       flashToast?.id ?? '',
       state.selectedMonitor,
       state.currentRebirth,
@@ -2239,6 +2351,8 @@ export function App() {
     state.advisorOptions,
     state.selectedMonitor,
     verdicts,
+    state.friendSync.friends,
+    friendProfiles,
   ]);
 
   if (mode === 'deck') {
@@ -2314,6 +2428,15 @@ export function App() {
           onClearInventory={handleClearInventoryWithUndo}
           onOpenTutorial={() => setShowTutorialModal(true)}
           onOpenTip={() => setShowTipModal(true)}
+          friendProfiles={friendProfiles}
+          friendSyncStatus={friendSyncStatus}
+          friendSyncError={friendSyncError}
+          onUpdateFriendSync={updateFriendSync}
+          onAddFriend={addFriendLink}
+          onRemoveFriend={removeFriendLink}
+          onRefreshFriends={() => {
+            void refreshFriendProfiles();
+          }}
         />
         {showTutorialModal && (
           <TutorialModal
@@ -2420,6 +2543,9 @@ export function App() {
         onOpenTutorial={() => setShowTutorialModal(true)}
         onOpenTip={() => setShowTipModal(true)}
         onOpenFeedback={() => setShowFeedbackModal(true)}
+        friendProfiles={friendProfiles}
+        onAddFriend={addFriendLink}
+        onRemoveFriend={removeFriendLink}
       />
       {showTutorialModal && (
         <TutorialModal

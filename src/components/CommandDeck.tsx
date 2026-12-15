@@ -14,6 +14,7 @@ import type {
   AdvisorOptions,
   CycleId,
   DroidLocation,
+  FriendProfileSnapshot,
   SellVerdict,
   SuperRebirthGoal,
   UndoableNotice,
@@ -32,6 +33,7 @@ import { ActionAlertBanner } from './ActionAlertBanner';
 import { CycleFinderModal } from './deck/CycleFinderModal';
 import { DeckSidebar, type DeckTab } from './deck/DeckSidebar';
 import { DroidexView } from './deck/DroidexView';
+import { FriendsView } from './deck/FriendsView';
 import { FusionLabView } from './deck/FusionLabView';
 import { OverviewWorkspace } from './deck/OverviewWorkspace';
 import { RebirthRoadmapView } from './deck/RebirthRoadmapView';
@@ -120,6 +122,13 @@ interface CommandDeckProps {
   onClearInventory: () => void;
   onOpenTutorial: () => void;
   onOpenTip: () => void;
+  friendProfiles: Record<string, FriendProfileSnapshot>;
+  friendSyncStatus: 'idle' | 'syncing' | 'synced' | 'error';
+  friendSyncError: string | null;
+  onUpdateFriendSync: (patch: { enabled?: boolean; displayName?: string }) => void;
+  onAddFriend: (code: string, nickname?: string) => boolean;
+  onRemoveFriend: (code: string) => void;
+  onRefreshFriends: () => void;
 }
 
 const ALL_DROIDS = Object.values(GAME_DATA.droids);
@@ -129,6 +138,7 @@ const TAB_TITLES: Record<DeckTab, string> = {
   rebirths: 'Rebirth Path',
   droidex: 'Droidex',
   fusion: 'Fusion Lab',
+  friends: 'Friends',
   scanner: 'Watcher',
 };
 
@@ -192,6 +202,13 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
   onClearInventory,
   onOpenTutorial,
   onOpenTip,
+  friendProfiles,
+  friendSyncStatus,
+  friendSyncError,
+  onUpdateFriendSync,
+  onAddFriend,
+  onRemoveFriend,
+  onRefreshFriends,
 }) => {
   const [showCycleFinder, setShowCycleFinder] = useState(false);
 
@@ -449,6 +466,19 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
             )}
 
             {activeTab === 'fusion' && <FusionLabView state={state} />}
+
+            {activeTab === 'friends' && (
+              <FriendsView
+                state={state}
+                friendProfiles={friendProfiles}
+                syncStatus={friendSyncStatus}
+                syncError={friendSyncError}
+                onUpdateFriendSync={onUpdateFriendSync}
+                onAddFriend={onAddFriend}
+                onRemoveFriend={onRemoveFriend}
+                onRefreshFriends={onRefreshFriends}
+              />
+            )}
 
             {activeTab === 'scanner' && (
               <WatcherStudioView

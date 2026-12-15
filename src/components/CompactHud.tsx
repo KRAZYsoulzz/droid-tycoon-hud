@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   ArrowUp,
   Check,
+  Copy,
   Heart,
   HelpCircle,
   Lock,
@@ -13,6 +14,8 @@ import {
   Search,
   Trash2,
   Unlock,
+  UserPlus,
+  Users,
   X,
 } from 'lucide-react';
 import type { LastScanInfo } from '../App';
@@ -25,11 +28,13 @@ import {
   formatChipCost,
   getNextVariant,
 } from '../data';
+import { findFriendsNeedingDroid, isValidShareCode, normalizeShareCode } from '../lib/friendSync';
 import { getDroidNeedTimeline, getNextRebirthProgress, getUpcomingNeeds } from '../lib/sellAdvisor';
 import type { TrackerState } from '../store/useTrackerStore';
 import type {
   AdvisorOptions,
   CycleId,
+  FriendProfileSnapshot,
   OwnedDroid,
   SellVerdict,
   UndoableNotice,
@@ -72,9 +77,12 @@ interface CompactHudProps {
   onOpenTutorial: () => void;
   onOpenTip: () => void;
   onOpenFeedback: () => void;
+  friendProfiles: Record<string, FriendProfileSnapshot>;
+  onAddFriend: (code: string, nickname?: string) => boolean;
+  onRemoveFriend: (code: string) => void;
 }
 
-type FilterTab = 'sell' | 'all' | 'keep' | 'needed';
+type FilterTab = 'sell' | 'all' | 'keep' | 'needed' | 'friends';
 
 const ALL_DROIDS = Object.values(GAME_DATA.droids).sort((a, b) => a.name.localeCompare(b.name));
 
@@ -110,10 +118,16 @@ export const CompactHud: React.FC<CompactHudProps> = ({
   onOpenTutorial,
   onOpenTip,
   onOpenFeedback,
+  friendProfiles,
+  onAddFriend,
+  onRemoveFriend,
 }) => {
   const [tab, setTab] = useState<FilterTab>('needed');
   const [quickQuery, setQuickQuery] = useState('');
   const [quickVariant, setQuickVariant] = useState<VariantId>('BASE');
+  const [friendCodeInput, setFriendCodeInput] = useState('');
+  const [friendNickInput, setFriendNickInput] = useState('');
+  const [copiedShareCode, setCopiedShareCode] = useState(false);
 
   const nextRb = useMemo(
     () => getNextRebirthProgress(state.inventory, state.cycleId, state.currentRebirth),
@@ -199,6 +213,16 @@ export const CompactHud: React.FC<CompactHudProps> = ({
       state.advisorOptions
     );
   }, [activeCardToast, state.cycleId, state.currentRebirth, state.advisorOptions]);
+
+  const activeCardFriendMatches = useMemo(() => {
+    if (!activeCardToast) return [];
+    return findFriendsNeedingDroid(
+      activeCardToast.droidId,
+      activeCardToast.variant,
+      state.friendSync.friends,
+      friendProfiles
+    );
+  }, [activeCardToast, friendProfiles, state.friendSync.friends]);
 
   const activeCycle = GAME_DATA.cycles.find((c) => c.id === state.cycleId);
 
@@ -468,6 +492,7 @@ export const CompactHud: React.FC<CompactHudProps> = ({
           variant={activeCardToast.variant}
           verdict={activeCardVerdict}
           timeline={activeCardTimeline}
+          friendMatches={activeCardFriendMatches}
         />
       )}
 
@@ -709,20 +734,26 @@ export const CompactHud: React.FC<CompactHudProps> = ({
 
       {/* Segmented Glass Filter Pill Bar */}
       <div className="px-3.5 pb-2">
-        <div className="glass-track grid grid-cols-4 gap-1 rounded-xl p-1">
+        <div className="glass-track grid grid-cols-5 gap-1 rounded-xl p-1">
           {(
             [
-              ['needed', `Need (${missingNeedCount})`],
-              ['sell', `Sell (${safeToSellItems.length})`],
+              ['needed', `Need ${missingNeedCount}`],
+              ['sell', `Sell ${safeToSellItems.length}`],
               ['keep', 'Keep'],
-              ['all', `Base (${state.inventory.length})`],
+              ['all', `Base ${state.inventory.length}`],
+              [
+                'friends',
+                state.friendSync.friends.length > 0
+                  ? `Buddy ${state.friendSync.friends.length}`
+                  : 'Buddy',
+              ],
             ] as Array<[FilterTab, string]>
           ).map(([id, label]) => (
             <button
               key={id}
               type="button"
               onClick={() => setTab(id)}
-              className={`font-mono-tabular w-full truncate rounded-lg px-1.5 py-1 text-center text-[11px] font-semibold whitespace-nowrap transition-all ${
+              className={`font-mono-tabular w-full truncate rounded-lg px-1 py-1 text-center text-[10px] font-semibold whitespace-nowrap transition-all ${
                 tab === id
                   ? id === 'sell'
                     ? 'glass-btn-emerald'
@@ -738,7 +769,154 @@ export const CompactHud: React.FC<CompactHudProps> = ({
 
       {/* Scrollable Airy Glass Inventory List */}
       <div className="hud-scroll flex-1 divide-y divide-white/[0.08] overflow-y-auto px-3.5">
-        {tab === 'needed' ? (
+        {tab === 'friends' ? (
+          <div className="space-y-2.5 py-2">
+            {/* Compact Share Code Bar */}
+            <div className="glass-tile flex items-center justify-between gap-2 rounded-xl px-2.5 py-1.5">
+              <div className="min-w-0">
+                <div className="text-[9.5px] font-semibold uppercase tracking-wider text-slate-400">
+                  My Code (Read-Only)
+                </div>
+                <div className="font-mono-tabular truncate text-[12px] font-bold text-sky-200">
+                  {state.friendSync.shareCode}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard?.writeText?.(state.friendSync.shareCode);
+                  setCopiedShareCode(true);
+                  setTimeout(() => setCopiedShareCode(false), 1500);
+                }}
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-sky-300/30 bg-sky-400/15 px-2 py-1 text-[10px] font-semibold text-sky-100 hover:bg-sky-400/25"
+              >
+                {copiedShareCode ? <Check className="h-3 w-3 text-emerald-300" /> : <Copy className="h-3 w-3" />}
+                {copiedShareCode ? 'Copied' : 'Copy'}
+              </button>
+            </div>
+
+            {/* Quick Link Friend Form */}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const clean = normalizeShareCode(friendCodeInput);
+                if (!isValidShareCode(clean) || clean === state.friendSync.shareCode) return;
+                if (onAddFriend(clean, friendNickInput)) {
+                  setFriendCodeInput('');
+                  setFriendNickInput('');
+                }
+              }}
+              className="flex items-center gap-1"
+            >
+              <input
+                type="text"
+                value={friendCodeInput}
+                onChange={(e) => setFriendCodeInput(e.target.value.toUpperCase())}
+                placeholder="Friend code"
+                className="glass-input font-mono-tabular min-w-0 flex-1 rounded-lg px-2 py-1 text-[11px] text-white placeholder:text-slate-500 outline-none"
+              />
+              <input
+                type="text"
+                maxLength={18}
+                value={friendNickInput}
+                onChange={(e) => setFriendNickInput(e.target.value)}
+                placeholder="Name"
+                className="glass-input w-16 rounded-lg px-2 py-1 text-[11px] text-white placeholder:text-slate-500 outline-none"
+              />
+              <button
+                type="submit"
+                className="glass-btn-emerald inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold"
+              >
+                <UserPlus className="h-3 w-3" />
+              </button>
+            </form>
+
+            {state.friendSync.friends.length === 0 ? (
+              <div className="py-5 text-center text-[11px] text-slate-400 space-y-1">
+                <Users className="mx-auto h-5 w-5 text-slate-500" />
+                <p>Share your code with Dak and paste his above to see his live Needed list here.</p>
+              </div>
+            ) : (
+              state.friendSync.friends.map((link) => {
+                const prof = friendProfiles[link.code];
+                const label = link.nickname || prof?.displayName || link.code;
+                return (
+                  <div key={link.code} className="glass-tile rounded-xl p-2 space-y-1.5">
+                    <div className="flex items-center justify-between gap-1.5">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-display truncate text-[12px] font-bold text-white">
+                            {label}
+                          </span>
+                          {prof && (
+                            <span className="font-mono-tabular rounded bg-white/[0.08] px-1.5 py-0 text-[10px] font-semibold text-sky-300">
+                              RB {prof.currentRebirth}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[9.5px] text-slate-400">
+                          {prof
+                            ? `${prof.upcomingNeeds.length} needed · ${prof.inventoryCount} logged`
+                            : `Waiting on ${link.code}…`}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onRemoveFriend(link.code)}
+                        title={`Unlink ${label}`}
+                        className="rounded p-1 text-slate-500 hover:bg-rose-500/20 hover:text-rose-200"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </div>
+
+                    {prof?.nextRebirth?.to && prof.nextRebirth.slots.length > 0 && (
+                      <div className="grid grid-cols-3 gap-1">
+                        {prof.nextRebirth.slots.map((slot) => {
+                          const isMet = slot.status === 'MET';
+                          const vStyle = VARIANT_STYLES[slot.requiredTier];
+                          return (
+                            <div
+                              key={slot.droid}
+                              className={`rounded-lg px-1.5 py-1 text-[9.5px] ${
+                                isMet
+                                  ? 'glass-tile-emerald'
+                                  : slot.status === 'UPGRADE_OWNED'
+                                  ? 'glass-tile-ice'
+                                  : 'bg-white/[0.04]'
+                              }`}
+                            >
+                              <div className="truncate font-bold text-white">{slot.droid}</div>
+                              <div className={`truncate font-semibold ${vStyle.text}`}>{vStyle.label}</div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {prof && prof.upcomingNeeds.length > 0 && (
+                      <div className="divide-y divide-white/[0.06] border-t border-white/[0.08] pt-1">
+                        {prof.upcomingNeeds.slice(0, 12).map((n) => (
+                          <div key={n.droidId} className="flex items-center justify-between gap-1.5 py-1 text-[10.5px]">
+                            <span className="truncate font-semibold text-slate-100">
+                              {n.droidId}{' '}
+                              <span className="font-mono-tabular text-[9.5px] text-sky-300">
+                                RB{n.firstNeededRb}
+                              </span>
+                            </span>
+                            <span className={`shrink-0 font-semibold ${VARIANT_STYLES[n.nextRequiredVariant].text}`}>
+                              {VARIANT_STYLES[n.nextRequiredVariant].label}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+        ) : tab === 'needed' ? (
           upcomingNeeds
             .filter((n) => n.status !== 'READY')
             .slice(0, 35)
@@ -889,6 +1067,14 @@ export const CompactHud: React.FC<CompactHudProps> = ({
               verdict?.targetVariant &&
                 (VARIANT_RANK[verdict.targetVariant] ?? 1) > (VARIANT_RANK[item.variant] ?? 1)
             );
+            const friendNeeds = isSell
+              ? findFriendsNeedingDroid(
+                  item.droidId,
+                  item.variant,
+                  state.friendSync.friends,
+                  friendProfiles
+                )
+              : [];
 
             return (
               <div
@@ -909,6 +1095,11 @@ export const CompactHud: React.FC<CompactHudProps> = ({
                       {item.location}
                     </span>
                   </div>
+                  {friendNeeds.length > 0 && (
+                    <div className="mt-1 inline-flex items-center gap-1 rounded-md border border-sky-400/35 bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-200">
+                      {friendNeeds.map((m) => m.name).join(', ')} needs (RB {friendNeeds[0].firstNeededRb})
+                    </div>
+                  )}
                   {needsHigher && verdict?.targetVariant && (
                     <div className="mt-0.5 flex flex-wrap items-center gap-x-1 gap-y-0.5 text-[11px]">
                       <span className="text-slate-500">Have</span>

@@ -9,6 +9,7 @@ import {
   Minimize2,
   Radar,
   Route,
+  Users,
 } from 'lucide-react';
 import { GAME_DATA } from '../../data';
 import type { TrackerState } from '../../store/useTrackerStore';
@@ -16,7 +17,7 @@ import type { CycleId } from '../../types/game';
 import type { StreamMetricsEvent } from '../../types/global';
 import { BrandMark } from '../Badges';
 
-export type DeckTab = 'inventory' | 'rebirths' | 'droidex' | 'fusion' | 'scanner';
+export type DeckTab = 'inventory' | 'rebirths' | 'droidex' | 'fusion' | 'friends' | 'scanner';
 
 interface DeckSidebarProps {
   state: TrackerState;
@@ -91,6 +92,16 @@ export const DeckSidebar: React.FC<DeckSidebarProps> = ({
       icon: FlaskConical,
       meta: readyFusionCount > 0 ? `${readyFusionCount} ready` : undefined,
       metaTone: 'text-emerald-300',
+    },
+    {
+      id: 'friends',
+      label: 'Friends',
+      icon: Users,
+      meta:
+        state.friendSync.friends.length > 0
+          ? `${state.friendSync.friends.length} live`
+          : 'Link',
+      metaTone: state.friendSync.friends.length > 0 ? 'text-sky-300' : 'text-slate-500',
     },
     {
       id: 'scanner',

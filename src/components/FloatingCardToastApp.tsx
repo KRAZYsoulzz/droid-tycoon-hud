@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowUpCircle, CheckCircle2, MinusCircle, PlusCircle, Sparkles } from 'lucide-react';
 import type { DroidNeedTimeline } from '../lib/sellAdvisor';
-import type { SellVerdict, VariantId } from '../types/game';
+import type { FriendDroidMatch, SellVerdict, VariantId } from '../types/game';
 import type { CardToastFlash, CardToastPayload } from '../types/global';
 import { LiveCardToast } from './LiveCardToast';
 
@@ -78,6 +78,7 @@ export const FloatingCardToastApp: React.FC = () => {
           variant={payload.card.variant as VariantId}
           verdict={(payload.card.verdict ?? null) as SellVerdict | null}
           timeline={payload.card.timeline as DroidNeedTimeline}
+          friendMatches={payload.card.friendMatches as FriendDroidMatch[] | undefined}
           floating
         />
       )}

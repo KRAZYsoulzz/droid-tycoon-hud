@@ -20,6 +20,7 @@
   },
   "dependencies": {
     "@gutenye/ocr-node": "^1.4.9",
+    "@supabase/supabase-js": "^2.120.1",
     "@tauri-apps/api": "^2.13.0",
     "electron-updater": "^6.8.11",
     "framer-motion": "^12.4.7",

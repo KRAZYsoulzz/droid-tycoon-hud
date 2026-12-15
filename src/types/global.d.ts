@@ -293,6 +293,13 @@ export interface CardToastPayload {
     variant: string;
     verdict: unknown;
     timeline: unknown;
+    friendMatches?: Array<{
+      shareCode: string;
+      name: string;
+      firstNeededRb: number;
+      requiredTier: string;
+      viaShortcutFor?: string;
+    }>;
   } | null;
   flash?: CardToastFlash | null;
   monitorIndex?: number;
