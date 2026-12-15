@@ -41,6 +41,7 @@ export interface TrackerState {
   scannerPresetVersion?: number;
   geminiDecisionEnabled: boolean;
   hideFromCapture?: boolean;
+  floatingCardToast?: boolean;
   hudLayout?: HudLayoutCalibration | null;
 }
 
@@ -120,6 +121,7 @@ export function createInitialState(isElectronOverride?: boolean): TrackerState {
     scannerPresetVersion: 8,
     geminiDecisionEnabled: false,
     hideFromCapture: false,
+    floatingCardToast: true,
   };
 }
 
@@ -640,8 +642,8 @@ export function useTrackerStore() {
           | 'selectedMonitor'
           | 'geminiDecisionEnabled'
           | 'hideFromCapture'
+          | 'floatingCardToast'
           | 'hudLayout'
-          | 'captureEngine'
         >
       >
     ) => {

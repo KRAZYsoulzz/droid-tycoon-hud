@@ -87,6 +87,8 @@ export function App() {
   } = useTrackerStore();
 
   const [mode, setMode] = useState<'hud' | 'mini' | 'bar' | 'deck'>(getInitialMode);
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
   const [deckTab, setDeckTab] = useState<DeckTab>('inventory');
   const [isClickThrough, setIsClickThrough] = useState(false);
   const [isScanning, setIsScanning] = useState(false);
@@ -248,12 +250,12 @@ export function App() {
   );
 
   const handleToggleMode = useCallback(() => {
-    setMode((prev) => {
-      const next: 'hud' | 'mini' | 'bar' | 'deck' =
-        prev === 'hud' ? 'mini' : prev === 'mini' ? 'bar' : prev === 'bar' ? 'deck' : 'hud';
-      window.droidHud?.setMode(next);
-      return next;
-    });
+    const prev = modeRef.current;
+    const next: 'hud' | 'mini' | 'bar' | 'deck' =
+      prev === 'hud' ? 'mini' : prev === 'mini' ? 'bar' : prev === 'bar' ? 'deck' : 'hud';
+    modeRef.current = next;
+    setMode(next);
+    window.droidHud?.setMode(next);
   }, []);
 
   useEffect(() => {
@@ -2084,6 +2086,7 @@ export function App() {
   );
 
   const isElectron = typeof window !== 'undefined' && Boolean(window.droidHud?.isElectron);
+  const useFloatingToast = isElectron && state.floatingCardToast !== false;
 
   // Auto-dismiss transient floating flash pills (auto-log / auto-sell / upgrade / rebirth ready)
   useEffect(() => {
@@ -2156,7 +2159,7 @@ export function App() {
   // Guarded with a semantic key so unrelated inventory/verdict ticks never spam IPC or DWM during a toast.
   useEffect(() => {
     if (!isElectron || !window.droidHud?.showCardToast || !window.droidHud?.hideCardToast) return;
-    if (!activeCardToast && !flashToast) {
+    if (!useFloatingToast || (!activeCardToast && !flashToast)) {
       if (toastVisibleRef.current) {
         toastVisibleRef.current = false;
         lastToastKeyRef.current = '';
@@ -2209,6 +2212,7 @@ export function App() {
     );
   }, [
     isElectron,
+    useFloatingToast,
     activeCardToast,
     flashToast,
     state.inventory,
@@ -2372,7 +2376,7 @@ export function App() {
         updateStatus={updateStatus}
         onInstallUpdate={handleInstallUpdate}
         undoNotice={undoNotice}
-        activeCardToast={isElectron ? null : activeCardToast}
+        activeCardToast={useFloatingToast ? null : activeCardToast}
         onUndoNotice={handleUndoNotice}
         onDismissUndo={() => setUndoNotice(null)}
         onToggleMode={handleToggleMode}

@@ -274,6 +274,7 @@ export interface DroidHudBridge {
     monitorIndex?: number
   ) => Promise<{ ok: boolean; error?: string } & Partial<LiveProbeSnapshot>>;
   showCardToast?: (payload: CardToastPayload, monitorIndex?: number) => Promise<boolean>;
+  markToastReady?: () => Promise<CardToastPayload | null>;
   resizeCardToast?: (height: number, monitorIndex?: number) => Promise<number>;
   hideCardToast?: () => Promise<boolean>;
   onCardToastData?: (cb: (payload: CardToastPayload) => void) => () => void;

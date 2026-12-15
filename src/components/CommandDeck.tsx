@@ -110,6 +110,7 @@ interface CommandDeckProps {
         | 'selectedMonitor'
         | 'geminiDecisionEnabled'
         | 'hideFromCapture'
+        | 'floatingCardToast'
         | 'hudLayout'
         | 'captureEngine'
       >

@@ -21,9 +21,10 @@ use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut, ShortcutSt
 use tauri_plugin_opener::OpenerExt;
 use watcher::WatcherController;
 use window_mgr::{
-    apply_rounded_corners, hide_card_toast, init_main_window, resize_card_toast, resize_hud,
-    set_mode, set_window_capture_protection, set_window_click_through, set_window_opacity,
-    set_window_topmost, show_card_toast, WindowManagerState,
+    apply_rounded_corners_for_size, hide_card_toast, init_main_window, init_toast_window,
+    mark_toast_ready, resize_card_toast, resize_hud, set_mode, set_window_capture_protection,
+    set_window_click_through, set_window_opacity, set_window_topmost, show_card_toast, HudMode,
+    WindowManagerState,
 };
 
 struct AppState {
@@ -128,13 +129,18 @@ fn window_close(app: AppHandle, app_state: State<'_, AppState>) {
 }
 
 #[tauri::command]
-fn toast_show(
+async fn toast_show(
     app: AppHandle,
     app_state: State<'_, AppState>,
     payload: Value,
     monitor_index: i32,
-) -> bool {
-    show_card_toast(&app, &app_state.win_mgr, payload, monitor_index)
+) -> Result<bool, String> {
+    Ok(show_card_toast(&app, &app_state.win_mgr, payload, monitor_index))
+}
+
+#[tauri::command]
+fn toast_ready(app: AppHandle, app_state: State<'_, AppState>) -> Option<Value> {
+    mark_toast_ready(&app, &app_state.win_mgr)
 }
 
 #[tauri::command]
@@ -388,20 +394,48 @@ pub fn run() {
             if let Some(main_win) = app.get_webview_window("main") {
                 init_main_window(&main_win);
                 let win_for_ev = main_win.clone();
+                let app_for_ev = handle.clone();
                 main_win.on_window_event(move |ev| match ev {
                     tauri::WindowEvent::Moved(pos) => {
+                        if pos.x <= -10000 || pos.y <= -10000 {
+                            return;
+                        }
+                        let st_handle = app_for_ev.state::<AppState>();
+                        let mut st = st_handle.win_mgr.lock().unwrap();
+                        if !matches!(st.mode, HudMode::Hud | HudMode::Mini) {
+                            return;
+                        }
+                        st.last_hud_pos = Some((pos.x, pos.y));
+                        drop(st);
                         let scale = win_for_ev.scale_factor().unwrap_or(1.0);
                         storage::patch_bounds(json!({
                             "x": (pos.x as f64 / scale).round() as i32,
                             "y": (pos.y as f64 / scale).round() as i32
                         }));
                     }
-                    tauri::WindowEvent::Resized(_) => {
-                        apply_rounded_corners(&win_for_ev, false, 18);
+                    tauri::WindowEvent::Resized(size) => {
+                        if size.width > 0 && size.height > 0 {
+                            apply_rounded_corners_for_size(
+                                &win_for_ev,
+                                size.width as i32,
+                                size.height as i32,
+                                18,
+                            );
+                        }
+                    }
+                    tauri::WindowEvent::CloseRequested { .. } => {
+                        let st_handle = app_for_ev.state::<AppState>();
+                        st_handle.watcher.stop();
+                        input_hooks::stop_input_hooks();
+                        app_for_ev.exit(0);
                     }
                     _ => {}
                 });
             }
+
+            // Pre-create hidden floating toast window during setup so WebView2 never deadlocks on Windows
+            let toast_state = &handle.state::<AppState>().win_mgr;
+            let _ = init_toast_window(&handle, toast_state);
 
             // Register global hotkeys F8 (Click-Through), F9 (Scan Now), F10 (Mode Cycle)
             let gs = app.global_shortcut();
@@ -445,6 +479,7 @@ pub fn run() {
             window_minimize,
             window_close,
             toast_show,
+            toast_ready,
             toast_resize,
             toast_hide,
             scanner_monitors,

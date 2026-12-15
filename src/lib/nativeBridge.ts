@@ -9,7 +9,7 @@ import {
   type OcrTextBox,
 } from './textFirstParser';
 import type { ParsedHudUpdate } from './ocrParser';
-import type { DroidHudBridge, ScannerPushEvent } from '../types/global';
+import type { CardToastPayload, DroidHudBridge, ScannerPushEvent } from '../types/global';
 
 interface NativeBoxesEvent {
   kind: 'center' | 'hud' | 'hud_glare';
@@ -239,6 +239,7 @@ export function installTauriBridgeIfPresent(): void {
     openExternal: (url) => invoke('app_open_external', { url }),
     showCardToast: (payload, monitorIndex = -1) =>
       invoke('toast_show', { payload, monitorIndex }),
+    markToastReady: () => invoke<CardToastPayload | null>('toast_ready'),
     resizeCardToast: (height, monitorIndex = -1) =>
       invoke('toast_resize', { height, monitorIndex }),
     hideCardToast: () => invoke('toast_hide'),

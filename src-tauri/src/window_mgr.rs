@@ -11,9 +11,10 @@ use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
 #[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowLongW, GetWindowRect, SetLayeredWindowAttributes, SetWindowDisplayAffinity,
-    SetWindowLongW, SetWindowPos, GWL_EXSTYLE, HWND_NOTOPMOST, HWND_TOPMOST, LWA_ALPHA,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TRANSPARENT,
+    SetWindowLongW, SetWindowPos, ShowWindow, GWL_EXSTYLE, HWND_NOTOPMOST, HWND_TOPMOST,
+    LWA_ALPHA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_SHOWNOACTIVATE,
+    WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TRANSPARENT,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,6 +41,7 @@ pub struct WindowManagerState {
     pub click_through: bool,
     pub last_hud_pos: Option<(i32, i32)>,
     pub last_toast_height: i32,
+    pub last_toast_monitor: i32,
     pub pending_toast_payload: Option<Value>,
     pub toast_ready: bool,
 }
@@ -51,6 +53,7 @@ impl Default for WindowManagerState {
             click_through: false,
             last_hud_pos: None,
             last_toast_height: 140,
+            last_toast_monitor: -1,
             pending_toast_payload: None,
             toast_ready: false,
         }
@@ -60,6 +63,30 @@ impl Default for WindowManagerState {
 #[cfg(windows)]
 fn get_hwnd(win: &WebviewWindow) -> Option<HWND> {
     win.hwnd().ok().map(|h| HWND(h.0 as *mut std::ffi::c_void))
+}
+
+#[cfg(windows)]
+pub fn apply_rounded_corners_for_size(win: &WebviewWindow, w: i32, h: i32, radius_px: i32) -> bool {
+    let Some(hwnd) = get_hwnd(win) else {
+        return false;
+    };
+    if w <= 0 || h <= 0 {
+        return false;
+    }
+    unsafe {
+        let scale = win.scale_factor().unwrap_or(1.0);
+        let d = ((radius_px as f64) * 2.0 * scale).round().max(2.0) as i32;
+        let rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, d, d);
+        if rgn.is_invalid() {
+            return false;
+        }
+        SetWindowRgn(hwnd, rgn, true) != 0
+    }
+}
+
+#[cfg(not(windows))]
+pub fn apply_rounded_corners_for_size(_win: &WebviewWindow, _w: i32, _h: i32, _radius_px: i32) -> bool {
+    true
 }
 
 #[cfg(windows)]
@@ -76,18 +103,7 @@ pub fn apply_rounded_corners(win: &WebviewWindow, clear: bool, radius_px: i32) -
         if GetWindowRect(hwnd, &mut rect).is_err() {
             return false;
         }
-        let w = rect.right - rect.left;
-        let h = rect.bottom - rect.top;
-        if w <= 0 || h <= 0 {
-            return false;
-        }
-        let scale = win.scale_factor().unwrap_or(1.0);
-        let d = ((radius_px as f64) * 2.0 * scale).round().max(2.0) as i32;
-        let rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, d, d);
-        if rgn.is_invalid() {
-            return false;
-        }
-        SetWindowRgn(hwnd, rgn, true) != 0
+        apply_rounded_corners_for_size(win, rect.right - rect.left, rect.bottom - rect.top, radius_px)
     }
 }
 
@@ -116,12 +132,16 @@ pub fn set_window_click_through(win: &WebviewWindow, enabled: bool) {
     if let Some(hwnd) = get_hwnd(win) {
         unsafe {
             let ex = GetWindowLongW(hwnd, GWL_EXSTYLE);
+            let was_layered = (ex & (WS_EX_LAYERED.0 as i32)) != 0;
             let next = if enabled {
                 ex | (WS_EX_TRANSPARENT.0 as i32) | (WS_EX_LAYERED.0 as i32)
             } else {
                 ex & !(WS_EX_TRANSPARENT.0 as i32)
             };
             let _ = SetWindowLongW(hwnd, GWL_EXSTYLE, next);
+            if enabled && !was_layered {
+                let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
+            }
         }
     }
 }
@@ -162,6 +182,7 @@ pub fn set_window_topmost(win: &WebviewWindow, enabled: bool) {
 
 #[cfg(windows)]
 pub fn make_toast_non_activating(win: &WebviewWindow) {
+    let _ = win.set_ignore_cursor_events(true);
     if let Some(hwnd) = get_hwnd(win) {
         unsafe {
             let ex = GetWindowLongW(hwnd, GWL_EXSTYLE);
@@ -170,10 +191,36 @@ pub fn make_toast_non_activating(win: &WebviewWindow) {
                 GWL_EXSTYLE,
                 ex | (WS_EX_NOACTIVATE.0 as i32)
                     | (WS_EX_TRANSPARENT.0 as i32)
-                    | (WS_EX_LAYERED.0 as i32),
+                    | (WS_EX_LAYERED.0 as i32)
+                    | (WS_EX_TOOLWINDOW.0 as i32),
             );
         }
     }
+}
+
+#[cfg(windows)]
+fn show_window_no_activate(win: &WebviewWindow) {
+    if let Some(hwnd) = get_hwnd(win) {
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            let _ = SetWindowPos(
+                hwnd,
+                HWND_TOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            );
+        }
+    } else {
+        let _ = win.show();
+    }
+}
+
+#[cfg(not(windows))]
+fn show_window_no_activate(win: &WebviewWindow) {
+    let _ = win.show();
 }
 
 fn find_monitor_for_point(x: i32, y: i32) -> MonitorInfo {
@@ -246,18 +293,26 @@ pub fn set_mode(app: &AppHandle, state: &Mutex<WindowManagerState>, mode_str: &s
     let prev_mode = st.mode;
     st.mode = next_mode;
 
-    if matches!(prev_mode, HudMode::Hud | HudMode::Mini) && matches!(next_mode, HudMode::Deck | HudMode::Bar) {
+    if prev_mode == HudMode::Hud
+        || (prev_mode == HudMode::Mini && matches!(next_mode, HudMode::Bar | HudMode::Deck))
+    {
         st.last_hud_pos = Some((cur_pos.x, cur_pos.y));
     }
+
+    let pad12 = (12.0 * scale).round() as i32;
+    let pad16 = (16.0 * scale).round() as i32;
+    let pad24 = (24.0 * scale).round() as i32;
 
     let (x, y, w, h) = match next_mode {
         HudMode::Deck => {
             let dw = ((saved_i32(&saved, "deckWidth").unwrap_or(1220) as f64) * scale).round() as i32;
             let dh = ((saved_i32(&saved, "deckHeight").unwrap_or(780) as f64) * scale).round() as i32;
-            let w = dw.min((mon.work_width - 24).max(800));
-            let h = dh.min((mon.work_height - 24).max(540));
-            let x = cur_pos.x.clamp(mon.work_x + 12, (mon.work_x + mon.work_width - w - 12).max(mon.work_x + 12));
-            let y = cur_pos.y.clamp(mon.work_y + 12, (mon.work_y + mon.work_height - h - 12).max(mon.work_y + 12));
+            let min_w = (800.0 * scale).round() as i32;
+            let min_h = (540.0 * scale).round() as i32;
+            let w = dw.min((mon.work_width - pad24).max(min_w));
+            let h = dh.min((mon.work_height - pad24).max(min_h));
+            let x = cur_pos.x.clamp(mon.work_x + pad12, (mon.work_x + mon.work_width - w - pad12).max(mon.work_x + pad12));
+            let y = cur_pos.y.clamp(mon.work_y + pad12, (mon.work_y + mon.work_height - h - pad12).max(mon.work_y + pad12));
             if st.click_through {
                 st.click_through = false;
                 set_window_click_through(&win, false);
@@ -266,15 +321,20 @@ pub fn set_mode(app: &AppHandle, state: &Mutex<WindowManagerState>, mode_str: &s
             (x, y, w, h)
         }
         HudMode::Bar => {
-            let default_w = (mon.work_width - 32).max(640);
+            let pad32 = (32.0 * scale).round() as i32;
+            let default_w = (mon.work_width - pad32).max((640.0 * scale).round() as i32);
             let bw = saved_i32(&saved, "barWidth")
                 .map(|v| ((v as f64) * scale).round() as i32)
                 .unwrap_or(default_w);
             let bh = ((saved_i32(&saved, "barHeight").unwrap_or(68) as f64) * scale).round() as i32;
-            let w = bw.clamp(600, (mon.work_width - 16).max(600));
-            let h = bh.clamp(52, 140);
+            let min_w = (600.0 * scale).round() as i32;
+            let max_w = (mon.work_width - pad16).max(min_w);
+            let min_h = (52.0 * scale).round() as i32;
+            let max_h = (140.0 * scale).round() as i32;
+            let w = bw.clamp(min_w, max_w);
+            let h = bh.clamp(min_h, max_h);
             let x = mon.work_x + (mon.work_width - w) / 2;
-            let y = mon.work_y + 12;
+            let y = mon.work_y + pad12;
             (x, y, w, h)
         }
         HudMode::Mini => {
@@ -282,8 +342,12 @@ pub fn set_mode(app: &AppHandle, state: &Mutex<WindowManagerState>, mode_str: &s
             let mh = ((saved_i32(&saved, "miniHeight").unwrap_or(360) as f64) * scale).round() as i32;
             let base = st.last_hud_pos.unwrap_or((cur_pos.x, cur_pos.y));
             let m = find_monitor_for_point(base.0 + 20, base.1 + 20);
-            let w = mw.clamp(200, (480.0 * scale).round() as i32);
-            let h = mh.clamp(220, (m.work_height - 16).max(220));
+            let min_w = (200.0 * scale).round() as i32;
+            let max_w = (480.0 * scale).round() as i32;
+            let min_h = (220.0 * scale).round() as i32;
+            let max_h = (m.work_height - pad16).max(min_h);
+            let w = mw.clamp(min_w, max_w.min((m.work_width - pad16).max(min_w)));
+            let h = mh.clamp(min_h, max_h);
             let x = base.0.clamp(m.work_x, (m.work_x + m.work_width - w).max(m.work_x));
             let y = base.1.clamp(m.work_y, (m.work_y + m.work_height - h).max(m.work_y));
             (x, y, w, h)
@@ -293,8 +357,12 @@ pub fn set_mode(app: &AppHandle, state: &Mutex<WindowManagerState>, mode_str: &s
             let hh = ((saved_i32(&saved, "hudHeight").unwrap_or(700) as f64) * scale).round() as i32;
             let base = st.last_hud_pos.unwrap_or((cur_pos.x, cur_pos.y));
             let m = find_monitor_for_point(base.0 + 20, base.1 + 20);
-            let w = hw.clamp(280, (680.0 * scale).round() as i32);
-            let h = hh.clamp(360, (m.work_height - 16).max(360));
+            let min_w = (280.0 * scale).round() as i32;
+            let max_w = (680.0 * scale).round() as i32;
+            let min_h = (360.0 * scale).round() as i32;
+            let max_h = (m.work_height - pad16).max(min_h);
+            let w = hw.clamp(min_w, max_w.min((m.work_width - pad16).max(min_w)));
+            let h = hh.clamp(min_h, max_h);
             let x = base.0.clamp(m.work_x, (m.work_x + m.work_width - w).max(m.work_x));
             let y = base.1.clamp(m.work_y, (m.work_y + m.work_height - h).max(m.work_y));
             (x, y, w, h)
@@ -302,12 +370,20 @@ pub fn set_mode(app: &AppHandle, state: &Mutex<WindowManagerState>, mode_str: &s
     };
     drop(st);
 
-    if next_mode == HudMode::Deck {
-        apply_rounded_corners(&win, true, 18);
-    }
+    // Clear stale HRGN before resizing so DWM never clips the expanding window to old bounds
+    apply_rounded_corners(&win, true, 18);
+    let cur_size = win.outer_size().ok();
     let _ = win.set_size(PhysicalSize::new(w as u32, h as u32));
     let _ = win.set_position(PhysicalPosition::new(x, y));
-    apply_rounded_corners(&win, false, 18);
+    if cur_size.map(|s| s.width as i32 == w && s.height as i32 == h).unwrap_or(false) {
+        apply_rounded_corners_for_size(&win, w, h, 18);
+    }
+    append_diag_log(
+        "info",
+        "window",
+        &format!("Mode -> {mode_str}"),
+        Some(&json!({ "x": x, "y": y, "w": w, "h": h })),
+    );
 }
 
 pub fn resize_hud(
@@ -327,16 +403,31 @@ pub fn resize_hud(
     let scale = win.scale_factor().unwrap_or(1.0);
     let cur_pos = win.outer_position().unwrap_or(PhysicalPosition::new(0, 0));
     let mon = find_monitor_for_point(cur_pos.x + 20, cur_pos.y + 20);
+    let pad16 = (16.0 * scale).round() as i32;
     let (min_w, max_w, min_h, max_h) = match mode {
-        HudMode::Bar => (600, (mon.work_width - 16).max(600), 52, 140),
-        HudMode::Mini => (200, ((480.0 * scale) as i32).min(mon.work_width - 16), 220, (mon.work_height - 16).max(220)),
-        _ => (280, ((680.0 * scale) as i32).min(mon.work_width - 16), 360, (mon.work_height - 16).max(360)),
+        HudMode::Bar => {
+            let min_w = (600.0 * scale).round() as i32;
+            (min_w, (mon.work_width - pad16).max(min_w), (52.0 * scale).round() as i32, (140.0 * scale).round() as i32)
+        }
+        HudMode::Mini => {
+            let min_w = (200.0 * scale).round() as i32;
+            let min_h = (220.0 * scale).round() as i32;
+            (min_w, ((480.0 * scale).round() as i32).min((mon.work_width - pad16).max(min_w)), min_h, (mon.work_height - pad16).max(min_h))
+        }
+        _ => {
+            let min_w = (280.0 * scale).round() as i32;
+            let min_h = (360.0 * scale).round() as i32;
+            (min_w, ((680.0 * scale).round() as i32).min((mon.work_width - pad16).max(min_w)), min_h, (mon.work_height - pad16).max(min_h))
+        }
     };
     let w = ((width_dip * scale).round() as i32).clamp(min_w, max_w.max(min_w));
     let h = ((height_dip * scale).round() as i32).clamp(min_h, max_h.max(min_h));
     let x = cur_pos.x.clamp(mon.work_x, (mon.work_x + mon.work_width - w).max(mon.work_x));
     let y = cur_pos.y.clamp(mon.work_y, (mon.work_y + mon.work_height - h).max(mon.work_y));
 
+    if finalize {
+        apply_rounded_corners(&win, true, 18);
+    }
     let _ = win.set_size(PhysicalSize::new(w as u32, h as u32));
     let _ = win.set_position(PhysicalPosition::new(x, y));
     if finalize {
@@ -349,13 +440,20 @@ pub fn resize_hud(
             HudMode::Mini => patch_bounds(json!({ "miniWidth": dip_w, "miniHeight": dip_h, "x": dip_x, "y": dip_y })),
             _ => patch_bounds(json!({ "hudWidth": dip_w, "hudHeight": dip_h, "x": dip_x, "y": dip_y })),
         }
-        apply_rounded_corners(&win, false, 18);
+        apply_rounded_corners_for_size(&win, w, h, 18);
     }
     true
 }
 
-fn compute_toast_bounds(app: &AppHandle, state: &Mutex<WindowManagerState>, monitor_index: i32, height_px: i32) -> (i32, i32, i32, i32) {
+fn compute_toast_bounds(
+    app: &AppHandle,
+    state: &Mutex<WindowManagerState>,
+    monitor_index: i32,
+    height_px: i32,
+    scale: f64,
+) -> (i32, i32, i32, i32) {
     let mon = resolve_monitor(monitor_index);
+    let safe_scale = scale.max(1.0);
     let aspect = (mon.width as f64) / (mon.height.max(1) as f64);
     let safe_w = if aspect > 1.85 {
         ((mon.height as f64) * (16.0 / 9.0)).round() as i32
@@ -369,13 +467,18 @@ fn compute_toast_bounds(app: &AppHandle, state: &Mutex<WindowManagerState>, moni
         mon.x
     };
     let safe_y = mon.y;
-    let w = ((safe_w as f64) * 0.27).round().clamp(300.0, 420.0) as i32;
-    let h = height_px.clamp(44, 360);
+    let safe_w_dip = (safe_w as f64) / safe_scale;
+    let w_dip = (safe_w_dip * 0.27).round().clamp(300.0, 390.0);
+    let w = (w_dip * safe_scale).round() as i32;
+    let min_h = (44.0 * safe_scale).round() as i32;
+    let max_h = (360.0 * safe_scale).round() as i32;
+    let h = height_px.clamp(min_h, max_h);
+    let margin = (8.0 * safe_scale).round() as i32;
     let button_center_x = (safe_x as f64) + (safe_w as f64) * 0.71;
     let x = (button_center_x - (w as f64) / 2.0)
         .round()
-        .clamp((mon.work_x + 8) as f64, (mon.work_x + mon.work_width - w - 8).max(mon.work_x + 8) as f64) as i32;
-    let mut y = (safe_y + (((safe_h as f64) * 0.04).round() as i32).max(8)).max(mon.work_y + 8);
+        .clamp((mon.work_x + margin) as f64, (mon.work_x + mon.work_width - w - margin).max(mon.work_x + margin) as f64) as i32;
+    let mut y = (safe_y + (((safe_h as f64) * 0.04).round() as i32).max(margin)).max(mon.work_y + margin);
 
     // Clear Top Bar mode if it's on the same monitor
     let is_bar = state.lock().unwrap().mode == HudMode::Bar;
@@ -388,7 +491,7 @@ fn compute_toast_bounds(app: &AppHandle, state: &Mutex<WindowManagerState>, moni
                         && bp.y < mon.y + mon.height
                         && bp.y + (bs.height as i32) > mon.y;
                     if same {
-                        y = y.max(bp.y + (bs.height as i32) + 6);
+                        y = y.max(bp.y + (bs.height as i32) + (6.0 * safe_scale).round() as i32);
                     }
                 }
             }
@@ -397,12 +500,11 @@ fn compute_toast_bounds(app: &AppHandle, state: &Mutex<WindowManagerState>, moni
     (x, y, w, h)
 }
 
-fn ensure_toast_window(app: &AppHandle, state: &Mutex<WindowManagerState>, monitor_index: i32) -> Option<WebviewWindow> {
+pub fn init_toast_window(app: &AppHandle, state: &Mutex<WindowManagerState>) -> Option<WebviewWindow> {
     if let Some(existing) = app.get_webview_window("toast") {
         return Some(existing);
     }
-    let last_h = state.lock().unwrap().last_toast_height;
-    let (x, y, w, h) = compute_toast_bounds(app, state, monitor_index, last_h);
+    let mon_idx = state.lock().unwrap().last_toast_monitor;
     let win = WebviewWindowBuilder::new(app, "toast", WebviewUrl::App("index.html?window=toast".into()))
         .title("")
         .decorations(false)
@@ -415,47 +517,83 @@ fn ensure_toast_window(app: &AppHandle, state: &Mutex<WindowManagerState>, monit
         .shadow(false)
         .focused(false)
         .visible(false)
-        .inner_size(w as f64, h as f64)
+        .inner_size(360.0, 140.0)
         .build()
         .ok()?;
-    let _ = win.set_size(PhysicalSize::new(w as u32, h as u32));
-    let _ = win.set_position(PhysicalPosition::new(x, y));
+    let scale = win.scale_factor().unwrap_or(1.0);
+    let last_h = state.lock().unwrap().last_toast_height;
+    let (x, y, w, h) = compute_toast_bounds(app, state, mon_idx, last_h, scale);
     set_window_topmost(&win, true);
     make_toast_non_activating(&win);
     set_window_opacity(&win, 0.96);
     set_window_capture_protection(&win, true);
-    apply_rounded_corners(&win, false, 16);
+    let _ = win.set_size(PhysicalSize::new(w as u32, h as u32));
+    let _ = win.set_position(PhysicalPosition::new(x, y));
+    apply_rounded_corners_for_size(&win, w, h, 16);
+    let toast_for_ev = win.clone();
+    win.on_window_event(move |ev| {
+        if let tauri::WindowEvent::Resized(sz) = ev {
+            if sz.width > 0 && sz.height > 0 {
+                apply_rounded_corners_for_size(&toast_for_ev, sz.width as i32, sz.height as i32, 16);
+            }
+        }
+    });
     Some(win)
 }
 
 pub fn show_card_toast(app: &AppHandle, state: &Mutex<WindowManagerState>, payload: Value, monitor_index: i32) -> bool {
-    let h = {
+    let (h, ready) = {
         let mut st = state.lock().unwrap();
         st.pending_toast_payload = Some(payload.clone());
-        st.last_toast_height
+        st.last_toast_monitor = monitor_index;
+        (st.last_toast_height, st.toast_ready)
     };
-    let Some(win) = ensure_toast_window(app, state, monitor_index) else {
+    let Some(win) = init_toast_window(app, state) else {
         return false;
     };
-    let (x, y, w, hh) = compute_toast_bounds(app, state, monitor_index, h);
+    let scale = win.scale_factor().unwrap_or(1.0);
+    let (x, y, w, hh) = compute_toast_bounds(app, state, monitor_index, h, scale);
+    let _ = win.emit("toast:data", payload);
+    if !ready {
+        return true;
+    }
     let cur_pos = win.outer_position().unwrap_or(PhysicalPosition::new(0, 0));
     let cur_size = win.outer_size().unwrap_or(PhysicalSize::new(0, 0));
     let moved_or_resized = cur_pos.x != x || cur_pos.y != y || cur_size.width as i32 != w || cur_size.height as i32 != hh;
     if moved_or_resized {
+        apply_rounded_corners(&win, true, 16);
         let _ = win.set_size(PhysicalSize::new(w as u32, hh as u32));
         let _ = win.set_position(PhysicalPosition::new(x, y));
+        apply_rounded_corners_for_size(&win, w, hh, 16);
     }
-    let _ = win.emit("toast:data", payload);
     let was_vis = win.is_visible().unwrap_or(false);
     if !was_vis {
-        let _ = win.show();
-        set_window_topmost(&win, true);
         make_toast_non_activating(&win);
-        apply_rounded_corners(&win, false, 16);
-    } else if moved_or_resized {
-        apply_rounded_corners(&win, false, 16);
+        show_window_no_activate(&win);
+        apply_rounded_corners_for_size(&win, w, hh, 16);
     }
     true
+}
+
+pub fn mark_toast_ready(app: &AppHandle, state: &Mutex<WindowManagerState>) -> Option<Value> {
+    let (payload, mon_idx, h) = {
+        let mut st = state.lock().unwrap();
+        st.toast_ready = true;
+        (st.pending_toast_payload.clone(), st.last_toast_monitor, st.last_toast_height)
+    };
+    if payload.is_some() {
+        if let Some(win) = app.get_webview_window("toast") {
+            let scale = win.scale_factor().unwrap_or(1.0);
+            let (x, y, w, hh) = compute_toast_bounds(app, state, mon_idx, h, scale);
+            apply_rounded_corners(&win, true, 16);
+            let _ = win.set_size(PhysicalSize::new(w as u32, hh as u32));
+            let _ = win.set_position(PhysicalPosition::new(x, y));
+            make_toast_non_activating(&win);
+            show_window_no_activate(&win);
+            apply_rounded_corners_for_size(&win, w, hh, 16);
+        }
+    }
+    payload
 }
 
 pub fn resize_card_toast(app: &AppHandle, state: &Mutex<WindowManagerState>, height_dip: f64, monitor_index: i32) -> i32 {
@@ -463,7 +601,9 @@ pub fn resize_card_toast(app: &AppHandle, state: &Mutex<WindowManagerState>, hei
         return state.lock().unwrap().last_toast_height;
     };
     let scale = win.scale_factor().unwrap_or(1.0);
-    let next_h = ((height_dip * scale).round() as i32).clamp(44, 360);
+    let min_h = (44.0 * scale).round() as i32;
+    let max_h = (360.0 * scale).round() as i32;
+    let next_h = ((height_dip * scale).round() as i32).clamp(min_h, max_h);
     {
         let mut st = state.lock().unwrap();
         if (next_h - st.last_toast_height).abs() < 2 {
@@ -471,10 +611,11 @@ pub fn resize_card_toast(app: &AppHandle, state: &Mutex<WindowManagerState>, hei
         }
         st.last_toast_height = next_h;
     }
-    let (x, y, w, h) = compute_toast_bounds(app, state, monitor_index, next_h);
+    let (x, y, w, h) = compute_toast_bounds(app, state, monitor_index, next_h, scale);
+    apply_rounded_corners(&win, true, 16);
     let _ = win.set_size(PhysicalSize::new(w as u32, h as u32));
     let _ = win.set_position(PhysicalPosition::new(x, y));
-    apply_rounded_corners(&win, false, 16);
+    apply_rounded_corners_for_size(&win, w, h, 16);
     next_h
 }
 

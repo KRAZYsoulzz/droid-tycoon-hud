@@ -43,6 +43,9 @@ export const FloatingCardToastApp: React.FC = () => {
     const off = window.droidHud?.onCardToastData?.((next) => {
       setPayload(next);
     });
+    void window.droidHud?.markToastReady?.().then((pending) => {
+      if (pending) setPayload(pending);
+    });
     return () => {
       off?.();
     };

@@ -58,6 +58,7 @@ interface WatcherStudioViewProps {
         | 'selectedMonitor'
         | 'geminiDecisionEnabled'
         | 'hideFromCapture'
+        | 'floatingCardToast'
         | 'hudLayout'
         | 'captureEngine'
       >
@@ -300,6 +301,11 @@ export const WatcherStudioView: React.FC<WatcherStudioViewProps> = ({
               checked={Boolean(state.hideFromCapture)}
               onChange={(v) => onSetScannerConfig({ hideFromCapture: v })}
               label="Hide HUD from Discord / Capture"
+            />
+            <ToggleSwitch
+              checked={state.floatingCardToast !== false}
+              onChange={(v) => onSetScannerConfig({ floatingCardToast: v })}
+              label="Floating card overlay (above game card)"
             />
           </div>
         </section>
