@@ -280,3 +280,36 @@ pub fn isolate_hud_text_rgba(rgba: &[u8]) -> Vec<u8> {
     }
     out
 }
+
+/// Auto-stretched purple-channel isolator for low-contrast SCOURGE / GALACTIC tier text
+/// sitting on hot-pink Mythic or bright-orange Legendary card headers.
+pub fn isolate_purple_tier_rgba(rgba: &[u8]) -> Vec<u8> {
+    let px_count = rgba.len() / 4;
+    if px_count == 0 {
+        return Vec::new();
+    }
+    let mut scores = vec![0.0f32; px_count];
+    let mut min_s = f32::INFINITY;
+    let mut max_s = f32::NEG_INFINITY;
+    for (p, s) in rgba.chunks_exact(4).enumerate() {
+        let val = (s[2] as f32) - 0.55 * (s[0] as f32) - 0.45 * (s[1] as f32);
+        scores[p] = val;
+        if val < min_s {
+            min_s = val;
+        }
+        if val > max_s {
+            max_s = val;
+        }
+    }
+    let span = (max_s - min_s).max(1.0);
+    let mut out = vec![0u8; rgba.len()];
+    for (p, d) in out.chunks_exact_mut(4).enumerate() {
+        let norm = (scores[p] - min_s) / span;
+        let v = (((norm - 0.45) / 0.55).clamp(0.0, 1.0) * 255.0).round() as u8;
+        d[0] = v;
+        d[1] = v;
+        d[2] = v;
+        d[3] = 255;
+    }
+    out
+}

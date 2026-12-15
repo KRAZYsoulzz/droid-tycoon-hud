@@ -1,6 +1,6 @@
 use crate::capture::{
-    capture_rect_rgba, get_modal_safe_rect, isolate_hud_text_rgba, resize_rgba_bilinear,
-    resolve_monitor,
+    capture_rect_rgba, get_modal_safe_rect, isolate_hud_text_rgba, isolate_purple_tier_rgba,
+    resize_rgba_bilinear, resolve_monitor,
 };
 use crate::ocr::{detect_rgba, OcrTextBox};
 use serde::Serialize;
@@ -229,8 +229,107 @@ impl WatcherController {
                             let dw = target_w.min(safe.w as usize);
                             let dh = (((safe.h as f64) * (dw as f64) / (safe.w as f64)).round() as usize).max(64);
                             let crop = resize_rgba_bilinear(probe_src, safe.w as usize, safe.h as usize, dw, dh);
-                            let res = detect_rgba(&crop, dw, dh);
+                            let mut res = detect_rgba(&crop, dw, dh);
                             if res.ok {
+                                // If this looks like a Droid Info Panel (WORK / SELL / LOUNGE / CUSTOMIZE)
+                                // without a clearly read tier keyword (e.g. dark-purple SCOURGE on hot-pink Mythic),
+                                // run a tiny ~25ms purple-channel pass on the left tier band so SCOURGE reads directly!
+                                let upper_joined: String = res
+                                    .texts
+                                    .iter()
+                                    .map(|t| t.text.to_uppercase())
+                                    .collect::<Vec<_>>()
+                                    .join(" ");
+                                let looks_like_card = upper_joined.contains("CUSTOMIZE")
+                                    || upper_joined.contains("LOUNGE")
+                                    || (upper_joined.contains("WORK") && upper_joined.contains("SELL"));
+                                let has_explicit_tier = [
+                                    "DEFAULT", "GOLD", "DIAMOND", "RAINBOW", "BESKAR", "GALACTIC",
+                                    "STELLAR", "KYBER", "SCOURGE",
+                                ]
+                                .iter()
+                                .any(|kw| upper_joined.contains(kw));
+                                if looks_like_card && !has_explicit_tier {
+                                    // Anchor tightly around the detected rarity badge (MYTHIC / LEGENDARY / etc.)
+                                    // so auto-stretch contrast focuses strictly on the tier+rarity header strip
+                                    // regardless of HUD scale, resolution, or background props.
+                                    let scale_x = (safe.w as f32) / (res.resized_image_width.max(1) as f32);
+                                    let scale_y = (safe.h as f32) / (res.resized_image_height.max(1) as f32);
+                                    let rarity_box = res.texts.iter().find(|tb| {
+                                        let u = tb.text.to_uppercase();
+                                        let cx_norm = (tb.bbox[0][0] + tb.bbox[2][0]) * 0.5
+                                            / (res.resized_image_width.max(1) as f32);
+                                        cx_norm < 0.65
+                                            && [
+                                                "MYTHIC",
+                                                "LEGENDARY",
+                                                "ICONIC",
+                                                "EPIC",
+                                                "RARE",
+                                                "UNCOMMON",
+                                                "COMMON",
+                                            ]
+                                            .iter()
+                                            .any(|r| u.contains(r))
+                                    });
+
+                                    let (tx0, ty0, tw, th) = if let Some(rb) = rarity_box {
+                                        let rx0 = rb.bbox[0][0] * scale_x;
+                                        let ry0 = rb.bbox[0][1] * scale_y;
+                                        let rx1 = rb.bbox[2][0] * scale_x;
+                                        let ry1 = rb.bbox[2][1] * scale_y;
+                                        let rw = (rx1 - rx0).max(24.0);
+                                        let rh = (ry1 - ry0).max(16.0);
+                                        let pad_left = if rw > rh * 6.5 { rh * 1.5 } else { rh * 7.5 };
+                                        let x0 = (rx0 - pad_left).max(0.0).floor() as usize;
+                                        let y0 = (ry0 - rh * 0.85).max(0.0).floor() as usize;
+                                        let x1 = ((rx1 + rh * 0.6).ceil() as usize).min(safe.w as usize);
+                                        let y1 = ((ry1 + rh * 0.85).ceil() as usize).min(safe.h as usize);
+                                        (
+                                            x0,
+                                            y0,
+                                            x1.saturating_sub(x0).max(32).min((safe.w as usize).saturating_sub(x0)),
+                                            y1.saturating_sub(y0).max(32).min((safe.h as usize).saturating_sub(y0)),
+                                        )
+                                    } else {
+                                        let x0 = ((safe.w as f64) * 0.05).floor() as usize;
+                                        let y0 = ((safe.h as f64) * 0.25).floor() as usize;
+                                        let w = (((safe.w as f64) * 0.45).ceil() as usize)
+                                            .min((safe.w as usize).saturating_sub(x0))
+                                            .max(32);
+                                        let h = (((safe.h as f64) * 0.20).ceil() as usize)
+                                            .min((safe.h as usize).saturating_sub(y0))
+                                            .max(32);
+                                        (x0, y0, w, h)
+                                    };
+
+                                    let mut tier_sub = vec![0u8; tw * th * 4];
+                                    for row in 0..th {
+                                        let s_off = ((ty0 + row) * (safe.w as usize) + tx0) * 4;
+                                        let d_off = row * tw * 4;
+                                        tier_sub[d_off..d_off + tw * 4]
+                                            .copy_from_slice(&probe_src[s_off..s_off + tw * 4]);
+                                    }
+                                    let tdw = 512usize;
+                                    let tdh = (((th as f64) * (tdw as f64) / (tw as f64)).round() as usize).max(32);
+                                    let tier_scaled = resize_rgba_bilinear(&tier_sub, tw, th, tdw, tdh);
+                                    let tier_iso = isolate_purple_tier_rgba(&tier_scaled);
+                                    let tier_res = detect_rgba(&tier_iso, tdw, tdh);
+                                    if tier_res.ok {
+                                        // Map coordinates back into the center scan's resized image space
+                                        let sx_scale = (res.resized_image_width as f32) / (safe.w as f32);
+                                        let sy_scale = (res.resized_image_height as f32) / (safe.h as f32);
+                                        let bx_scale = (tw as f32) / (tier_res.resized_image_width.max(1) as f32);
+                                        let by_scale = (th as f32) / (tier_res.resized_image_height.max(1) as f32);
+                                        for mut tb in tier_res.texts {
+                                            for pt in &mut tb.bbox {
+                                                pt[0] = (tx0 as f32 + pt[0] * bx_scale) * sx_scale;
+                                                pt[1] = (ty0 as f32 + pt[1] * by_scale) * sy_scale;
+                                            }
+                                            res.texts.push(tb);
+                                        }
+                                    }
+                                }
                                 let _ = app.emit(
                                     "tauri:paddle-boxes",
                                     NativeBoxesEvent {

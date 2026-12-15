@@ -305,6 +305,17 @@ const VARIANT_OCR_ALIASES: Record<string, VariantId> = {
   DEFAUT: 'BASE',
   OEFAULT: 'BASE',
   G0LD: 'GOLD',
+  SGOUPOE: 'SCOURGE',
+  SCOURGI: 'SCOURGE',
+  SCOLAGE: 'SCOURGE',
+  SC0URGE: 'SCOURGE',
+  SGOURGE: 'SCOURGE',
+  SCDURGE: 'SCOURGE',
+  SQOURGE: 'SCOURGE',
+  '5COURGE': 'SCOURGE',
+  SCOURCE: 'SCOURGE',
+  SCOUR6E: 'SCOURGE',
+  SCOURG: 'SCOURGE',
 };
 
 function normalizeVariantOcrToken(word: string): string {
@@ -626,15 +637,20 @@ export function inferDroidAndVariantByStats(
   sellChipCandidates: number[] = []
 ): { droidId: string; variant: VariantId | null; kyberColor?: KyberColor } | null {
   if (matchedName) {
+    // When SCOURGE is explicitly read on the card, skip income checks completely
+    // (Scourge Hive Mind bonuses make /s income unpredictable and could collide with another tier).
+    if (ocrVariant === 'SCOURGE') {
+      return { droidId: matchedName, variant: 'SCOURGE' };
+    }
     const droid = GAME_DATA.droids[matchedName];
     if (droid && incomeCandidates.length > 0) {
       for (const [key, val] of Object.entries(droid.income)) {
         if (typeof val !== 'number' || val <= 0) continue;
+        const norm = normalizeIncomeVariantKey(key);
+        // Never infer SCOURGE from income (Hive Mind / Scourge stacks make income unpredictable)
+        if (!norm || norm.variant === 'SCOURGE') continue;
         if (incomeCandidates.some((c) => closeNumberMatch(c, val))) {
-          const norm = normalizeIncomeVariantKey(key);
-          if (norm) {
-            return { droidId: matchedName, variant: norm.variant, kyberColor: norm.kyberColor };
-          }
+          return { droidId: matchedName, variant: norm.variant, kyberColor: norm.kyberColor };
         }
       }
     }
@@ -657,7 +673,7 @@ export function inferDroidAndVariantByStats(
 
     for (const [key, val] of Object.entries(droid.income)) {
       const norm = normalizeIncomeVariantKey(key);
-      if (!norm) continue;
+      if (!norm || norm.variant === 'SCOURGE') continue;
 
       const incomeHit =
         typeof val === 'number' && val > 0 && incomeCandidates.some((c) => closeNumberMatch(c, val));
@@ -1043,6 +1059,7 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
         // Never let a noisy income OCR guess override a literal tier keyword printed on the card header.
         const variant =
           ocrHeaderVariant ??
+          (ocrMetaVariant === 'SCOURGE' ? 'SCOURGE' : null) ??
           sellVariant ??
           resolved.variant ??
           ocrMetaVariant ??
