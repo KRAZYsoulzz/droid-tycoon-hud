@@ -272,6 +272,18 @@ export interface DroidHudBridge {
   captureNativeDebugSnapshot?: (
     monitorIndex?: number
   ) => Promise<{ ok: boolean; error?: string } & Partial<LiveProbeSnapshot>>;
+  showCardToast?: (payload: CardToastPayload, monitorIndex?: number) => Promise<boolean>;
+  resizeCardToast?: (height: number, monitorIndex?: number) => Promise<number>;
+  hideCardToast?: () => Promise<boolean>;
+  onCardToastData?: (cb: (payload: CardToastPayload) => void) => () => void;
+}
+
+export interface CardToastPayload {
+  droidId: string;
+  variant: string;
+  verdict: unknown;
+  timeline: unknown;
+  monitorIndex?: number;
 }
 
 declare global {

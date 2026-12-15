@@ -5,7 +5,7 @@ import { TipCreatorModal } from './components/TipCreatorModal';
 import { TutorialModal } from './components/TutorialModal';
 import { GAME_DATA, VARIANT_RANK, VARIANT_STYLES, getNextVariant, getPreviousVariant, parseCompactNumber } from './data';
 import { parseScannerFrame, type OcrScanOutput } from './lib/ocrParser';
-import { evaluateInventory, getUpcomingNeeds } from './lib/sellAdvisor';
+import { evaluateInventory, getDroidNeedTimeline, getUpcomingNeeds } from './lib/sellAdvisor';
 import {
   createInitialSellMachineState,
   onDroidCardResolved,
@@ -1987,6 +1987,45 @@ export function App() {
 
   const isElectron = typeof window !== 'undefined' && Boolean(window.droidHud?.isElectron);
 
+  // Sync live Droid Info Panel verdict banner to the dedicated floating top-right overlay window in Electron
+  useEffect(() => {
+    if (!isElectron || !window.droidHud?.showCardToast || !window.droidHud?.hideCardToast) return;
+    if (!activeCardToast) {
+      void window.droidHud.hideCardToast();
+      return;
+    }
+    const exact = state.inventory.find(
+      (i) => i.droidId === activeCardToast.droidId && i.variant === activeCardToast.variant
+    );
+    const anyMatch = exact ?? state.inventory.find((i) => i.droidId === activeCardToast.droidId);
+    const verdict = anyMatch ? verdicts[anyMatch.uid] ?? null : null;
+    const timeline = getDroidNeedTimeline(
+      activeCardToast.droidId,
+      state.cycleId,
+      state.currentRebirth,
+      state.advisorOptions
+    );
+    void window.droidHud.showCardToast(
+      {
+        droidId: activeCardToast.droidId,
+        variant: activeCardToast.variant,
+        verdict,
+        timeline,
+        monitorIndex: state.selectedMonitor,
+      },
+      state.selectedMonitor
+    );
+  }, [
+    isElectron,
+    activeCardToast,
+    state.inventory,
+    state.cycleId,
+    state.currentRebirth,
+    state.advisorOptions,
+    state.selectedMonitor,
+    verdicts,
+  ]);
+
   if (mode === 'deck') {
     return (
       <div
@@ -2091,7 +2130,7 @@ export function App() {
         updateStatus={updateStatus}
         onInstallUpdate={handleInstallUpdate}
         undoNotice={undoNotice}
-        activeCardToast={activeCardToast}
+        activeCardToast={isElectron ? null : activeCardToast}
         onUndoNotice={handleUndoNotice}
         onDismissUndo={() => setUndoNotice(null)}
         onToggleMode={handleToggleMode}

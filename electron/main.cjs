@@ -12,6 +12,10 @@ try {
 }
 
 let mainWindow = null;
+let toastWindow = null;
+let toastWindowReady = false;
+let pendingToastPayload = null;
+let lastToastHeight = 140;
 let isClickThrough = false;
 let currentMode = 'hud'; // 'hud' | 'deck'
 
@@ -426,7 +430,7 @@ function resolveInitialWindowBounds(savedBounds) {
 
 let lastCornerLogOk = null;
 
-function applyNativeRoundedCorners(win, clear = false) {
+function applyNativeRoundedCorners(win, clear = false, radiusPx = 18) {
   if (process.platform !== 'win32' || !win || win.isDestroyed()) return Promise.resolve(false);
   try {
     const buf = win.getNativeWindowHandle();
@@ -439,14 +443,14 @@ function applyNativeRoundedCorners(win, clear = false) {
     } catch {
       scaleFactor = 1;
     }
-    const diameter = Math.max(2, Math.round(36 * scaleFactor));
+    const diameter = Math.max(2, Math.round(radiusPx * 2 * scaleFactor));
     return sendScannerCommand(
       { cmd: 'strip_window_frame', hwnd, diameter, ...(clear ? { clear: true } : {}) },
       10000
     )
       .then((res) => {
         const ok = Boolean(res && res.ok);
-        if (!clear && ok !== lastCornerLogOk) {
+        if (!clear && win === mainWindow && ok !== lastCornerLogOk) {
           lastCornerLogOk = ok;
           appendDiagLog(ok ? 'info' : 'warn', 'window', `Rounded corners region ${ok ? 'applied' : 'failed'}`, {
             diameter,
@@ -459,6 +463,87 @@ function applyNativeRoundedCorners(win, clear = false) {
   } catch {
     return Promise.resolve(false);
   }
+}
+
+function computeToastBounds(monitorIndex = -1, height = lastToastHeight) {
+  const { targetDisplay } = resolveMonitorTarget(monitorIndex);
+  const full = targetDisplay.bounds;
+  const wa = targetDisplay.workArea || full;
+  const aspect = full.width / Math.max(1, full.height);
+  const safeW = aspect > 1.85 ? Math.round(full.height * (16 / 9)) : full.width;
+  const safeH = full.height;
+  const safeX = aspect > 1.85 ? full.x + Math.round((full.width - safeW) / 2) : full.x;
+  const safeY = full.y;
+  const w = Math.min(368, Math.max(300, Math.round(safeW * 0.24)));
+  const h = Math.max(88, Math.min(280, Math.round(height || 140)));
+  const x = Math.round(safeX + safeW - w - Math.max(16, Math.round(safeW * 0.025)));
+  const y = Math.round(Math.max(wa.y + 8, safeY + Math.max(8, Math.round(safeH * 0.018))));
+  return { x, y, width: w, height: h };
+}
+
+function ensureToastWindow(monitorIndex = -1) {
+  if (toastWindow && !toastWindow.isDestroyed()) return toastWindow;
+  const { x, y, width, height } = computeToastBounds(monitorIndex, lastToastHeight);
+  toastWindowReady = false;
+  toastWindow = new BrowserWindow({
+    width,
+    height,
+    x,
+    y,
+    title: '',
+    frame: false,
+    thickFrame: false,
+    transparent: false,
+    alwaysOnTop: true,
+    focusable: false,
+    skipTaskbar: true,
+    resizable: false,
+    maximizable: false,
+    minimizable: false,
+    roundedCorners: true,
+    hasShadow: false,
+    show: false,
+    backgroundColor: '#071c16',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      backgroundThrottling: false,
+    },
+  });
+  toastWindow.on('page-title-updated', (e) => e.preventDefault());
+  toastWindow.setAlwaysOnTop(true, 'screen-saver');
+  toastWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  toastWindow.setIgnoreMouseEvents(true);
+  try {
+    toastWindow.setOpacity(0.96);
+  } catch {
+    // ignore on platforms without native opacity
+  }
+  toastWindow.webContents.once('did-finish-load', () => {
+    toastWindowReady = true;
+    void applyNativeRoundedCorners(toastWindow, false, 16);
+    if (pendingToastPayload && toastWindow && !toastWindow.isDestroyed()) {
+      toastWindow.webContents.send('toast:data', pendingToastPayload);
+      toastWindow.showInactive();
+      void applyNativeRoundedCorners(toastWindow, false, 16);
+    }
+  });
+  toastWindow.on('closed', () => {
+    toastWindow = null;
+    toastWindowReady = false;
+  });
+
+  const devUrl = process.env.VITE_DEV_SERVER_URL;
+  if (devUrl) {
+    const sep = devUrl.includes('?') ? '&' : '?';
+    toastWindow.loadURL(`${devUrl}${sep}window=toast`);
+  } else {
+    toastWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'), {
+      query: { window: 'toast' },
+    });
+  }
+  return toastWindow;
 }
 
 function createWindow() {
@@ -633,6 +718,40 @@ ipcMain.handle('app:open-external', async (_, rawUrl) => {
 
 ipcMain.handle('window:minimize', () => mainWindow?.minimize());
 ipcMain.handle('window:close', () => app.quit());
+
+ipcMain.handle('toast:show', (_, payload, monitorIndex = -1) => {
+  if (!payload || typeof payload !== 'object') return false;
+  pendingToastPayload = payload;
+  const win = ensureToastWindow(monitorIndex);
+  const bounds = computeToastBounds(monitorIndex, lastToastHeight);
+  win.setBounds(bounds, false);
+  if (toastWindowReady) {
+    win.webContents.send('toast:data', payload);
+    if (!win.isVisible()) win.showInactive();
+    void applyNativeRoundedCorners(win, false, 16);
+  }
+  return true;
+});
+
+ipcMain.handle('toast:resize', (_, height, monitorIndex = -1) => {
+  const nextH = Math.max(88, Math.min(280, Math.round(Number(height) || 140)));
+  if (Math.abs(nextH - lastToastHeight) < 2) return lastToastHeight;
+  lastToastHeight = nextH;
+  if (toastWindow && !toastWindow.isDestroyed()) {
+    const bounds = computeToastBounds(monitorIndex, nextH);
+    toastWindow.setBounds(bounds, false);
+    void applyNativeRoundedCorners(toastWindow, false, 16);
+  }
+  return lastToastHeight;
+});
+
+ipcMain.handle('toast:hide', () => {
+  pendingToastPayload = null;
+  if (toastWindow && !toastWindow.isDestroyed() && toastWindow.isVisible()) {
+    toastWindow.hide();
+  }
+  return true;
+});
 
 ipcMain.handle('scanner:scan-screen', async (_, monitorIndex = -1, forceCardCheck = false, includeCardImage = false, skipHudOcr = false) => {
   const { resolvedIdx, bounds, monitorLabel, resKey } = resolveMonitorTarget(monitorIndex);
@@ -1049,6 +1168,14 @@ ipcMain.handle('updater:check', async () => {
 
 function terminateWorkerProcesses() {
   isAppQuitting = true;
+  if (toastWindow && !toastWindow.isDestroyed()) {
+    try {
+      toastWindow.destroy();
+    } catch {
+      // ignore
+    }
+    toastWindow = null;
+  }
   if (paddleRestartTimer) {
     clearTimeout(paddleRestartTimer);
     paddleRestartTimer = null;

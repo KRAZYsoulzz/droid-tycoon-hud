@@ -10,6 +10,7 @@ interface LiveCardToastProps {
   variant: VariantId;
   verdict: SellVerdict | null;
   timeline: DroidNeedTimeline;
+  floating?: boolean;
 }
 
 export const LiveCardToast: React.FC<LiveCardToastProps> = ({
@@ -17,6 +18,7 @@ export const LiveCardToast: React.FC<LiveCardToastProps> = ({
   variant,
   verdict,
   timeline,
+  floating = false,
 }) => {
   const isSafe = verdict?.kind === 'SAFE_TO_SELL';
   const isFusion = verdict?.kind === 'KEEP_FUSION' || (!timeline.nextNeed && Boolean(timeline.fusionNeed));
@@ -30,14 +32,16 @@ export const LiveCardToast: React.FC<LiveCardToastProps> = ({
     (maxNeed!.rb !== nextNeed!.rb || maxNeed!.tier !== nextNeed!.tier);
 
   const shellStyle = isSafe
-    ? 'border-emerald-400/55 bg-[#071c16]/95 shadow-[0_14px_36px_rgba(16,185,129,0.28)]'
+    ? 'border-emerald-400/55 bg-[#071c16] shadow-[0_14px_36px_rgba(16,185,129,0.28)]'
     : isFusion
-    ? 'border-fuchsia-400/55 bg-[#170c24]/95 shadow-[0_14px_36px_rgba(192,38,211,0.25)]'
-    : 'border-amber-400/55 bg-[#1b1407]/95 shadow-[0_14px_36px_rgba(245,158,11,0.25)]';
+    ? 'border-fuchsia-400/55 bg-[#170c24] shadow-[0_14px_36px_rgba(192,38,211,0.25)]'
+    : 'border-amber-400/55 bg-[#1b1407] shadow-[0_14px_36px_rgba(245,158,11,0.25)]';
 
   return (
     <div
-      className={`alert-banner-enter mx-3 mt-2 rounded-2xl border px-3.5 py-2.5 backdrop-blur-md ${shellStyle}`}
+      className={`border px-3.5 py-2.5 ${
+        floating ? 'rounded-[16px]' : 'alert-banner-enter mx-3 mt-2 rounded-2xl backdrop-blur-md'
+      } ${shellStyle}`}
       role="status"
       aria-live="polite"
     >

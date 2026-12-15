@@ -67,4 +67,12 @@ contextBridge.exposeInMainWorld('droidHud', {
   openExternal: (url) => ipcRenderer.invoke('app:open-external', url),
   captureNativeDebugSnapshot: (monitorIndex = -1) =>
     ipcRenderer.invoke('diag:capture-native-snapshot', monitorIndex),
+  showCardToast: (payload, monitorIndex = -1) => ipcRenderer.invoke('toast:show', payload, monitorIndex),
+  resizeCardToast: (height, monitorIndex = -1) => ipcRenderer.invoke('toast:resize', height, monitorIndex),
+  hideCardToast: () => ipcRenderer.invoke('toast:hide'),
+  onCardToastData: (cb) => {
+    const handler = (_, payload) => cb(payload);
+    ipcRenderer.on('toast:data', handler);
+    return () => ipcRenderer.removeListener('toast:data', handler);
+  },
 });
