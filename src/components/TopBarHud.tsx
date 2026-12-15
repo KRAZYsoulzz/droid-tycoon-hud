@@ -1,0 +1,231 @@
+import React, { useMemo } from 'react';
+import { Check, Lock, Maximize2, Minus, Plus, Unlock, X } from 'lucide-react';
+import { VARIANT_STYLES, formatChipCost } from '../data';
+import { getNextRebirthProgress, getUpcomingNeeds } from '../lib/sellAdvisor';
+import type { TrackerState } from '../store/useTrackerStore';
+import type { VariantId } from '../types/game';
+
+interface TopBarHudProps {
+  state: TrackerState;
+  isClickThrough: boolean;
+  onToggleMode: () => void;
+  onToggleClickThrough: () => void;
+  onChangeRebirth: (rb: number) => void;
+  onFulfillRebirthReq: (droidId: string, requiredTier: VariantId) => void;
+  onMinimize: () => void;
+  onClose: () => void;
+}
+
+export const TopBarHud: React.FC<TopBarHudProps> = ({
+  state,
+  isClickThrough,
+  onToggleMode,
+  onToggleClickThrough,
+  onChangeRebirth,
+  onFulfillRebirthReq,
+  onMinimize,
+  onClose,
+}) => {
+  const isElectron = typeof window !== 'undefined' && Boolean(window.droidHud?.isElectron);
+
+  const nextRb = useMemo(
+    () => getNextRebirthProgress(state.inventory, state.cycleId, state.currentRebirth),
+    [state.inventory, state.cycleId, state.currentRebirth]
+  );
+
+  const upcomingNeeds = useMemo(
+    () =>
+      getUpcomingNeeds(
+        state.inventory,
+        state.cycleId,
+        state.currentRebirth,
+        state.advisorOptions.lookaheadScope,
+        state.advisorOptions.targetRebirth
+      ).filter((n) => n.status !== 'READY'),
+    [
+      state.inventory,
+      state.cycleId,
+      state.currentRebirth,
+      state.advisorOptions.lookaheadScope,
+      state.advisorOptions.targetRebirth,
+    ]
+  );
+
+  const handleWheelHorizontal = (e: React.WheelEvent<HTMLDivElement>) => {
+    if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+      e.currentTarget.scrollLeft += e.deltaY;
+    }
+  };
+
+  return (
+    <div
+      className="glass-shell-solid relative flex h-full w-full items-center gap-2.5 overflow-hidden rounded-[18px] border border-white/[0.16] px-3 text-slate-100"
+      style={isElectron ? undefined : { opacity: state.overlayOpacity }}
+    >
+      {/* Left: Live Status + RB Stepper */}
+      <div className="app-drag flex shrink-0 items-center gap-2 pr-2 border-r border-white/[0.1]">
+        <span
+          className={`h-2 w-2 shrink-0 rounded-full ${
+            state.autoScanEnabled ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'
+          }`}
+          aria-hidden="true"
+        />
+        <div className="app-no-drag flex items-center gap-1 rounded-full border border-white/[0.12] bg-white/[0.04] px-1.5 py-0.5">
+          <button
+            type="button"
+            onClick={() => onChangeRebirth(Math.max(0, state.currentRebirth - 1))}
+            className="px-1 text-[11px] font-bold text-slate-400 hover:text-white"
+            title="Previous Rebirth"
+          >
+            −
+          </button>
+          <span className="font-mono-tabular whitespace-nowrap text-[11.5px] font-bold text-white">
+            RB {state.currentRebirth}
+          </span>
+          <button
+            type="button"
+            onClick={() => onChangeRebirth(state.currentRebirth + 1)}
+            className="px-1 text-[11px] font-bold text-slate-400 hover:text-white"
+            title="Next Rebirth"
+          >
+            +
+          </button>
+        </div>
+        {nextRb.step && (
+          <div className="hidden sm:flex flex-col leading-tight">
+            <span className="font-mono-tabular text-[10px] font-semibold text-amber-300">
+              {nextRb.step.credits}
+            </span>
+            <span className="font-mono-tabular text-[9.5px] text-slate-400">
+              {nextRb.metCount}/{nextRb.slots.length} ready
+            </span>
+          </div>
+        )}
+      </div>
+
+      {/* Center-Left: Current RB Requirement Slots */}
+      {nextRb.step && (
+        <div className="app-no-drag flex shrink-0 items-center gap-1.5 pr-2 border-r border-white/[0.1]">
+          {nextRb.slots.map((slot) => {
+            const vStyle = VARIANT_STYLES[slot.requiredTier];
+            const isReady = slot.status === 'MET';
+            const isUpgrade = slot.status === 'UPGRADE_OWNED';
+            return (
+              <button
+                key={slot.droid}
+                type="button"
+                onClick={() => onFulfillRebirthReq(slot.droid, slot.requiredTier)}
+                title={isReady ? `${slot.droid} Ready` : `Mark ${slot.droid} (${vStyle.label}) owned`}
+                className={`flex items-center gap-1.5 rounded-xl border px-2.5 py-1 text-left transition-colors ${
+                  isReady
+                    ? 'border-emerald-400/40 bg-emerald-500/12'
+                    : isUpgrade
+                    ? 'border-sky-400/35 bg-sky-500/10 hover:bg-sky-500/15'
+                    : 'border-white/[0.1] bg-white/[0.04] hover:bg-white/[0.08]'
+                }`}
+              >
+                <div className="leading-tight">
+                  <div className="whitespace-nowrap text-[11px] font-bold text-white">
+                    {slot.droid}
+                  </div>
+                  <div className="flex items-center gap-1 text-[9.5px] font-semibold whitespace-nowrap">
+                    <span className={vStyle.text}>{vStyle.label}</span>
+                    {isUpgrade && typeof slot.upgradeChipsNeeded === 'number' && (
+                      <span className="font-mono-tabular text-sky-300">
+                        · {formatChipCost(slot.upgradeChipsNeeded)}
+                      </span>
+                    )}
+                  </div>
+                </div>
+                {isReady ? (
+                  <Check className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
+                ) : (
+                  <Plus className="h-3 w-3 shrink-0 text-slate-400" />
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Center-Right: Horizontally Scrollable Needed List (No Scrollbar) */}
+      <div
+        onWheel={handleWheelHorizontal}
+        className="app-no-drag flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      >
+        <span className="shrink-0 text-[9.5px] font-bold uppercase tracking-wider text-slate-400">
+          Need ({upcomingNeeds.length})
+        </span>
+        {upcomingNeeds.length === 0 ? (
+          <span className="whitespace-nowrap text-[11px] font-semibold text-emerald-300">
+            All set for RB {state.advisorOptions.targetRebirth}!
+          </span>
+        ) : (
+          upcomingNeeds.map((need) => {
+            const vStyle = VARIANT_STYLES[need.nextRequiredVariant];
+            return (
+              <button
+                key={need.droidId}
+                type="button"
+                onClick={() => onFulfillRebirthReq(need.droidId, need.nextRequiredVariant)}
+                title={`Mark ${need.droidId} (${vStyle.label}) owned · RB ${need.firstNeededRb}`}
+                className="flex shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2 py-1 text-[10.5px] transition-colors hover:bg-white/[0.08]"
+              >
+                <span className="font-bold text-slate-100 whitespace-nowrap">{need.droidId}</span>
+                <span className={`font-semibold whitespace-nowrap ${vStyle.text}`}>
+                  {vStyle.label}
+                </span>
+                <span className="font-mono-tabular text-[9.5px] text-slate-400 whitespace-nowrap">
+                  RB{need.firstNeededRb}
+                </span>
+                {typeof need.upgradeChipsNeeded === 'number' && (
+                  <span className="font-mono-tabular text-[9.5px] text-sky-300 whitespace-nowrap">
+                    {formatChipCost(need.upgradeChipsNeeded)}
+                  </span>
+                )}
+              </button>
+            );
+          })
+        )}
+      </div>
+
+      {/* Right: Window Controls */}
+      <div className="app-no-drag flex shrink-0 items-center gap-1 pl-2 border-l border-white/[0.1]">
+        <button
+          type="button"
+          onClick={onToggleClickThrough}
+          title="Click-through lock (F8)"
+          className={`rounded-lg p-1 transition-colors ${
+            isClickThrough ? 'bg-sky-400/20 text-sky-200' : 'text-slate-400 hover:bg-white/[0.09] hover:text-white'
+          }`}
+        >
+          {isClickThrough ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
+        </button>
+        <button
+          type="button"
+          onClick={onToggleMode}
+          title="Cycle Mode: HUD → Mini → Bar → Deck (F10)"
+          className="rounded-lg p-1 text-slate-400 transition-colors hover:bg-white/[0.09] hover:text-sky-200"
+        >
+          <Maximize2 className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={onMinimize}
+          title="Minimize"
+          className="rounded-lg p-1 text-slate-400 transition-colors hover:bg-white/[0.09] hover:text-white"
+        >
+          <Minus className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={onClose}
+          title="Close"
+          className="rounded-lg p-1 text-slate-400 transition-colors hover:bg-rose-500/20 hover:text-rose-200"
+        >
+          <X className="h-3.5 w-3.5" />
+        </button>
+      </div>
+    </div>
+  );
+};

@@ -396,10 +396,10 @@ function prewarmScannerWorker() {
 
 function resolveInitialWindowBounds(savedBounds) {
   const primary = screen.getPrimaryDisplay().workArea;
-  const rawW = typeof savedBounds?.hudWidth === 'number' && savedBounds.hudWidth >= 360 ? savedBounds.hudWidth : 412;
-  const rawH = typeof savedBounds?.hudHeight === 'number' && savedBounds.hudHeight >= 460 ? savedBounds.hudHeight : 700;
-  const width = Math.min(rawW, Math.max(360, primary.width - 16));
-  const height = Math.min(rawH, Math.max(460, primary.height - 16));
+  const rawW = typeof savedBounds?.hudWidth === 'number' && savedBounds.hudWidth >= 280 ? savedBounds.hudWidth : 412;
+  const rawH = typeof savedBounds?.hudHeight === 'number' && savedBounds.hudHeight >= 360 ? savedBounds.hudHeight : 700;
+  const width = Math.min(rawW, Math.max(280, primary.width - 16));
+  const height = Math.min(rawH, Math.max(360, primary.height - 16));
 
   if (typeof savedBounds?.x === 'number' && typeof savedBounds?.y === 'number') {
     const displays = screen.getAllDisplays();
@@ -412,8 +412,8 @@ function resolveInitialWindowBounds(savedBounds) {
     });
     if (matching) {
       const wa = matching.workArea;
-      const clampedW = Math.min(rawW, Math.max(360, wa.width - 16));
-      const clampedH = Math.min(rawH, Math.max(460, wa.height - 16));
+      const clampedW = Math.min(rawW, Math.max(280, wa.width - 16));
+      const clampedH = Math.min(rawH, Math.max(360, wa.height - 16));
       const clampedX = Math.max(wa.x, Math.min(wa.x + wa.width - clampedW, savedBounds.x));
       const clampedY = Math.max(wa.y, Math.min(wa.y + wa.height - clampedH, savedBounds.y));
       return { x: clampedX, y: clampedY, width: clampedW, height: clampedH };
@@ -563,8 +563,8 @@ function createWindow() {
     height,
     x,
     y,
-    minWidth: 360,
-    minHeight: 460,
+    minWidth: 200,
+    minHeight: 52,
     ...(fs.existsSync(iconPath) ? { icon: iconPath } : {}),
     title: '',
     frame: false,
@@ -613,6 +613,8 @@ function createWindow() {
       scheduleBoundsPatch({ hudWidth: ww, hudHeight: wh });
     } else if (currentMode === 'mini') {
       scheduleBoundsPatch({ miniWidth: ww, miniHeight: wh });
+    } else if (currentMode === 'bar') {
+      scheduleBoundsPatch({ barWidth: ww, barHeight: wh });
     } else {
       scheduleBoundsPatch({ deckWidth: ww, deckHeight: wh });
     }
@@ -646,7 +648,7 @@ let lastHudPos = null;
 ipcMain.handle('window:set-mode', async (_, mode) => {
   if (!mainWindow) return;
   const prevMode = currentMode;
-  currentMode = mode === 'deck' ? 'deck' : mode === 'mini' ? 'mini' : 'hud';
+  currentMode = mode === 'deck' ? 'deck' : mode === 'mini' ? 'mini' : mode === 'bar' ? 'bar' : 'hud';
   const savedBounds = readJsonSafe(BOUNDS_FILE, {});
   const display = screen.getDisplayMatching(mainWindow.getBounds()).workArea;
 
@@ -666,6 +668,16 @@ ipcMain.handle('window:set-mode', async (_, mode) => {
       mainWindow.setIgnoreMouseEvents(false);
       mainWindow.webContents.send('hud:click-through-changed', false);
     }
+  } else if (currentMode === 'bar') {
+    if (prevMode === 'hud' || prevMode === 'mini') {
+      lastHudPos = mainWindow.getPosition();
+    }
+    const defaultW = Math.max(640, display.width - 32);
+    const w = Math.max(600, Math.min(display.width - 16, savedBounds?.barWidth || defaultW));
+    const h = Math.max(52, Math.min(140, savedBounds?.barHeight || 68));
+    const x = display.x + Math.round((display.width - w) / 2);
+    const y = display.y + 12;
+    mainWindow.setBounds({ x, y, width: w, height: h }, false);
   } else if (currentMode === 'mini') {
     if (prevMode === 'hud') {
       lastHudPos = mainWindow.getPosition();
@@ -678,8 +690,8 @@ ipcMain.handle('window:set-mode', async (_, mode) => {
     const clampedY = Math.max(hudDisplay.y, Math.min(hudDisplay.y + hudDisplay.height - h, curPos[1]));
     mainWindow.setBounds({ x: clampedX, y: clampedY, width: w, height: h }, false);
   } else {
-    const w = Math.max(360, Math.min(680, savedBounds?.hudWidth || 412));
-    const h = Math.max(460, Math.min(display.height - 16, savedBounds?.hudHeight || 700));
+    const w = Math.max(280, Math.min(680, savedBounds?.hudWidth || 412));
+    const h = Math.max(360, Math.min(display.height - 16, savedBounds?.hudHeight || 700));
     const curPos = lastHudPos || mainWindow.getPosition();
     const hudDisplay = screen.getDisplayMatching({ x: curPos[0], y: curPos[1], width: w, height: h }).workArea;
     const clampedX = Math.max(hudDisplay.x, Math.min(hudDisplay.x + hudDisplay.width - w, curPos[0]));
@@ -744,17 +756,22 @@ ipcMain.handle('window:resize-hud', (_, width, height, finalize = false) => {
   const cur = mainWindow.getBounds();
   const wa = screen.getDisplayMatching(cur).workArea;
   const isMini = currentMode === 'mini';
-  const minW = isMini ? 200 : 360;
-  const maxW = Math.min(isMini ? 480 : 680, wa.width - 16);
-  const minH = isMini ? 220 : 460;
-  const maxH = Math.max(minH, wa.height - 16);
+  const isBar = currentMode === 'bar';
+  const minW = isBar ? 600 : isMini ? 200 : 280;
+  const maxW = isBar ? wa.width - 16 : Math.min(isMini ? 480 : 680, wa.width - 16);
+  const minH = isBar ? 52 : isMini ? 220 : 360;
+  const maxH = isBar ? 140 : Math.max(minH, wa.height - 16);
   const nextW = Math.max(minW, Math.min(maxW, Math.round(Number(width) || cur.width)));
   const nextH = Math.max(minH, Math.min(maxH, Math.round(Number(height) || cur.height)));
   const nextX = Math.max(wa.x, Math.min(wa.x + wa.width - nextW, cur.x));
   const nextY = Math.max(wa.y, Math.min(wa.y + wa.height - nextH, cur.y));
   mainWindow.setBounds({ x: nextX, y: nextY, width: nextW, height: nextH }, false);
   if (finalize) {
-    const sizeKey = isMini ? { miniWidth: nextW, miniHeight: nextH } : { hudWidth: nextW, hudHeight: nextH };
+    const sizeKey = isBar
+      ? { barWidth: nextW, barHeight: nextH }
+      : isMini
+      ? { miniWidth: nextW, miniHeight: nextH }
+      : { hudWidth: nextW, hudHeight: nextH };
     scheduleBoundsPatch({ ...sizeKey, x: nextX, y: nextY });
     void applyNativeRoundedCorners(mainWindow, false, 18);
   }

@@ -215,8 +215,8 @@ export const CompactHud: React.FC<CompactHudProps> = ({
     let lastH = startH;
 
     const onMove = (ev: PointerEvent) => {
-      lastW = Math.max(360, Math.min(680, Math.round(startW + (ev.screenX - startX))));
-      lastH = Math.max(460, Math.round(startH + (ev.screenY - startY)));
+      lastW = Math.max(280, Math.min(680, Math.round(startW + (ev.screenX - startX))));
+      lastH = Math.max(360, Math.round(startH + (ev.screenY - startY)));
       if (!rafId) {
         rafId = requestAnimationFrame(() => {
           rafId = 0;
@@ -317,7 +317,7 @@ export const CompactHud: React.FC<CompactHudProps> = ({
             <button
               type="button"
               onClick={onToggleMode}
-              title="Cycle Mode: HUD → Mini → Deck (F10)"
+              title="Cycle Mode: HUD → Mini → Bar → Deck (F10)"
               className="rounded-lg p-1 text-slate-400 transition-colors hover:bg-white/[0.09] hover:text-white"
             >
               <Maximize2 className="h-3.5 w-3.5" />
@@ -344,7 +344,7 @@ export const CompactHud: React.FC<CompactHudProps> = ({
         </header>
 
         {/* 4-Tile Liquid Glass Telemetry Bar (Chips highlighted in signature Glacial Ice Glass) */}
-        <div className="mt-2 grid grid-cols-4 gap-2">
+        <div className="mt-1.5 grid grid-cols-4 gap-1.5">
           {[
             {
               label: 'Credits',
@@ -377,12 +377,12 @@ export const CompactHud: React.FC<CompactHudProps> = ({
           ].map((m) => (
             <div
               key={m.label}
-              className={`${m.tileClass} rounded-xl px-2 py-1.5`}
+              className={`${m.tileClass} rounded-xl px-2 py-1`}
             >
-              <div className={`text-[10px] font-medium ${m.labelClass}`}>
+              <div className={`text-[9.5px] font-medium leading-tight ${m.labelClass}`}>
                 {m.label}
               </div>
-              <div className={`font-mono-tabular mt-0.5 truncate text-[11.5px] font-bold ${m.valClass}`}>
+              <div className={`font-mono-tabular truncate text-[11.5px] font-bold leading-tight ${m.valClass}`}>
                 {m.val}
               </div>
             </div>
@@ -604,18 +604,14 @@ export const CompactHud: React.FC<CompactHudProps> = ({
                               Via {slot.fulfilledViaShortcut}
                             </div>
                           )}
-                          <div className="flex items-center gap-1 whitespace-nowrap">
-                            <span className="text-slate-300">Have</span>
+                          <div className="flex items-center gap-1 whitespace-nowrap text-[9.5px]">
                             <span className={`font-semibold ${ownedStyle.text}`}>{ownedStyle.label}</span>
-                          </div>
-                          <div className="flex items-center gap-1 whitespace-nowrap">
                             <span className="text-sky-200/75" aria-hidden="true">→</span>
-                            <span className="text-slate-300">Need</span>
                             <span className={`font-semibold ${vStyle.text}`}>{vStyle.label}</span>
                           </div>
                           {typeof slot.upgradeChipsNeeded === 'number' && (
                             <div
-                              className="font-mono-tabular pt-0.5 text-[10px] font-semibold text-sky-200"
+                              className="font-mono-tabular text-[9.5px] font-semibold text-sky-200"
                               title={`${slot.upgradeChipsNeeded.toLocaleString()} upgrade chips needed`}
                             >
                               {formatChipCost(slot.upgradeChipsNeeded)}
@@ -757,31 +753,33 @@ export const CompactHud: React.FC<CompactHudProps> = ({
               return (
                 <div
                   key={need.droidId}
-                  className="py-2.5 transition-colors hover:bg-white/[0.03] rounded-lg px-1"
+                  className="py-1.5 transition-colors hover:bg-white/[0.03] rounded-lg px-1"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <span className="font-display truncate text-[13px] font-bold text-white">
+                      <div className="flex items-center gap-1.5 leading-tight">
+                        <span className="font-display truncate text-[12px] font-bold text-white">
                           {need.droidId}
                         </span>
                         {meta && <RarityBadge rarity={meta.rarity} />}
-                        <span className="font-mono-tabular text-[11px] font-semibold text-sky-300">
+                        <span className="font-mono-tabular text-[10.5px] font-semibold text-sky-300">
                           RB {need.firstNeededRb}
                         </span>
                       </div>
                       {isUpgradeNeed && need.bestOwnedVariant ? (
-                        <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px]">
+                        <div className="mt-0.5 flex flex-wrap items-center gap-x-1 text-[10.5px] leading-tight">
                           {isPrimaryFusion && (
-                            <span className="rounded bg-fuchsia-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-fuchsia-300">
+                            <span className="rounded bg-fuchsia-500/20 px-1 py-0 text-[9.5px] font-semibold text-fuchsia-300">
                               Via {need.bestOwnedDroidId}
                             </span>
                           )}
-                          <span className="text-slate-400">Have</span>
-                          <VariantBadge variant={need.bestOwnedVariant} />
+                          <span className={`font-semibold ${VARIANT_STYLES[need.bestOwnedVariant].text}`}>
+                            {VARIANT_STYLES[need.bestOwnedVariant].label}
+                          </span>
                           <span className="text-slate-500" aria-hidden="true">→</span>
-                          <span className="text-slate-400">Need</span>
-                          <VariantBadge variant={need.nextRequiredVariant} />
+                          <span className={`font-semibold ${VARIANT_STYLES[need.nextRequiredVariant].text}`}>
+                            {VARIANT_STYLES[need.nextRequiredVariant].label}
+                          </span>
                           {typeof need.upgradeChipsNeeded === 'number' && (
                             <>
                               <span className="text-white/25" aria-hidden="true">·</span>

@@ -124,7 +124,7 @@ export const MiniHud: React.FC<MiniHudProps> = ({
           <button
             type="button"
             onClick={onToggleMode}
-            title="Cycle Mode: HUD → Mini → Deck (F10)"
+            title="Cycle Mode: HUD → Mini → Bar → Deck (F10)"
             className="rounded p-0.5 text-slate-400 transition-colors hover:bg-white/[0.09] hover:text-sky-200"
           >
             <Maximize2 className="h-3 w-3" />
@@ -200,7 +200,7 @@ export const MiniHud: React.FC<MiniHudProps> = ({
       )}
 
       {/* Needed List */}
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 py-1.5">
+      <div className="min-h-0 flex-1 overflow-y-auto px-2 py-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         <div className="mb-1 flex items-center justify-between text-[9.5px] font-bold uppercase tracking-wider text-slate-400">
           <span>Needed ({upcomingNeeds.length})</span>
           <span>RB {state.advisorOptions.targetRebirth}</span>

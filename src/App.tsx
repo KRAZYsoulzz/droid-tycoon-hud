@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CommandDeck, type DeckTab } from './components/CommandDeck';
 import { CompactHud } from './components/CompactHud';
 import { MiniHud } from './components/MiniHud';
+import { TopBarHud } from './components/TopBarHud';
 import { TipCreatorModal } from './components/TipCreatorModal';
 import { TutorialModal } from './components/TutorialModal';
 import { GAME_DATA, VARIANT_RANK, VARIANT_STYLES, getNextVariant, getPreviousVariant, parseCompactNumber } from './data';
@@ -38,11 +39,12 @@ import type {
   VisionInspectionResult,
 } from './types/global';
 
-function getInitialMode(): 'hud' | 'mini' | 'deck' {
+function getInitialMode(): 'hud' | 'mini' | 'bar' | 'deck' {
   if (typeof window !== 'undefined') {
     const params = new URLSearchParams(window.location.search);
     if (params.get('mode') === 'deck') return 'deck';
     if (params.get('mode') === 'mini') return 'mini';
+    if (params.get('mode') === 'bar') return 'bar';
     // In browser preview (outside Electron), default to full Command Deck on wide viewports
     if (!window.droidHud?.isElectron && window.innerWidth >= 900) return 'deck';
   }
@@ -83,7 +85,7 @@ export function App() {
     clearInventory,
   } = useTrackerStore();
 
-  const [mode, setMode] = useState<'hud' | 'mini' | 'deck'>(getInitialMode);
+  const [mode, setMode] = useState<'hud' | 'mini' | 'bar' | 'deck'>(getInitialMode);
   const [deckTab, setDeckTab] = useState<DeckTab>('inventory');
   const [isClickThrough, setIsClickThrough] = useState(false);
   const [isScanning, setIsScanning] = useState(false);
@@ -133,6 +135,8 @@ export function App() {
   const sellMachineRef = useRef<SellMachineState>(createInitialSellMachineState());
   const wgcWatcherRef = useRef<WgcLiveWatcher | null>(null);
   const lastCardKeyRef = useRef<string | null>(null);
+  const pendingCardAddRef = useRef<{ key: string; count: number; ts: number } | null>(null);
+  const recentCardVariantRef = useRef<{ droidId: string; variant: VariantId; ts: number } | null>(null);
   const lastRebirthKeyRef = useRef<string | null>(null);
   const lastSuperKeyRef = useRef<string | null>(null);
   const pendingHudRbRef = useRef<{ value: number; count: number } | null>(null);
@@ -243,7 +247,8 @@ export function App() {
 
   const handleToggleMode = useCallback(() => {
     setMode((prev) => {
-      const next: 'hud' | 'mini' | 'deck' = prev === 'hud' ? 'mini' : prev === 'mini' ? 'deck' : 'hud';
+      const next: 'hud' | 'mini' | 'bar' | 'deck' =
+        prev === 'hud' ? 'mini' : prev === 'mini' ? 'bar' : prev === 'bar' ? 'deck' : 'hud';
       window.droidHud?.setMode(next);
       return next;
     });
@@ -556,7 +561,13 @@ export function App() {
       }
 
       const cardKey = `${droidId}:${variant}`;
-      if (cardKey === lastCardKeyRef.current && !isManual) return;
+      if (
+        cardKey === lastCardKeyRef.current &&
+        !isManual &&
+        pendingCardAddRef.current?.key !== cardKey
+      ) {
+        return;
+      }
       lastCardKeyRef.current = cardKey;
 
       if (state.visitingMode) {
@@ -573,24 +584,60 @@ export function App() {
       const alreadyInBase = state.inventory.some(
         (i) => i.droidId === droidId && i.variant === variant
       );
+      const ownsSameDroidDifferentVariant =
+        !alreadyInBase && state.inventory.some((i) => i.droidId === droidId);
+      const nowMs = Date.now();
 
-      if (state.autoApplyCardAdds && hasOwnerControls && !alreadyInBase) {
-        addDroidFromScan(droidId, variant, detectedLocation, 'ocr-card', kyberColor);
-        setUndoNotice({
-          id: `${Date.now()}`,
-          kind: 'added',
-          titleLabel: 'Logged to Base',
-          source: 'scan',
-          message: `Logged ${droidId} (${VARIANT_STYLES[variant].label})`,
-          droidId,
-          variant,
-          timestamp: Date.now(),
-        });
-        pushDetection({
-          type: 'droid_card',
-          summary: `${sourceLabel}: ${droidId} [${variant}]`,
-          rawLines: rawSummary,
-        });
+      // Always record the exact droid+variant that just passed so fast flicker on the same open card never logs a second copy.
+      const recentlySawDifferentVariantOfSameCard =
+        recentCardVariantRef.current &&
+        recentCardVariantRef.current.droidId === droidId &&
+        recentCardVariantRef.current.variant !== variant &&
+        nowMs - recentCardVariantRef.current.ts < 2500;
+
+      if (alreadyInBase) {
+        pendingCardAddRef.current = null;
+        recentCardVariantRef.current = { droidId, variant, ts: nowMs };
+      } else if (state.autoApplyCardAdds && hasOwnerControls) {
+        let shouldAdd = true;
+        if (!isManual && ownsSameDroidDifferentVariant) {
+          if (recentlySawDifferentVariantOfSameCard) {
+            shouldAdd = false;
+            pendingCardAddRef.current = null;
+          } else if (
+            pendingCardAddRef.current &&
+            pendingCardAddRef.current.key === cardKey &&
+            nowMs - pendingCardAddRef.current.ts < 3000
+          ) {
+            pendingCardAddRef.current.count += 1;
+            pendingCardAddRef.current.ts = nowMs;
+            shouldAdd = pendingCardAddRef.current.count >= 2;
+          } else {
+            pendingCardAddRef.current = { key: cardKey, count: 1, ts: nowMs };
+            shouldAdd = false;
+          }
+        }
+
+        if (shouldAdd) {
+          pendingCardAddRef.current = null;
+          recentCardVariantRef.current = { droidId, variant, ts: nowMs };
+          addDroidFromScan(droidId, variant, detectedLocation, 'ocr-card', kyberColor);
+          setUndoNotice({
+            id: `${nowMs}`,
+            kind: 'added',
+            titleLabel: 'Logged to Base',
+            source: 'scan',
+            message: `Logged ${droidId} (${VARIANT_STYLES[variant].label})`,
+            droidId,
+            variant,
+            timestamp: nowMs,
+          });
+          pushDetection({
+            type: 'droid_card',
+            summary: `${sourceLabel}: ${droidId} [${variant}]`,
+            rawLines: rawSummary,
+          });
+        }
       } else if (isManual) {
         pushDetection({
           type: 'droid_card',
@@ -2239,6 +2286,31 @@ export function App() {
           />
         )}
         {showTipModal && <TipCreatorModal onClose={() => setShowTipModal(false)} />}
+      </div>
+    );
+  }
+
+  if (mode === 'bar') {
+    return (
+      <div
+        className={`h-screen w-screen ${
+          isElectron
+            ? ''
+            : 'flex items-start justify-center bg-[radial-gradient(ellipse_at_top,#1B2332_0%,#0B0D13_55%,#07080C_100%)] p-3'
+        }`}
+      >
+        <div className={isElectron ? 'h-full w-full' : 'h-[68px] w-full max-w-[1400px]'}>
+          <TopBarHud
+            state={state}
+            isClickThrough={isClickThrough}
+            onToggleMode={handleToggleMode}
+            onToggleClickThrough={handleToggleClickThrough}
+            onChangeRebirth={setCurrentRebirth}
+            onFulfillRebirthReq={handleFulfillRebirthReq}
+            onMinimize={() => window.droidHud?.minimize()}
+            onClose={() => window.droidHud?.close()}
+          />
+        </div>
       </div>
     );
   }
