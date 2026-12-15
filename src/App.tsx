@@ -927,10 +927,13 @@ export function App() {
               rbPeakCreditsRef.current && rbPeakCreditsRef.current.rb === state.currentRebirth
                 ? rbPeakCreditsRef.current.peak
                 : null;
+            const freshCreditsVal = parsed.hud.creditsText
+              ? parseCompactNumber(parsed.hud.creditsText)
+              : null;
             const requiredFrames = getHudRebirthRequiredFrames(
               state.currentRebirth,
               detectedRb,
-              liveCreditsVal,
+              freshCreditsVal,
               peakCredits
             );
             if (requiredFrames === null) {

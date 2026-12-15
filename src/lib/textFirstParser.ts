@@ -472,14 +472,16 @@ export function getHudRebirthRequiredFrames(
   if (currentRebirth === 1 && detectedRb >= 10) return 6;
   if (detectedRb !== currentRebirth + 1) return null;
   // Cross-check Credits drop when progressing +1 from a >= 1M balance:
-  // a real rebirth spends/resets Credits, so ignore +1 background glitches while Credits stay near peak.
+  // confirm quickly (3 frames) when Credits dropped after a real rebirth;
+  // if Credits look unchanged (e.g. fast passive recovery or missed Credits read),
+  // still allow after 5 steady consecutive frames so it never gets permanently stuck.
   if (
     peakCreditsAtCurrentRb !== null &&
     peakCreditsAtCurrentRb >= 1_000_000 &&
     creditsValue !== null &&
     creditsValue >= peakCreditsAtCurrentRb * 0.85
   ) {
-    return null;
+    return 5;
   }
   return 3;
 }
