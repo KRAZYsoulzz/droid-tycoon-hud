@@ -1235,14 +1235,15 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
     }
   }
 
-  // 5. Parse Sandcrawler spawn feed
+  // 5. Parse Sandcrawler spawn feed (require an explicit variant or rarity match — never default random text to BASE)
   const sandcrawlerSpawns: ParsedSandcrawlerSpawn[] = [];
   for (const line of feedLines) {
     const upper = line.toUpperCase();
     if (upper.includes('SPAWNED') || upper.includes('SANDCRAWLER') || upper.includes('DROID (')) {
-      const variant = extractVariantFromLines([line]) ?? 'BASE';
+      const variant = extractVariantFromLines([line]);
       const rarity = extractRarityFromLines([line]);
-      sandcrawlerSpawns.push({ variant, rarity, rawText: line });
+      if (!variant && !rarity) continue;
+      sandcrawlerSpawns.push({ variant: variant ?? 'BASE', rarity, rawText: line });
       rawSummary.push(`Sandcrawler: ${line}`);
     }
   }

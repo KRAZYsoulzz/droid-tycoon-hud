@@ -5,7 +5,7 @@ import { TipCreatorModal } from './components/TipCreatorModal';
 import { TutorialModal } from './components/TutorialModal';
 import { GAME_DATA, VARIANT_RANK, VARIANT_STYLES, getNextVariant, getPreviousVariant, parseCompactNumber } from './data';
 import { parseScannerFrame, type OcrScanOutput } from './lib/ocrParser';
-import { evaluateInventory, getDroidNeedTimeline, getUpcomingNeeds } from './lib/sellAdvisor';
+import { evaluateInventory, getDroidNeedTimeline, getNextRebirthProgress, getUpcomingNeeds } from './lib/sellAdvisor';
 import {
   createInitialSellMachineState,
   onDroidCardResolved,
@@ -29,6 +29,7 @@ import { useTrackerStore } from './store/useTrackerStore';
 import type { CycleId, DroidLocation, KyberColor, OwnedDroid, UndoableNotice, VariantId } from './types/game';
 import type {
   CalibrationSummary,
+  CardToastFlash,
   PaddleStatusResult,
   ScannerPushEvent,
   StreamMetricsEvent,
@@ -104,6 +105,9 @@ export function App() {
     droidId: string;
     variant: VariantId;
   } | null>(null);
+  const [flashToast, setFlashToast] = useState<CardToastFlash | null>(null);
+  const lastRebirthReadyRef = useRef<number | null>(null);
+  const lastFlashNoticeTsRef = useRef<number | null>(null);
   const [showTipModal, setShowTipModal] = useState(false);
   const [showTutorialModal, setShowTutorialModal] = useState(() => {
     try {
@@ -1987,30 +1991,106 @@ export function App() {
 
   const isElectron = typeof window !== 'undefined' && Boolean(window.droidHud?.isElectron);
 
-  // Sync live Droid Info Panel verdict banner to the dedicated floating top-right overlay window in Electron
+  // Auto-dismiss transient floating flash pills (auto-log / auto-sell / upgrade / rebirth ready)
+  useEffect(() => {
+    if (!flashToast) return;
+    const ms = flashToast.kind === 'rebirth_ready' ? 4500 : 2200;
+    const timer = setTimeout(() => setFlashToast((cur) => (cur?.id === flashToast.id ? null : cur)), ms);
+    return () => clearTimeout(timer);
+  }, [flashToast]);
+
+  // Trigger compact floating confirmation pill whenever a live scan logs, removes, or upgrades a droid
+  useEffect(() => {
+    if (!isElectron || !undoNotice || undoNotice.source !== 'scan') return;
+    if (lastFlashNoticeTsRef.current === undoNotice.timestamp) return;
+    lastFlashNoticeTsRef.current = undoNotice.timestamp;
+    const variantLabel = undoNotice.variant ? VARIANT_STYLES[undoNotice.variant]?.label ?? undoNotice.variant : '';
+    if (undoNotice.kind === 'added') {
+      setFlashToast({
+        id: undoNotice.timestamp,
+        kind: 'added',
+        title: `Logged ${undoNotice.droidId ?? 'Droid'}`,
+        subtitle: variantLabel || undefined,
+      });
+    } else if (undoNotice.kind === 'removed') {
+      setFlashToast({
+        id: undoNotice.timestamp,
+        kind: 'removed',
+        title: `Sold & removed ${undoNotice.droidId ?? 'Droid'}`,
+        subtitle: variantLabel || undefined,
+      });
+    } else if (undoNotice.kind === 'upgraded') {
+      const fromLabel = undoNotice.prevVariant ? VARIANT_STYLES[undoNotice.prevVariant]?.label : null;
+      setFlashToast({
+        id: undoNotice.timestamp,
+        kind: 'upgraded',
+        title: `Upgraded ${undoNotice.droidId ?? 'Droid'}`,
+        subtitle: fromLabel && variantLabel ? `${fromLabel} → ${variantLabel}` : variantLabel || undefined,
+      });
+    }
+  }, [isElectron, undoNotice]);
+
+  // Trigger Rebirth Ready pill on false -> true transition when all 3/3 droids and Credits are met
+  const nextRbProgress = useMemo(
+    () => getNextRebirthProgress(state.inventory, state.cycleId, state.currentRebirth),
+    [state.inventory, state.cycleId, state.currentRebirth]
+  );
+
+  useEffect(() => {
+    if (!isElectron || !nextRbProgress.step) return;
+    const requiredCredits = parseCompactNumber(nextRbProgress.step.credits);
+    const liveCredits = parseCompactNumber(state.telemetry.creditsText);
+    const hasAllDroids =
+      nextRbProgress.slots.length > 0 && nextRbProgress.metCount >= nextRbProgress.slots.length;
+    const hasCredits = requiredCredits !== null && liveCredits !== null && liveCredits >= requiredCredits;
+    if (hasAllDroids && hasCredits) {
+      if (lastRebirthReadyRef.current !== nextRbProgress.step.to) {
+        lastRebirthReadyRef.current = nextRbProgress.step.to;
+        setFlashToast({
+          id: Date.now(),
+          kind: 'rebirth_ready',
+          title: `Rebirth ${nextRbProgress.step.to} Ready`,
+          subtitle: `${nextRbProgress.metCount}/${nextRbProgress.slots.length} droids & ${nextRbProgress.step.credits} met`,
+        });
+      }
+    } else if (lastRebirthReadyRef.current === nextRbProgress.step.to && (!hasAllDroids || !hasCredits)) {
+      lastRebirthReadyRef.current = null;
+    }
+  }, [isElectron, nextRbProgress, state.telemetry.creditsText]);
+
+  // Sync live Droid Info Panel verdict banner + transient flash pills to the floating top-right overlay window in Electron
   useEffect(() => {
     if (!isElectron || !window.droidHud?.showCardToast || !window.droidHud?.hideCardToast) return;
-    if (!activeCardToast) {
+    if (!activeCardToast && !flashToast) {
       void window.droidHud.hideCardToast();
       return;
     }
-    const exact = state.inventory.find(
-      (i) => i.droidId === activeCardToast.droidId && i.variant === activeCardToast.variant
-    );
-    const anyMatch = exact ?? state.inventory.find((i) => i.droidId === activeCardToast.droidId);
-    const verdict = anyMatch ? verdicts[anyMatch.uid] ?? null : null;
-    const timeline = getDroidNeedTimeline(
-      activeCardToast.droidId,
-      state.cycleId,
-      state.currentRebirth,
-      state.advisorOptions
-    );
+    const cardPayload = activeCardToast
+      ? (() => {
+          const exact = state.inventory.find(
+            (i) => i.droidId === activeCardToast.droidId && i.variant === activeCardToast.variant
+          );
+          const anyMatch = exact ?? state.inventory.find((i) => i.droidId === activeCardToast.droidId);
+          const verdict = anyMatch ? verdicts[anyMatch.uid] ?? null : null;
+          const timeline = getDroidNeedTimeline(
+            activeCardToast.droidId,
+            state.cycleId,
+            state.currentRebirth,
+            state.advisorOptions
+          );
+          return {
+            droidId: activeCardToast.droidId,
+            variant: activeCardToast.variant,
+            verdict,
+            timeline,
+          };
+        })()
+      : null;
+
     void window.droidHud.showCardToast(
       {
-        droidId: activeCardToast.droidId,
-        variant: activeCardToast.variant,
-        verdict,
-        timeline,
+        card: cardPayload,
+        flash: flashToast,
         monitorIndex: state.selectedMonitor,
       },
       state.selectedMonitor
@@ -2018,6 +2098,7 @@ export function App() {
   }, [
     isElectron,
     activeCardToast,
+    flashToast,
     state.inventory,
     state.cycleId,
     state.currentRebirth,

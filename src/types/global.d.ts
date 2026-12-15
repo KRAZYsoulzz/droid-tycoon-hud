@@ -278,11 +278,21 @@ export interface DroidHudBridge {
   onCardToastData?: (cb: (payload: CardToastPayload) => void) => () => void;
 }
 
+export interface CardToastFlash {
+  id: number;
+  kind: 'added' | 'removed' | 'upgraded' | 'rebirth_ready';
+  title: string;
+  subtitle?: string;
+}
+
 export interface CardToastPayload {
-  droidId: string;
-  variant: string;
-  verdict: unknown;
-  timeline: unknown;
+  card?: {
+    droidId: string;
+    variant: string;
+    verdict: unknown;
+    timeline: unknown;
+  } | null;
+  flash?: CardToastFlash | null;
   monitorIndex?: number;
 }
 

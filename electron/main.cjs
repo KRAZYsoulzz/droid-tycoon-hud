@@ -475,7 +475,7 @@ function computeToastBounds(monitorIndex = -1, height = lastToastHeight) {
   const safeX = aspect > 1.85 ? full.x + Math.round((full.width - safeW) / 2) : full.x;
   const safeY = full.y;
   const w = Math.min(368, Math.max(300, Math.round(safeW * 0.24)));
-  const h = Math.max(88, Math.min(280, Math.round(height || 140)));
+  const h = Math.max(44, Math.min(340, Math.round(height || 140)));
   const x = Math.round(safeX + safeW - w - Math.max(16, Math.round(safeW * 0.025)));
   const y = Math.round(Math.max(wa.y + 8, safeY + Math.max(8, Math.round(safeH * 0.018))));
   return { x, y, width: w, height: h };
@@ -503,7 +503,7 @@ function ensureToastWindow(monitorIndex = -1) {
     roundedCorners: true,
     hasShadow: false,
     show: false,
-    backgroundColor: '#071c16',
+    backgroundColor: '#090d14',
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -734,7 +734,7 @@ ipcMain.handle('toast:show', (_, payload, monitorIndex = -1) => {
 });
 
 ipcMain.handle('toast:resize', (_, height, monitorIndex = -1) => {
-  const nextH = Math.max(88, Math.min(280, Math.round(Number(height) || 140)));
+  const nextH = Math.max(44, Math.min(340, Math.round(Number(height) || 140)));
   if (Math.abs(nextH - lastToastHeight) < 2) return lastToastHeight;
   lastToastHeight = nextH;
   if (toastWindow && !toastWindow.isDestroyed()) {
