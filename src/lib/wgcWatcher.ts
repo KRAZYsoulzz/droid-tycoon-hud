@@ -25,6 +25,7 @@ import { recordDiag, type LiveProbeSnapshot } from './diagnostics';
 import {
   hudUpdateToRois,
   isolateHudTextRgba,
+  isolatePurpleTierRgba,
   mergeHudUpdates,
   parseHudCropFromTextBoxes,
   parseTextFirstFrame,
@@ -1435,17 +1436,92 @@ export class WgcLiveWatcher {
 
       this.lastPaddleCenterHash = centerHash;
       const nowMs = Date.now();
-      const built = parseTextFirstFrame(
-        res.texts,
-        res.resizedImageWidth || width,
-        res.resizedImageHeight || height,
-        {
-          elapsedMs: res.elapsedMs ?? 0,
-          frameHash: centerHash,
-          monitorLabel: this.monitorLabel,
-          visualVariant: visualVariantHint,
+      let resW = res.resizedImageWidth || width;
+      let resH = res.resizedImageHeight || height;
+      let texts = res.texts;
+      let built = parseTextFirstFrame(texts, resW, resH, {
+        elapsedMs: res.elapsedMs ?? 0,
+        frameHash: centerHash,
+        monitorLabel: this.monitorLabel,
+        visualVariant: visualVariantHint,
+      });
+
+      // If a Droid Card lacks an explicit tier (e.g. dark-purple SCOURGE on hot-pink Mythic
+      // or bright-orange Legendary), run the focused purple-channel pass around the rarity badge!
+      if (
+        built.screenKind === 'droid_card' &&
+        built.parsed.modal?.kind === 'droid_card' &&
+        built.parsed.modal.variant === null
+      ) {
+        const scaleX = sw / Math.max(1, resW);
+        const scaleY = sh / Math.max(1, resH);
+        const rarityBox = texts.find((tb) => {
+          const u = String(tb.text || '').toUpperCase();
+          const b = tb.box;
+          if (!Array.isArray(b) || b.length < 4) return false;
+          const cxNorm = ((b[0][0] + b[2][0]) * 0.5) / Math.max(1, resW);
+          return (
+            cxNorm < 0.65 &&
+            ['MYTHIC', 'LEGENDARY', 'ICONIC', 'EPIC', 'RARE', 'UNCOMMON', 'COMMON'].some((r) =>
+              u.includes(r)
+            )
+          );
+        });
+
+        let tx0: number;
+        let ty0: number;
+        let tw: number;
+        let th: number;
+        if (rarityBox?.box) {
+          const rx0 = rarityBox.box[0][0] * scaleX;
+          const ry0 = rarityBox.box[0][1] * scaleY;
+          const rx1 = rarityBox.box[2][0] * scaleX;
+          const ry1 = rarityBox.box[2][1] * scaleY;
+          const rw = Math.max(24, rx1 - rx0);
+          const rh = Math.max(16, ry1 - ry0);
+          const padLeft = rw > rh * 6.5 ? rh * 1.5 : rh * 7.5;
+          tx0 = Math.max(sx, Math.floor(sx + rx0 - padLeft));
+          ty0 = Math.max(sy, Math.floor(sy + ry0 - rh * 0.85));
+          const tx1 = Math.min(sx + sw, Math.ceil(sx + rx1 + rh * 0.6));
+          const ty1 = Math.min(sy + sh, Math.ceil(sy + ry1 + rh * 0.85));
+          tw = Math.max(32, Math.min(sx + sw - tx0, tx1 - tx0));
+          th = Math.max(32, Math.min(sy + sh - ty0, ty1 - ty0));
+        } else {
+          tx0 = sx + Math.floor(sw * 0.05);
+          ty0 = sy + Math.floor(sh * 0.25);
+          tw = Math.max(32, Math.min(sx + sw - tx0, Math.ceil(sw * 0.45)));
+          th = Math.max(32, Math.min(sy + sh - ty0, Math.ceil(sh * 0.20)));
         }
-      );
+
+        const tierCrop = this.capturePaddleCropRgba(video, tx0, ty0, tw, th, 512, false);
+        const tierIso = isolatePurpleTierRgba(tierCrop.rgbaBytes);
+        const tierRes = await bridge.ocrPaddleRaw({
+          rgbaBytes: tierIso,
+          width: tierCrop.width,
+          height: tierCrop.height,
+        });
+        if (!this.running) return 'hud';
+        if (tierRes?.ok && Array.isArray(tierRes.texts) && tierRes.texts.length > 0) {
+          const sxScale = resW / Math.max(1, sw);
+          const syScale = resH / Math.max(1, sh);
+          const bxScale = tw / Math.max(1, tierRes.resizedImageWidth || tierCrop.width);
+          const byScale = th / Math.max(1, tierRes.resizedImageHeight || tierCrop.height);
+          const mapped = tierRes.texts.map((tb) => ({
+            ...tb,
+            box: tb.box.map(([px, py]) => [
+              (tx0 - sx + px * bxScale) * sxScale,
+              (ty0 - sy + py * byScale) * syScale,
+            ]) as typeof tb.box,
+          }));
+          texts = [...texts, ...mapped];
+          built = parseTextFirstFrame(texts, resW, resH, {
+            elapsedMs: (res.elapsedMs ?? 0) + (tierRes.elapsedMs ?? 0),
+            frameHash: centerHash,
+            monitorLabel: this.monitorLabel,
+            visualVariant: visualVariantHint,
+          });
+        }
+      }
 
       const nextKind = built.screenKind;
       if (nextKind === 'droid_card') {

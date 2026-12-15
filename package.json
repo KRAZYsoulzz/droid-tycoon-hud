@@ -18,6 +18,7 @@
   },
   "dependencies": {
     "@gutenye/ocr-node": "^1.4.9",
+    "@supabase/supabase-js": "^2.120.1",
     "electron-updater": "^6.8.11",
     "framer-motion": "^12.4.7",
     "lucide-react": "^0.475.0",

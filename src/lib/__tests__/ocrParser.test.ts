@@ -755,6 +755,59 @@ describe('ocrParser', () => {
     expect(res.hud.kyberCrystalsText).toBe('20');
     expect(res.hud.rebirthLevel).toBeUndefined();
   });
+
+  it('parses Scourge OCR aliases directly and never guesses Scourge from income or overrides Scourge with income', () => {
+    expect(extractVariantFromLines(['SGOUPOE MYTHIC'])).toBe('SCOURGE');
+    expect(extractVariantFromLines(['SCOURGI'])).toBe('SCOURGE');
+    expect(extractVariantFromLines(['SCOLAGE LEGENDARY'])).toBe('SCOURGE');
+
+    // Explicit Scourge card with weird Hive-Mind-boosted income must stay SCOURGE (skip money checks)
+    const scourgeLowMo = parseScannerFrame({
+      ok: true,
+      screenKind: 'droid_card',
+      rois: {
+        droid_card_name: ['LOW-MO'],
+        droid_card_meta: ['SGOUPOE MYTHIC', '+2.4/sec Droid Crafting', '1.31M/s', 'Worker'],
+        droid_card_actions: ['WORK 30/33', 'LOUNGE 2/11', 'SELL'],
+      },
+    });
+    expect(scourgeLowMo.modal?.kind).toBe('droid_card');
+    if (scourgeLowMo.modal?.kind === 'droid_card') {
+      expect(scourgeLowMo.modal.droidId).toBe('LOW-MO');
+      expect(scourgeLowMo.modal.variant).toBe('SCOURGE');
+    }
+
+    // Even if SCOURGE income happens to match another tier (e.g. BESKAR or GALACTIC), explicit SCOURGE wins
+    const scourgeCollision = parseScannerFrame({
+      ok: true,
+      screenKind: 'droid_card',
+      rois: {
+        droid_card_name: ['RO-TOR'],
+        droid_card_meta: ['LEGENDARY', 'Worker', '303.75K/s', 'SCOURGI'],
+        droid_card_actions: ['WORK 30/33', 'SELL'],
+      },
+    });
+    expect(scourgeCollision.modal?.kind).toBe('droid_card');
+    if (scourgeCollision.modal?.kind === 'droid_card') {
+      expect(scourgeCollision.modal.droidId).toBe('RO-TOR');
+      expect(scourgeCollision.modal.variant).toBe('SCOURGE');
+    }
+
+    // Without explicit SCOURGE text, weird income alone must never falsely guess SCOURGE
+    const noTextScourge = parseScannerFrame({
+      ok: true,
+      screenKind: 'droid_card',
+      rois: {
+        droid_card_name: ['LOW-MO'],
+        droid_card_meta: ['MYTHIC', '1.31M/s', 'Worker'],
+        droid_card_actions: ['WORK 30/33', 'SELL'],
+      },
+    });
+    expect(noTextScourge.modal?.kind).toBe('droid_card');
+    if (noTextScourge.modal?.kind === 'droid_card') {
+      expect(noTextScourge.modal.variant).not.toBe('SCOURGE');
+    }
+  });
 });
 
 

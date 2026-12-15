@@ -204,3 +204,67 @@ export interface UndoableNotice {
   timestamp: number;
 }
 
+export interface FriendLink {
+  code: string;
+  nickname?: string;
+  addedAt: number;
+}
+
+export interface FriendSyncConfig {
+  enabled: boolean;
+  shareCode: string;
+  writeSecret: string;
+  displayName: string;
+  friends: FriendLink[];
+}
+
+export interface FriendNextSlotSnapshot {
+  droid: string;
+  requiredTier: VariantId;
+  status: 'MET' | 'UPGRADE_OWNED' | 'MISSING';
+  matchedVariant?: VariantId;
+  fulfilledViaShortcut?: string;
+  upgradeChipsNeeded?: number;
+}
+
+export interface FriendNextRebirthSnapshot {
+  to: number | null;
+  credits: string;
+  metCount: number;
+  slots: FriendNextSlotSnapshot[];
+}
+
+export interface FriendUpcomingNeedSnapshot {
+  droidId: string;
+  nextRequiredVariant: VariantId;
+  maxRequiredVariant: VariantId;
+  firstNeededRb: number;
+  forFusionOf: string[];
+  bestOwnedVariant: VariantId | null;
+  bestOwnedDroidId?: string | null;
+  status: 'READY' | 'NEEDS_UPGRADE' | 'MISSING';
+  upgradeChipsNeeded?: number;
+}
+
+export interface FriendProfileSnapshot {
+  shareCode: string;
+  displayName: string;
+  cycleId: CycleId;
+  currentRebirth: number;
+  lookaheadScope: AdvisorOptions['lookaheadScope'];
+  targetRebirth: number;
+  nextRebirth: FriendNextRebirthSnapshot;
+  upcomingNeeds: FriendUpcomingNeedSnapshot[];
+  inventoryCount: number;
+  updatedAt: string;
+}
+
+export interface FriendDroidMatch {
+  shareCode: string;
+  name: string;
+  firstNeededRb: number;
+  requiredTier: VariantId;
+  viaShortcutFor?: string;
+}
+
+

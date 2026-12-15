@@ -274,6 +274,7 @@ export interface DroidHudBridge {
     monitorIndex?: number
   ) => Promise<{ ok: boolean; error?: string } & Partial<LiveProbeSnapshot>>;
   showCardToast?: (payload: CardToastPayload, monitorIndex?: number) => Promise<boolean>;
+  markToastReady?: () => Promise<CardToastPayload | null>;
   resizeCardToast?: (height: number, monitorIndex?: number) => Promise<number>;
   hideCardToast?: () => Promise<boolean>;
   onCardToastData?: (cb: (payload: CardToastPayload) => void) => () => void;
@@ -292,6 +293,13 @@ export interface CardToastPayload {
     variant: string;
     verdict: unknown;
     timeline: unknown;
+    friendMatches?: Array<{
+      shareCode: string;
+      name: string;
+      firstNeededRb: number;
+      requiredTier: string;
+      viaShortcutFor?: string;
+    }>;
   } | null;
   flash?: CardToastFlash | null;
   monitorIndex?: number;

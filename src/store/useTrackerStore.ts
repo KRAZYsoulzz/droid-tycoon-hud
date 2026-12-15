@@ -1,12 +1,20 @@
 import { useCallback, useEffect, useState } from 'react';
 import { VARIANT_RANK, getNextVariant } from '../data';
 import { DEFAULT_ADVISOR_OPTIONS } from '../lib/sellAdvisor';
+import {
+  generateShareCode,
+  generateWriteSecret,
+  hydrateFriendSyncConfig,
+  isValidShareCode,
+  normalizeShareCode,
+} from '../lib/friendSync';
 import type { HudLayoutCalibration } from '../lib/frameDetector';
 import type {
   AdvisorOptions,
   CycleId,
   DetectionEvent,
   DroidLocation,
+  FriendSyncConfig,
   HudTelemetry,
   KyberColor,
   OwnedDroid,
@@ -41,7 +49,9 @@ export interface TrackerState {
   scannerPresetVersion?: number;
   geminiDecisionEnabled: boolean;
   hideFromCapture?: boolean;
+  floatingCardToast?: boolean;
   hudLayout?: HudLayoutCalibration | null;
+  friendSync: FriendSyncConfig;
 }
 
 const STORAGE_KEY = 'droid-tycoon-hud-state-v1';
@@ -120,6 +130,14 @@ export function createInitialState(isElectronOverride?: boolean): TrackerState {
     scannerPresetVersion: 8,
     geminiDecisionEnabled: false,
     hideFromCapture: false,
+    floatingCardToast: true,
+    friendSync: {
+      enabled: true,
+      shareCode: generateShareCode(),
+      writeSecret: generateWriteSecret(),
+      displayName: '',
+      friends: [],
+    },
   };
 }
 
@@ -191,6 +209,7 @@ export function useTrackerStore() {
           ...parsed,
           advisorOptions: { ...DEFAULT_ADVISOR_OPTIONS, ...(parsed.advisorOptions ?? {}) },
           superRebirth: { ...DEFAULT_SUPER_REBIRTH, ...(parsed.superRebirth ?? {}) },
+          friendSync: hydrateFriendSyncConfig(parsed.friendSync, initial.friendSync),
           autoScanEnabled: needsPresetMigrate && isElectronEnv ? true : (parsed.autoScanEnabled ?? initial.autoScanEnabled),
           streamFps:
             parsed.streamFps === 60 || parsed.streamFps === 15 || parsed.streamFps === 0
@@ -237,6 +256,7 @@ export function useTrackerStore() {
           ...parsed,
           advisorOptions: { ...DEFAULT_ADVISOR_OPTIONS, ...prev.advisorOptions, ...(parsed.advisorOptions ?? {}) },
           superRebirth: { ...prev.superRebirth, ...(parsed.superRebirth ?? {}) },
+          friendSync: hydrateFriendSyncConfig(parsed.friendSync, prev.friendSync),
           autoScanEnabled: needsPresetMigrate ? true : (parsed.autoScanEnabled ?? prev.autoScanEnabled),
           streamFps:
             parsed.streamFps === 60 || parsed.streamFps === 15 || parsed.streamFps === 0
@@ -640,8 +660,8 @@ export function useTrackerStore() {
           | 'selectedMonitor'
           | 'geminiDecisionEnabled'
           | 'hideFromCapture'
+          | 'floatingCardToast'
           | 'hudLayout'
-          | 'captureEngine'
         >
       >
     ) => {
@@ -693,6 +713,74 @@ export function useTrackerStore() {
     setState((s) => ({ ...s, inventory: [] }));
   }, []);
 
+  const updateFriendSync = useCallback(
+    (patch: Partial<Pick<FriendSyncConfig, 'enabled' | 'displayName'>>) => {
+      setState((s) => ({
+        ...s,
+        friendSync: { ...s.friendSync, ...patch },
+      }));
+    },
+    []
+  );
+
+  const addFriendLink = useCallback((rawCode: string, nickname?: string) => {
+    const code = normalizeShareCode(rawCode);
+    if (!isValidShareCode(code)) return false;
+    setState((s) => {
+      if (code === s.friendSync.shareCode) return s;
+      const existing = s.friendSync.friends.find((f) => f.code === code);
+      const cleanNick = nickname?.trim().slice(0, 24) || undefined;
+      if (existing) {
+        if (!cleanNick || existing.nickname === cleanNick) return s;
+        return {
+          ...s,
+          friendSync: {
+            ...s.friendSync,
+            friends: s.friendSync.friends.map((f) =>
+              f.code === code ? { ...f, nickname: cleanNick } : f
+            ),
+          },
+        };
+      }
+      return {
+        ...s,
+        friendSync: {
+          ...s.friendSync,
+          friends: [
+            ...s.friendSync.friends,
+            { code, ...(cleanNick ? { nickname: cleanNick } : {}), addedAt: Date.now() },
+          ],
+        },
+      };
+    });
+    return true;
+  }, []);
+
+  const removeFriendLink = useCallback((rawCode: string) => {
+    const code = normalizeShareCode(rawCode);
+    setState((s) => ({
+      ...s,
+      friendSync: {
+        ...s.friendSync,
+        friends: s.friendSync.friends.filter((f) => f.code !== code),
+      },
+    }));
+  }, []);
+
+  const updateFriendNickname = useCallback((rawCode: string, nickname: string) => {
+    const code = normalizeShareCode(rawCode);
+    const cleanNick = nickname.trim().slice(0, 24) || undefined;
+    setState((s) => ({
+      ...s,
+      friendSync: {
+        ...s.friendSync,
+        friends: s.friendSync.friends.map((f) =>
+          f.code === code ? { ...f, nickname: cleanNick } : f
+        ),
+      },
+    }));
+  }, []);
+
   return {
     state,
     setCycleId,
@@ -717,5 +805,9 @@ export function useTrackerStore() {
     performSuperRebirth,
     loadDemoBase,
     clearInventory,
+    updateFriendSync,
+    addFriendLink,
+    removeFriendLink,
+    updateFriendNickname,
   };
 }

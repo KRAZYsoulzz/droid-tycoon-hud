@@ -19,6 +19,13 @@ import {
   type SellMachineState,
 } from './lib/sellStateMachine';
 import { WgcLiveWatcher } from './lib/wgcWatcher';
+import {
+  buildMyFriendSnapshot,
+  fetchFriendProfiles,
+  findFriendsNeedingDroid,
+  pushMyFriendSnapshot,
+  subscribeFriendProfiles,
+} from './lib/friendSync';
 import { getHudRebirthRequiredFrames, parseTextFirstFrame } from './lib/textFirstParser';
 import {
   diagLogger,
@@ -29,7 +36,7 @@ import {
   type LiveProbeSnapshot,
 } from './lib/diagnostics';
 import { useTrackerStore } from './store/useTrackerStore';
-import type { CycleId, DroidLocation, KyberColor, OwnedDroid, UndoableNotice, VariantId } from './types/game';
+import type { CycleId, DroidLocation, FriendProfileSnapshot, KyberColor, OwnedDroid, UndoableNotice, VariantId } from './types/game';
 import type {
   CalibrationSummary,
   CardToastFlash,
@@ -82,11 +89,16 @@ export function App() {
     setScannerConfig,
     updateSuperRebirth,
     performSuperRebirth,
+    updateFriendSync,
+    addFriendLink,
+    removeFriendLink,
     loadDemoBase,
     clearInventory,
   } = useTrackerStore();
 
   const [mode, setMode] = useState<'hud' | 'mini' | 'bar' | 'deck'>(getInitialMode);
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
   const [deckTab, setDeckTab] = useState<DeckTab>('inventory');
   const [isClickThrough, setIsClickThrough] = useState(false);
   const [isScanning, setIsScanning] = useState(false);
@@ -110,6 +122,14 @@ export function App() {
     droidId: string;
     variant: VariantId;
   } | null>(null);
+  const [friendProfiles, setFriendProfiles] = useState<Record<string, FriendProfileSnapshot>>({});
+  const [friendSyncStatus, setFriendSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'error'>('idle');
+  const [friendSyncError, setFriendSyncError] = useState<string | null>(null);
+  const lastFriendPushRef = useRef<string>('');
+  const friendSyncCodesKey = useMemo(
+    () => state.friendSync.friends.map((f) => f.code).sort().join(','),
+    [state.friendSync.friends]
+  );
   const [flashToast, setFlashToast] = useState<CardToastFlash | null>(null);
   const lastRebirthReadyRef = useRef<number | null>(null);
   const lastFlashNoticeTsRef = useRef<number | null>(null);
@@ -141,7 +161,7 @@ export function App() {
   const recentCardVariantRef = useRef<{ droidId: string; variant: VariantId; ts: number } | null>(null);
   const lastRebirthKeyRef = useRef<string | null>(null);
   const lastSuperKeyRef = useRef<string | null>(null);
-  const pendingHudRbRef = useRef<{ value: number; count: number } | null>(null);
+  const pendingHudRbRef = useRef<{ value: number; count: number; ts: number; lastHash?: string } | null>(null);
   const pendingModalRbRef = useRef<{ value: number; count: number } | null>(null);
   const rbPeakCreditsRef = useRef<{ rb: number; peak: number } | null>(null);
   const pendingCurrencyRef = useRef<
@@ -168,6 +188,7 @@ export function App() {
   const loggedFirstHudLockRef = useRef(false);
   const lastOcrDebugRef = useRef<LastOcrDebugSnapshot | null>(null);
   const lastCardFailNoticeAtRef = useRef(0);
+  const lastCloseCardAtRef = useRef(0);
 
   // Capture uncaught renderer errors & unhandled promise rejections into the diagnostic trace
   useEffect(() => {
@@ -248,12 +269,12 @@ export function App() {
   );
 
   const handleToggleMode = useCallback(() => {
-    setMode((prev) => {
-      const next: 'hud' | 'mini' | 'bar' | 'deck' =
-        prev === 'hud' ? 'mini' : prev === 'mini' ? 'bar' : prev === 'bar' ? 'deck' : 'hud';
-      window.droidHud?.setMode(next);
-      return next;
-    });
+    const prev = modeRef.current;
+    const next: 'hud' | 'mini' | 'bar' | 'deck' =
+      prev === 'hud' ? 'mini' : prev === 'mini' ? 'bar' : prev === 'bar' ? 'deck' : 'hud';
+    modeRef.current = next;
+    setMode(next);
+    window.droidHud?.setMode(next);
   }, []);
 
   useEffect(() => {
@@ -558,7 +579,7 @@ export function App() {
       }
 
       // Always show the live Droid Info Panel toast while the card is open (even if already in base)
-      if (hasOwnerControls) {
+      if (hasOwnerControls && (isManual || Date.now() - lastCloseCardAtRef.current >= 450)) {
         setActiveCardToast({ droidId, variant });
       }
 
@@ -910,12 +931,16 @@ export function App() {
             rbPeakCreditsRef.current.peak = liveCreditsVal;
           }
         }
-        if (typeof parsed.hud.rebirthLevel !== 'number') {
+        const nowRbTs = Date.now();
+        if (pendingHudRbRef.current && nowRbTs - pendingHudRbRef.current.ts > 15_000) {
           pendingHudRbRef.current = null;
+        }
+        if (typeof parsed.hud.rebirthLevel !== 'number') {
+          // Keep pendingHudRbRef across brief HUD OCR misses / Pass-1 before Pass-2 glare merge
         } else {
           const detectedRb = parsed.hud.rebirthLevel;
           if (isManual) {
-            pendingHudRbRef.current = { value: detectedRb, count: 1 };
+            pendingHudRbRef.current = { value: detectedRb, count: 1, ts: nowRbTs };
             if (detectedRb !== state.currentRebirth) {
               rbPeakCreditsRef.current =
                 liveCreditsVal !== null ? { rb: detectedRb, peak: liveCreditsVal } : null;
@@ -941,7 +966,11 @@ export function App() {
             if (requiredFrames === null) {
               pendingHudRbRef.current = null;
             } else if (pendingHudRbRef.current?.value === detectedRb) {
-              pendingHudRbRef.current.count += 1;
+              if (!res.frameHash || pendingHudRbRef.current.lastHash !== res.frameHash) {
+                pendingHudRbRef.current.count += 1;
+                pendingHudRbRef.current.lastHash = res.frameHash;
+              }
+              pendingHudRbRef.current.ts = nowRbTs;
               if (pendingHudRbRef.current.count >= requiredFrames) {
                 pendingHudRbRef.current = null;
                 rbPeakCreditsRef.current =
@@ -953,7 +982,12 @@ export function App() {
                 });
               }
             } else {
-              pendingHudRbRef.current = { value: detectedRb, count: 1 };
+              pendingHudRbRef.current = {
+                value: detectedRb,
+                count: 1,
+                ts: nowRbTs,
+                lastHash: res.frameHash,
+              };
             }
           }
         }
@@ -1328,6 +1362,10 @@ export function App() {
           nx: ev.nx,
           ny: ev.ny,
         });
+        if (ev.action === 'close_card' || ev.action === 'confirm_sell') {
+          lastCloseCardAtRef.current = Date.now();
+          setActiveCardToast(null);
+        }
         const { next, action } = onInputSignal(
           sellMachineRef.current,
           { action: ev.action, source: ev.source, screenKind: ev.screenKind },
@@ -2084,6 +2122,7 @@ export function App() {
   );
 
   const isElectron = typeof window !== 'undefined' && Boolean(window.droidHud?.isElectron);
+  const useFloatingToast = isElectron && state.floatingCardToast !== false;
 
   // Auto-dismiss transient floating flash pills (auto-log / auto-sell / upgrade / rebirth ready)
   useEffect(() => {
@@ -2152,11 +2191,97 @@ export function App() {
     }
   }, [isElectron, nextRbProgress, state.telemetry.creditsText]);
 
+  const refreshFriendProfiles = useCallback(async () => {
+    const codes = friendSyncCodesKey ? friendSyncCodesKey.split(',') : [];
+    if (codes.length === 0) {
+      setFriendProfiles({});
+      return;
+    }
+    const res = await fetchFriendProfiles(codes);
+    if (res.ok) {
+      setFriendProfiles(res.profiles);
+      setFriendSyncError(null);
+    } else if (res.error) {
+      setFriendSyncError(res.error);
+    }
+  }, [friendSyncCodesKey]);
+
+  // Live Realtime + 30s fallback refresh for linked friends (strictly read-only; never mutates local state)
+  useEffect(() => {
+    const codes = friendSyncCodesKey ? friendSyncCodesKey.split(',') : [];
+    if (codes.length === 0) {
+      setFriendProfiles({});
+      return;
+    }
+    void refreshFriendProfiles();
+    const unsubscribe = subscribeFriendProfiles(codes, (profile) => {
+      setFriendProfiles((prev) => ({
+        ...prev,
+        [profile.shareCode]: profile,
+      }));
+    });
+    const timer = window.setInterval(() => {
+      void refreshFriendProfiles();
+    }, 30000);
+    return () => {
+      unsubscribe();
+      window.clearInterval(timer);
+    };
+  }, [friendSyncCodesKey, refreshFriendProfiles]);
+
+  // Debounced live publish of my own progress snapshot when Live Share is enabled
+  useEffect(() => {
+    if (!state.friendSync.enabled) {
+      setFriendSyncStatus('idle');
+      return;
+    }
+    const snapshot = buildMyFriendSnapshot(state, nextRbProgress, upcomingNeeds);
+    const dedupeKey = JSON.stringify({
+      share_code: snapshot.share_code,
+      display_name: snapshot.display_name,
+      cycle_id: snapshot.cycle_id,
+      current_rebirth: snapshot.current_rebirth,
+      lookahead_scope: snapshot.lookahead_scope,
+      target_rebirth: snapshot.target_rebirth,
+      next_rebirth: snapshot.next_rebirth,
+      upcoming_needs: snapshot.upcoming_needs,
+      inventory_count: snapshot.inventory_count,
+    });
+    if (dedupeKey === lastFriendPushRef.current) return;
+
+    const timer = window.setTimeout(() => {
+      setFriendSyncStatus('syncing');
+      void pushMyFriendSnapshot(state.friendSync.writeSecret, snapshot).then((res) => {
+        if (res.ok) {
+          lastFriendPushRef.current = dedupeKey;
+          setFriendSyncStatus('synced');
+          setFriendSyncError(null);
+        } else {
+          setFriendSyncStatus('error');
+          setFriendSyncError(res.error ?? 'Friend sync failed');
+        }
+      });
+    }, 900);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    state.friendSync.enabled,
+    state.friendSync.shareCode,
+    state.friendSync.writeSecret,
+    state.friendSync.displayName,
+    state.cycleId,
+    state.currentRebirth,
+    state.advisorOptions,
+    state.inventory,
+    nextRbProgress,
+    upcomingNeeds,
+  ]);
+
   // Sync live Droid Info Panel verdict banner + transient flash pills to the floating top-right overlay window in Electron.
   // Guarded with a semantic key so unrelated inventory/verdict ticks never spam IPC or DWM during a toast.
   useEffect(() => {
     if (!isElectron || !window.droidHud?.showCardToast || !window.droidHud?.hideCardToast) return;
-    if (!activeCardToast && !flashToast) {
+    if (!useFloatingToast || (!activeCardToast && !flashToast)) {
       if (toastVisibleRef.current) {
         toastVisibleRef.current = false;
         lastToastKeyRef.current = '';
@@ -2177,11 +2302,18 @@ export function App() {
             state.currentRebirth,
             state.advisorOptions
           );
+          const friendMatches = findFriendsNeedingDroid(
+            activeCardToast.droidId,
+            activeCardToast.variant,
+            state.friendSync.friends,
+            friendProfiles
+          );
           return {
             droidId: activeCardToast.droidId,
             variant: activeCardToast.variant,
             verdict,
             timeline,
+            friendMatches,
           };
         })()
       : null;
@@ -2190,6 +2322,7 @@ export function App() {
       cardPayload?.droidId ?? '',
       cardPayload?.variant ?? '',
       cardPayload?.verdict?.kind ?? '',
+      cardPayload?.friendMatches?.map((m) => `${m.shareCode}:${m.firstNeededRb}:${m.viaShortcutFor ?? ''}`).join(',') ?? '',
       flashToast?.id ?? '',
       state.selectedMonitor,
       state.currentRebirth,
@@ -2209,6 +2342,7 @@ export function App() {
     );
   }, [
     isElectron,
+    useFloatingToast,
     activeCardToast,
     flashToast,
     state.inventory,
@@ -2217,6 +2351,8 @@ export function App() {
     state.advisorOptions,
     state.selectedMonitor,
     verdicts,
+    state.friendSync.friends,
+    friendProfiles,
   ]);
 
   if (mode === 'deck') {
@@ -2292,6 +2428,15 @@ export function App() {
           onClearInventory={handleClearInventoryWithUndo}
           onOpenTutorial={() => setShowTutorialModal(true)}
           onOpenTip={() => setShowTipModal(true)}
+          friendProfiles={friendProfiles}
+          friendSyncStatus={friendSyncStatus}
+          friendSyncError={friendSyncError}
+          onUpdateFriendSync={updateFriendSync}
+          onAddFriend={addFriendLink}
+          onRemoveFriend={removeFriendLink}
+          onRefreshFriends={() => {
+            void refreshFriendProfiles();
+          }}
         />
         {showTutorialModal && (
           <TutorialModal
@@ -2372,7 +2517,7 @@ export function App() {
         updateStatus={updateStatus}
         onInstallUpdate={handleInstallUpdate}
         undoNotice={undoNotice}
-        activeCardToast={isElectron ? null : activeCardToast}
+        activeCardToast={useFloatingToast ? null : activeCardToast}
         onUndoNotice={handleUndoNotice}
         onDismissUndo={() => setUndoNotice(null)}
         onToggleMode={handleToggleMode}
@@ -2398,6 +2543,9 @@ export function App() {
         onOpenTutorial={() => setShowTutorialModal(true)}
         onOpenTip={() => setShowTipModal(true)}
         onOpenFeedback={() => setShowFeedbackModal(true)}
+        friendProfiles={friendProfiles}
+        onAddFriend={addFriendLink}
+        onRemoveFriend={removeFriendLink}
       />
       {showTutorialModal && (
         <TutorialModal

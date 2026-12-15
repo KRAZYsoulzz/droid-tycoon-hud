@@ -2,7 +2,7 @@ import React from 'react';
 import { CheckCircle2, FlaskConical, ShieldAlert, Sparkles } from 'lucide-react';
 import { VARIANT_STYLES, formatChipCost } from '../data';
 import type { DroidNeedTimeline } from '../lib/sellAdvisor';
-import type { SellVerdict, VariantId } from '../types/game';
+import type { FriendDroidMatch, SellVerdict, VariantId } from '../types/game';
 import { VariantBadge } from './Badges';
 
 interface LiveCardToastProps {
@@ -10,6 +10,7 @@ interface LiveCardToastProps {
   variant: VariantId;
   verdict: SellVerdict | null;
   timeline: DroidNeedTimeline;
+  friendMatches?: FriendDroidMatch[];
   floating?: boolean;
 }
 
@@ -18,6 +19,7 @@ export const LiveCardToast: React.FC<LiveCardToastProps> = ({
   variant,
   verdict,
   timeline,
+  friendMatches,
   floating = false,
 }) => {
   const isSafe = verdict?.kind === 'SAFE_TO_SELL';
@@ -190,6 +192,20 @@ export const LiveCardToast: React.FC<LiveCardToastProps> = ({
           {!nextNeed && !timeline.fusionNeed && verdict?.detail && (
             <div className="text-[10.5px] font-semibold text-slate-200 px-0.5">{verdict.detail}</div>
           )}
+        </div>
+      )}
+
+      {/* Read-only Friend Needs callout (never alters personal logging or verdicts) */}
+      {friendMatches && friendMatches.length > 0 && (
+        <div className="mt-1.5 flex items-center justify-between gap-2 rounded-lg border border-sky-400/45 bg-sky-950/80 px-2.5 py-1 text-[10.5px]">
+          <span className="truncate font-bold text-sky-200">
+            Friend {friendMatches.map((m) => m.name).join(', ')} needs
+            {friendMatches[0].viaShortcutFor ? ` (for ${friendMatches[0].viaShortcutFor})` : ''}
+          </span>
+          <span className="shrink-0 rounded bg-black/75 px-1.5 py-0.5 font-mono-tabular text-[9.5px] font-bold text-sky-100">
+            {VARIANT_STYLES[friendMatches[0].requiredTier]?.label ?? friendMatches[0].requiredTier} · RB{' '}
+            {friendMatches[0].firstNeededRb}
+          </span>
         </div>
       )}
     </div>
