@@ -211,6 +211,28 @@ function matchDroidNameUncached(lines: string[], joined: string): string | null 
     const exact = DROID_STRIPPED_MAP.get(clean);
     if (exact) return exact;
 
+    if (!/[%/+]/.test(upperTrim)) {
+      const missionInner = upperTrim
+        .replace(/^MISSION\s+/, '')
+        .replace(/\s+(?:IN\s+PROGRESS|SWAP|COMPANION|COMPLETE).*$/, '')
+        .trim();
+      if (missionInner && missionInner !== upperTrim) {
+        const mClean = stripAlphaNum(missionInner);
+        if (mClean && !NON_DROID_TOKENS.has(mClean) && DROID_STRIPPED_MAP.has(mClean)) {
+          return DROID_STRIPPED_MAP.get(mClean)!;
+        }
+      }
+      const badgeTitleMatch = upperTrim.match(
+        /^([A-Z0-9-]{2})\s+(?:AA|A|SWAP(?:\s+\d+\/\d+)?|COMPANION(?:\s+\d+\/\d+)?|\d+\/\d+)$/
+      );
+      if (badgeTitleMatch) {
+        const bClean = stripAlphaNum(badgeTitleMatch[1]);
+        if (bClean && !NON_DROID_TOKENS.has(bClean) && DROID_STRIPPED_MAP.has(bClean)) {
+          return DROID_STRIPPED_MAP.get(bClean)!;
+        }
+      }
+    }
+
     if (clean.length >= 4) {
       const skMatch = DROID_SKELETON_MAP.get(toOcrSkeleton(trimmed));
       if (skMatch) return skMatch;
@@ -363,6 +385,13 @@ export function extractVariantFromLines(lines: string[], allowBareBase = true): 
     if (!allowBareBase && cleanRaw === 'BASE') continue;
     if (VARIANT_OCR_ALIASES[cleanRaw]) return VARIANT_OCR_ALIASES[cleanRaw];
 
+    const compoundM = cleanRaw.match(
+      /^(SCOURGE|KYBER|STELLAR|GALACTIC|BESKAR|RAINBOW|DIAMOND|GOLD|DEFAULT)(?:COMMON|UNCOMMON|RARE|EPIC|EPN|EPIO|LEGEN|LEGENDARY|MYTH|MYTHIC|MVTHIC|ICON|ICONIC|ICONNC|ICONIG|ACOMG|NCONC)/
+    );
+    if (compoundM) {
+      return compoundM[1] === 'DEFAULT' ? 'BASE' : (compoundM[1] as VariantId);
+    }
+
     const norm = normalizeVariantToken(cleanRaw);
     if (norm && (allowBareBase || cleanRaw !== 'BASE')) return norm;
 
@@ -370,6 +399,13 @@ export function extractVariantFromLines(lines: string[], allowBareBase = true): 
     if (!ocrNorm || ocrNorm.length < 4) continue;
     if (!allowBareBase && ocrNorm === 'BASE') continue;
     if (VARIANT_OCR_ALIASES[ocrNorm]) return VARIANT_OCR_ALIASES[ocrNorm];
+
+    const compoundOcr = ocrNorm.match(
+      /^(SCOURGE|KYBER|STELLAR|GALACTIC|BESKAR|RAINBOW|DIAMOND|GOLD|DEFAULT)(?:COMMON|UNCOMMON|RARE|EPIC|LEGEN|MYTH|ICON)/
+    );
+    if (compoundOcr) {
+      return compoundOcr[1] === 'DEFAULT' ? 'BASE' : (compoundOcr[1] as VariantId);
+    }
 
     const normFromOcr = normalizeVariantToken(ocrNorm);
     if (normFromOcr && (allowBareBase || ocrNorm !== 'BASE')) return normFromOcr;
@@ -1002,8 +1038,14 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
     const actionsUpper = cardAllActions.join(' ').toUpperCase();
 
     const ownerControlsPresent = hasOwnedCardControls(actionsUpper, cardTextUpper);
+    const isMisclassifiedRebirthPanel =
+      /YOUR\s+CREDITS\s+WILL\s+RESET|CREDITS\s+[MA]ULTIPLIER.*(?:OFFLINE|BATTLE|NEXT\s+REBIRTH|\bNEED\b)|\bBATTLE\s+NEED\b/.test(
+        cardTextUpper
+      );
 
-    if (ownerControlsPresent) {
+    if (isMisclassifiedRebirthPanel) {
+      rawSummary.push('Ignored Rebirth/Status modal inside card pass');
+    } else if (ownerControlsPresent) {
       const isNoiseCardLine = (l: string) =>
         /spawned|sandcrawler|live\s*panel|ltve\s*pangl|safe\s*to\s*sell|keep\s*[·.]|upgrade\s*for|covers\s+/i.test(l);
       const cleanCardName = cardName.filter((l) => !isNoiseCardLine(l));
@@ -1097,7 +1139,14 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
         }
         rawSummary.push(`Droid Card: ${resolved.droidId} [${variant ?? 'TIER_UNCLEAR'}]`);
       } else if (scan.screenKind === 'droid_card') {
-        cardDiagnostic = `no_droid_name_match(name=[${cardName.join(' ')}], meta=[${cardAllMeta.slice(0, 4).join(' ')}], sell=[${cardSellBtn.join(' ')}])`;
+        const isCompanionNonRebirth = /\bB2-?EMO\b|DROID\s+PER[KR]|2X\s+S[EC][NR][AY]P\s+CREDITS/i.test(
+          [...cardName, ...cardMeta].join(' ')
+        );
+        if (isCompanionNonRebirth) {
+          rawSummary.push('Companion Card (non-Rebirth)');
+        } else {
+          cardDiagnostic = `no_droid_name_match(name=[${cardName.join(' ')}], meta=[${cardAllMeta.slice(0, 4).join(' ')}], sell=[${cardSellBtn.join(' ')}])`;
+        }
       }
     } else if (scan.screenKind === 'droid_card') {
       cardDiagnostic = `no_owner_controls(actions=[${cardActions.join(' ')}], sell=[${cardSellBtn.join(' ')}], name=[${cardName.join(' ')}])`;

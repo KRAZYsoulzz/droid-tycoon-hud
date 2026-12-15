@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   ArrowUp,
   Check,
@@ -128,6 +128,17 @@ export const CompactHud: React.FC<CompactHudProps> = ({
   const [friendCodeInput, setFriendCodeInput] = useState('');
   const [friendNickInput, setFriendNickInput] = useState('');
   const [copiedShareCode, setCopiedShareCode] = useState(false);
+  const [slotHint, setSlotHint] = useState(false);
+  const slotHintTimerRef = useRef<number | null>(null);
+
+  const handleSlotHint = () => {
+    setSlotHint(true);
+    if (slotHintTimerRef.current !== null) window.clearTimeout(slotHintTimerRef.current);
+    slotHintTimerRef.current = window.setTimeout(() => {
+      slotHintTimerRef.current = null;
+      setSlotHint(false);
+    }, 1800);
+  };
 
   const nextRb = useMemo(
     () => getNextRebirthProgress(state.inventory, state.cycleId, state.currentRebirth),
@@ -330,11 +341,11 @@ export const CompactHud: React.FC<CompactHudProps> = ({
             <button
               type="button"
               onClick={onToggleClickThrough}
-              title="Click-through lock (F8)"
+              title={isClickThrough ? 'Locked (click-through) · F8 to Unlock' : 'Unlocked — press F8 to lock click-through'}
               className={`rounded-lg p-1 transition-colors ${
                 isClickThrough
                   ? 'bg-sky-400/20 text-sky-200'
-                  : 'text-slate-400 hover:bg-white/[0.09] hover:text-white'
+                  : 'border border-amber-400/30 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20'
               }`}
             >
               {isClickThrough ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
@@ -530,7 +541,11 @@ export const CompactHud: React.FC<CompactHudProps> = ({
                   ({nextRb.metCount}/3)
                 </span>
                 <span className="font-mono-tabular truncate text-slate-500">
-                  · {nextRb.step.credits}
+                  {slotHint ? (
+                    <span className="text-amber-300">· 2× click</span>
+                  ) : (
+                    `· ${nextRb.step.credits}`
+                  )}
                 </span>
               </div>
 
@@ -592,19 +607,27 @@ export const CompactHud: React.FC<CompactHudProps> = ({
                     key={slot.droid}
                     type="button"
                     title={
-                      isMet
-                        ? 'Click to unmark owned'
+                      `${isMet
+                        ? 'Double-click to unmark owned'
                         : isUpgrade && ownedStyle
                         ? `${
                             slot.fulfilledViaShortcut ? `Via ${slot.fulfilledViaShortcut} · ` : ''
-                          }Have ${ownedStyle.label} → Upgrade to ${vStyle.label}${
+                          }Have ${ownedStyle.label} → Double-click to mark ${vStyle.label}${
                             typeof slot.upgradeChipsNeeded === 'number'
                               ? ` (${slot.upgradeChipsNeeded.toLocaleString()} chips)`
                               : ''
                           }`
-                        : 'Click to mark owned'
+                        : 'Double-click to mark owned'}`
                     }
-                    onClick={() => onFulfillRebirthReq(upgradeTargetId, slot.requiredTier)}
+                    onClick={handleSlotHint}
+                    onDoubleClick={() => {
+                      if (slotHintTimerRef.current !== null) {
+                        window.clearTimeout(slotHintTimerRef.current);
+                        slotHintTimerRef.current = null;
+                      }
+                      setSlotHint(false);
+                      onFulfillRebirthReq(upgradeTargetId, slot.requiredTier);
+                    }}
                     className={`relative flex flex-col justify-between overflow-hidden rounded-xl text-left cursor-pointer transition-all px-2 py-1.5 ${
                       isMet
                         ? 'glass-tile-emerald hover:brightness-110'

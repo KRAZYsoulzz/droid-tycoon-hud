@@ -1289,9 +1289,9 @@ export function App() {
             });
           }
           return {
-            needsDecisionFallback: true,
+            needsDecisionFallback: Boolean(parsed.cardDiagnostic),
             cardResolved: false,
-            cardDiagnostic: parsed.cardDiagnostic ?? 'card_not_parsed',
+            cardDiagnostic: parsed.cardDiagnostic ?? null,
           };
         }
         if (isManual && parsed.rawSummary.length === 0) {

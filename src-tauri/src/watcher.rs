@@ -570,9 +570,9 @@ impl WatcherController {
                             let heartbeat_ms = if modal_active {
                                 420
                             } else if scene_in_motion {
-                                2000
+                                2200
                             } else {
-                                1100
+                                1800
                             };
                             let heartbeat_due = (modal_active || hash_changed)
                                 && now.duration_since(last_center_at)
@@ -611,17 +611,26 @@ impl WatcherController {
                                     dw,
                                     dh,
                                 );
-                                let hi_w = 1152usize.min(safe.w as usize);
-                                let hi_h = (((safe.h as f64) * (hi_w as f64) / (safe.w as f64))
-                                    .round() as usize)
-                                    .max(64);
-                                let hi_crop = resize_rgba_bilinear(
-                                    probe_src,
-                                    safe.w as usize,
-                                    safe.h as usize,
-                                    hi_w,
-                                    hi_h,
-                                );
+                                let need_hi = modal_active || manual_req || deep_req || input_due;
+                                let (hi_crop, hi_w, hi_h) = if need_hi {
+                                    let w = 1152usize.min(safe.w as usize);
+                                    let h = (((safe.h as f64) * (w as f64) / (safe.w as f64))
+                                        .round() as usize)
+                                        .max(64);
+                                    (
+                                        resize_rgba_bilinear(
+                                            probe_src,
+                                            safe.w as usize,
+                                            safe.h as usize,
+                                            w,
+                                            h,
+                                        ),
+                                        w,
+                                        h,
+                                    )
+                                } else {
+                                    (Vec::new(), 0, 0)
+                                };
 
                                 ocr_busy.store(true, Ordering::Release);
                                 if tx
