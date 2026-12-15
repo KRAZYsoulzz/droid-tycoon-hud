@@ -463,9 +463,10 @@ export function getHudRebirthRequiredFrames(
 ): number | null {
   if (!Number.isFinite(detectedRb) || detectedRb < 1 || detectedRb > 50) return null;
   if (detectedRb === currentRebirth) return 1;
-  if (currentRebirth === 0) return 2;
-  if (detectedRb > currentRebirth) {
-    return detectedRb - currentRebirth <= 2 ? 2 : 3;
+  if (currentRebirth === 0) return 3;
+  // Normal +1 rebirth step confirms quickly once steady for 3 consecutive frames.
+  if (detectedRb === currentRebirth + 1) {
+    return 3;
   }
   // Reject single-digit truncation of a 2-digit RB (e.g. "20" -> "2" on bright tan sand)
   if (currentRebirth >= 10 && detectedRb < 10 && Math.floor(currentRebirth / 10) === detectedRb) {
@@ -475,7 +476,9 @@ export function getHudRebirthRequiredFrames(
   if (detectedRb <= 9 && creditsValue !== null && creditsValue >= 1_000_000_000) {
     return null;
   }
-  return 5;
+  // Large jumps (> +1) require 6 consecutive agreeing frames so bright/dark background
+  // glare glitches never flip the HUD RB; downward jumps require 8 consecutive frames.
+  return detectedRb > currentRebirth ? 6 : 8;
 }
 
 export function isolateHudTextRgba(rgba: Uint8Array): Uint8Array {

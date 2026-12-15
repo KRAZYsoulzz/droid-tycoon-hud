@@ -423,9 +423,10 @@ describe('Text-First PaddleOCR ONNX Parser & PS5 Controller Triggers', () => {
 
     expect(getHudRebirthRequiredFrames(20, 2, 10.85e12)).toBeNull();
     expect(getHudRebirthRequiredFrames(20, 4, 10.85e12)).toBeNull();
-    expect(getHudRebirthRequiredFrames(2, 20, 10.85e12)).toBe(3);
-    expect(getHudRebirthRequiredFrames(19, 20, 2.06e12)).toBe(2);
-    expect(getHudRebirthRequiredFrames(40, 1, 50_000)).toBe(5);
+    expect(getHudRebirthRequiredFrames(2, 20, 10.85e12)).toBe(6);
+    expect(getHudRebirthRequiredFrames(19, 20, 2.06e12)).toBe(3);
+    expect(getHudRebirthRequiredFrames(40, 1, 50_000)).toBe(8);
+    expect(getHudRebirthRequiredFrames(0, 5, 50_000)).toBe(3);
   });
 
   it('isolates white and neon-green HUD pixels from low-contrast sand/walls and merges partial HUD passes', () => {

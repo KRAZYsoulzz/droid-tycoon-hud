@@ -840,31 +840,40 @@ export function App() {
         }
       }
 
-      // Debounced HUD rebirth sync: blocks bright-sand digit truncation drops (e.g. 20 -> 2)
-      // and low-RB glitches while still holding >= 1B Credits.
-      if (state.autoSyncRebirthScreen && typeof parsed.hud.rebirthLevel === 'number') {
-        const detectedRb = parsed.hud.rebirthLevel;
-        if (isManual) {
-          pendingHudRbRef.current = { value: detectedRb, count: 2 };
-          if (detectedRb !== state.currentRebirth) {
-            setCurrentRebirth(detectedRb);
-          }
+      // Debounced HUD rebirth sync: requires strictly consecutive agreeing frames,
+      // blocks bright-sand digit truncation drops (e.g. 20 -> 2), and blocks low-RB
+      // glitches while still holding >= 1B Credits.
+      if (state.autoSyncRebirthScreen) {
+        if (typeof parsed.hud.rebirthLevel !== 'number') {
+          pendingHudRbRef.current = null;
         } else {
-          const creditsVal = parseCompactNumber(parsed.hud.creditsText ?? state.telemetry.creditsText);
-          const requiredFrames = getHudRebirthRequiredFrames(state.currentRebirth, detectedRb, creditsVal);
-          if (requiredFrames === null) {
-            pendingHudRbRef.current = null;
-          } else if (pendingHudRbRef.current?.value === detectedRb) {
-            pendingHudRbRef.current.count += 1;
-            if (pendingHudRbRef.current.count >= requiredFrames && detectedRb !== state.currentRebirth) {
-              setCurrentRebirth(detectedRb);
-              pushDetection({
-                type: 'hud',
-                summary: `HUD Rebirth Sync: RB ${detectedRb}`,
-              });
-            }
-          } else {
+          const detectedRb = parsed.hud.rebirthLevel;
+          if (isManual) {
             pendingHudRbRef.current = { value: detectedRb, count: 1 };
+            if (detectedRb !== state.currentRebirth) {
+              setCurrentRebirth(detectedRb);
+            }
+          } else if (detectedRb === state.currentRebirth) {
+            // Reset any pending glitch streak whenever the live HUD agrees with current RB.
+            pendingHudRbRef.current = null;
+          } else {
+            const creditsVal = parseCompactNumber(parsed.hud.creditsText ?? state.telemetry.creditsText);
+            const requiredFrames = getHudRebirthRequiredFrames(state.currentRebirth, detectedRb, creditsVal);
+            if (requiredFrames === null) {
+              pendingHudRbRef.current = null;
+            } else if (pendingHudRbRef.current?.value === detectedRb) {
+              pendingHudRbRef.current.count += 1;
+              if (pendingHudRbRef.current.count >= requiredFrames) {
+                pendingHudRbRef.current = null;
+                setCurrentRebirth(detectedRb);
+                pushDetection({
+                  type: 'hud',
+                  summary: `HUD Rebirth Sync: RB ${detectedRb}`,
+                });
+              }
+            } else {
+              pendingHudRbRef.current = { value: detectedRb, count: 1 };
+            }
           }
         }
       }
