@@ -138,4 +138,24 @@ describe('sellStateMachine', () => {
     // Tiny cost on massive chip stack (50 chips out of 50M): display won't visibly change -> unverifiable
     expect(verifyUpgradeOutcome(50_000_000, 50, 50_000_000)).toBe('unverifiable');
   });
+
+  it('disarms active card and blocks Space/Enter sells when entering upgrade_modal', () => {
+    let st = createInitialSellMachineState();
+    st = onDroidCardResolved(st, { droidId: 'R8', variant: 'GOLD' }, 6000).next;
+    st = onInputSignal(st, { action: 'click_sell', source: 'hook_key_f', screenKind: 'droid_card' }, 6050).next;
+    expect(st.pendingSell).not.toBeNull();
+
+    // Opening the Upgrade modal must wipe activeCard and pendingSell completely
+    st = onModalTransition(st, 'upgrade_modal', 6100).next;
+    expect(st.activeCard).toBeNull();
+    expect(st.pendingSell).toBeNull();
+
+    // Pressing Space / Enter inside upgrade_modal must NEVER emit a sell!
+    const confirmInsideUpgrade = onInputSignal(
+      st,
+      { action: 'confirm_sell', source: 'hook_space', screenKind: 'upgrade_modal' },
+      6250
+    );
+    expect(confirmInsideUpgrade.action.type).toBe('none');
+  });
 });

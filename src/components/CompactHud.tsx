@@ -71,6 +71,7 @@ interface CompactHudProps {
   onClose: () => void;
   onOpenTutorial: () => void;
   onOpenTip: () => void;
+  onOpenFeedback: () => void;
 }
 
 type FilterTab = 'sell' | 'all' | 'keep' | 'needed';
@@ -108,6 +109,7 @@ export const CompactHud: React.FC<CompactHudProps> = ({
   onClose,
   onOpenTutorial,
   onOpenTip,
+  onOpenFeedback,
 }) => {
   const [tab, setTab] = useState<FilterTab>('needed');
   const [quickQuery, setQuickQuery] = useState('');
@@ -1034,6 +1036,14 @@ export const CompactHud: React.FC<CompactHudProps> = ({
             >
               <HelpCircle className="h-3 w-3" />
               Guide
+            </button>
+            <button
+              type="button"
+              onClick={onOpenFeedback}
+              title="Send feedback or report a bug"
+              className="inline-flex items-center gap-1 font-medium text-slate-400 hover:text-sky-200 transition-colors"
+            >
+              Feedback
             </button>
             <button
               type="button"

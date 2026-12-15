@@ -148,6 +148,9 @@ export function onInputSignal(
   const recentCard = getFreshActiveCard(state, now);
 
   if (signal.action === 'click_sell') {
+    if (signal.screenKind === 'upgrade_modal' || signal.screenKind === 'rebirth_modal' || signal.screenKind === 'super_rebirth_modal') {
+      return { next: { ...state, pendingSell: null }, action: { type: 'none' } };
+    }
     if (signal.source === 'hook_key_f' && signal.screenKind === 'hud' && !recentCard && !state.pendingSell) {
       return { next: state, action: { type: 'none' } };
     }
@@ -189,6 +192,9 @@ export function onInputSignal(
   }
 
   if (signal.action === 'confirm_sell') {
+    if (signal.screenKind === 'upgrade_modal' || signal.screenKind === 'rebirth_modal' || signal.screenKind === 'super_rebirth_modal') {
+      return { next: { ...state, pendingSell: null }, action: { type: 'none' } };
+    }
     if (
       (signal.source === 'hook_space' || signal.source === 'hook_enter') &&
       signal.screenKind === 'hud' &&
@@ -400,10 +406,21 @@ export function onModalTransition(
         action: { type: 'cancelled', droidId: state.pendingSell?.droidId ?? null, source: 'sell_modal_to_card' },
       };
     }
-  } else if (nextKind === 'rebirth_modal' || nextKind === 'super_rebirth_modal') {
+  } else if (nextKind === 'upgrade_modal' || nextKind === 'rebirth_modal' || nextKind === 'super_rebirth_modal') {
     nextActiveCard = null;
     nextLeftAt = null;
     nextPending = null;
+    return {
+      next: {
+        ...state,
+        currentScreenKind: nextKind,
+        activeCard: null,
+        leftCardAt: null,
+        pendingSell: null,
+        completedSellAwaitingCard: null,
+      },
+      action: { type: 'none' },
+    };
   }
 
   return {

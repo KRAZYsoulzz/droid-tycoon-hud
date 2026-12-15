@@ -756,7 +756,7 @@ ipcMain.handle('window:set-capture-protection', (_, enabled) => {
 ipcMain.handle('app:open-external', async (_, rawUrl) => {
   try {
     const parsed = new URL(String(rawUrl || ''));
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:' && parsed.protocol !== 'mailto:') {
       return { ok: false, error: 'Unsupported protocol' };
     }
     await shell.openExternal(parsed.toString());

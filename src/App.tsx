@@ -3,6 +3,7 @@ import { CommandDeck, type DeckTab } from './components/CommandDeck';
 import { CompactHud } from './components/CompactHud';
 import { MiniHud } from './components/MiniHud';
 import { TopBarHud } from './components/TopBarHud';
+import { FeedbackModal } from './components/FeedbackModal';
 import { TipCreatorModal } from './components/TipCreatorModal';
 import { TutorialModal } from './components/TutorialModal';
 import { GAME_DATA, VARIANT_RANK, VARIANT_STYLES, getNextVariant, getPreviousVariant, parseCompactNumber } from './data';
@@ -115,6 +116,7 @@ export function App() {
   const toastVisibleRef = useRef(false);
   const lastToastKeyRef = useRef<string>('');
   const [showTipModal, setShowTipModal] = useState(false);
+  const [showFeedbackModal, setShowFeedbackModal] = useState(false);
   const [showTutorialModal, setShowTutorialModal] = useState(() => {
     try {
       return localStorage.getItem('droid_hud_tutorial_seen_v1') !== '1';
@@ -1016,7 +1018,7 @@ export function App() {
                   summary: `Auto-Promoted: ${cur.droidId} (${cur.fromVariant} -> ${cur.toVariant})`,
                 });
               }
-            }, 1600);
+            }, 2400);
           } else {
             if (pending.fallbackTimerId) window.clearTimeout(pending.fallbackTimerId);
             pendingUpgradeRef.current = null;
@@ -1177,6 +1179,15 @@ export function App() {
           chipCost: chipCost ?? prevPending?.chipCost ?? null,
           preChips,
           closedAt: null,
+        };
+        // Entering the Upgrade Modal must disarm any pending sell / active card so Space/Enter can never sell the droid.
+        sellMachineRef.current = {
+          ...sellMachineRef.current,
+          currentScreenKind: 'upgrade_modal',
+          activeCard: null,
+          leftCardAt: null,
+          pendingSell: null,
+          completedSellAwaitingCard: null,
         };
 
         pushDetection({
@@ -1387,7 +1398,7 @@ export function App() {
                   summary: `Auto-Promoted: ${cur.droidId} (${cur.fromVariant} -> ${cur.toVariant})`,
                 });
               }
-            }, 1600);
+            }, 2400);
           } else {
             if (pending.fallbackTimerId) window.clearTimeout(pending.fallbackTimerId);
             pendingUpgradeRef.current = null;
@@ -2386,6 +2397,7 @@ export function App() {
         onClose={() => window.droidHud?.close()}
         onOpenTutorial={() => setShowTutorialModal(true)}
         onOpenTip={() => setShowTipModal(true)}
+        onOpenFeedback={() => setShowFeedbackModal(true)}
       />
       {showTutorialModal && (
         <TutorialModal
@@ -2394,6 +2406,12 @@ export function App() {
         />
       )}
       {showTipModal && <TipCreatorModal onClose={() => setShowTipModal(false)} />}
+      {showFeedbackModal && (
+        <FeedbackModal
+          onClose={() => setShowFeedbackModal(false)}
+          onExportLogs={handleExportBugReport}
+        />
+      )}
       </div>
     </div>
   );
