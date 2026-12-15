@@ -128,6 +128,7 @@ export function App() {
   const lastRebirthKeyRef = useRef<string | null>(null);
   const lastSuperKeyRef = useRef<string | null>(null);
   const pendingHudRbRef = useRef<{ value: number; count: number } | null>(null);
+  const rbPeakCreditsRef = useRef<{ rb: number; peak: number } | null>(null);
   const pendingCurrencyRef = useRef<
     Partial<
       Record<
@@ -840,10 +841,17 @@ export function App() {
         }
       }
 
-      // Debounced HUD rebirth sync: requires strictly consecutive agreeing frames,
-      // blocks bright-sand digit truncation drops (e.g. 20 -> 2), and blocks low-RB
-      // glitches while still holding >= 1B Credits.
+      // Debounced HUD rebirth sync: strictly locked to +1 steps with Credits-drop
+      // cross-check and consecutive frame confirmation.
       if (state.autoSyncRebirthScreen) {
+        const liveCreditsVal = parseCompactNumber(parsed.hud.creditsText ?? state.telemetry.creditsText);
+        if (liveCreditsVal !== null && Number.isFinite(liveCreditsVal)) {
+          if (!rbPeakCreditsRef.current || rbPeakCreditsRef.current.rb !== state.currentRebirth) {
+            rbPeakCreditsRef.current = { rb: state.currentRebirth, peak: liveCreditsVal };
+          } else if (liveCreditsVal > rbPeakCreditsRef.current.peak) {
+            rbPeakCreditsRef.current.peak = liveCreditsVal;
+          }
+        }
         if (typeof parsed.hud.rebirthLevel !== 'number') {
           pendingHudRbRef.current = null;
         } else {
@@ -851,20 +859,32 @@ export function App() {
           if (isManual) {
             pendingHudRbRef.current = { value: detectedRb, count: 1 };
             if (detectedRb !== state.currentRebirth) {
+              rbPeakCreditsRef.current =
+                liveCreditsVal !== null ? { rb: detectedRb, peak: liveCreditsVal } : null;
               setCurrentRebirth(detectedRb);
             }
           } else if (detectedRb === state.currentRebirth) {
             // Reset any pending glitch streak whenever the live HUD agrees with current RB.
             pendingHudRbRef.current = null;
           } else {
-            const creditsVal = parseCompactNumber(parsed.hud.creditsText ?? state.telemetry.creditsText);
-            const requiredFrames = getHudRebirthRequiredFrames(state.currentRebirth, detectedRb, creditsVal);
+            const peakCredits =
+              rbPeakCreditsRef.current && rbPeakCreditsRef.current.rb === state.currentRebirth
+                ? rbPeakCreditsRef.current.peak
+                : null;
+            const requiredFrames = getHudRebirthRequiredFrames(
+              state.currentRebirth,
+              detectedRb,
+              liveCreditsVal,
+              peakCredits
+            );
             if (requiredFrames === null) {
               pendingHudRbRef.current = null;
             } else if (pendingHudRbRef.current?.value === detectedRb) {
               pendingHudRbRef.current.count += 1;
               if (pendingHudRbRef.current.count >= requiredFrames) {
                 pendingHudRbRef.current = null;
+                rbPeakCreditsRef.current =
+                  liveCreditsVal !== null ? { rb: detectedRb, peak: liveCreditsVal } : null;
                 setCurrentRebirth(detectedRb);
                 pushDetection({
                   type: 'hud',

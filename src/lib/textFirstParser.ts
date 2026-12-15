@@ -459,26 +459,28 @@ export function parseHudRebirthToken(rawRb: string): number | null {
 export function getHudRebirthRequiredFrames(
   currentRebirth: number,
   detectedRb: number,
-  creditsValue: number | null
+  creditsValue: number | null,
+  peakCreditsAtCurrentRb: number | null = null
 ): number | null {
   if (!Number.isFinite(detectedRb) || detectedRb < 1 || detectedRb > 50) return null;
   if (detectedRb === currentRebirth) return 1;
-  if (currentRebirth === 0) return 3;
-  // Normal +1 rebirth step confirms quickly once steady for 3 consecutive frames.
-  if (detectedRb === currentRebirth + 1) {
-    return 3;
-  }
-  // Reject single-digit truncation of a 2-digit RB (e.g. "20" -> "2" on bright tan sand)
-  if (currentRebirth >= 10 && detectedRb < 10 && Math.floor(currentRebirth / 10) === detectedRb) {
+  // First-time catch-up from RB 0 (real RB 0 hides the green RB icon in Fortnite,
+  // so seeing a steady digit 1..50 means the player is already past RB 0).
+  if (currentRebirth === 0) return 4;
+  // Lock live HUD auto-sync strictly to +1 steps only.
+  // Larger jumps and downward corrections come from the Rebirth screen, Super Rebirth screen, or manual controls.
+  if (detectedRb !== currentRebirth + 1) return null;
+  // Cross-check Credits drop when progressing +1 from a >= 1M balance:
+  // a real rebirth spends/resets Credits, so ignore +1 background glitches while Credits stay near peak.
+  if (
+    peakCreditsAtCurrentRb !== null &&
+    peakCreditsAtCurrentRb >= 1_000_000 &&
+    creditsValue !== null &&
+    creditsValue >= peakCreditsAtCurrentRb * 0.85
+  ) {
     return null;
   }
-  // Reject dropping to low RB (1..9) while still holding >= 1B Credits (impossible after Super Rebirth)
-  if (detectedRb <= 9 && creditsValue !== null && creditsValue >= 1_000_000_000) {
-    return null;
-  }
-  // Large jumps (> +1) require 6 consecutive agreeing frames so bright/dark background
-  // glare glitches never flip the HUD RB; downward jumps require 8 consecutive frames.
-  return detectedRb > currentRebirth ? 6 : 8;
+  return 3;
 }
 
 export function isolateHudTextRgba(rgba: Uint8Array): Uint8Array {

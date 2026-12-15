@@ -421,12 +421,20 @@ describe('Text-First PaddleOCR ONNX Parser & PS5 Controller Triggers', () => {
       expect(parsed.hud.kyberCrystalsText).toBe(c.ky);
     }
 
+    // Downward jumps and jumps > +1 are strictly blocked on live HUD auto-sync
     expect(getHudRebirthRequiredFrames(20, 2, 10.85e12)).toBeNull();
     expect(getHudRebirthRequiredFrames(20, 4, 10.85e12)).toBeNull();
-    expect(getHudRebirthRequiredFrames(2, 20, 10.85e12)).toBe(6);
+    expect(getHudRebirthRequiredFrames(2, 20, 10.85e12)).toBeNull();
+    expect(getHudRebirthRequiredFrames(40, 1, 50_000)).toBeNull();
+    expect(getHudRebirthRequiredFrames(40, 46, 543e12, 543e12)).toBeNull();
+    // +1 allowed when Credits dropped after a real rebirth (or peak unknown / < 1M)
     expect(getHudRebirthRequiredFrames(19, 20, 2.06e12)).toBe(3);
-    expect(getHudRebirthRequiredFrames(40, 1, 50_000)).toBe(8);
-    expect(getHudRebirthRequiredFrames(0, 5, 50_000)).toBe(3);
+    expect(getHudRebirthRequiredFrames(40, 41, 10e12, 543e12)).toBe(3);
+    // +1 blocked while Credits are still near pre-rebirth peak (glare glitch)
+    expect(getHudRebirthRequiredFrames(40, 41, 543e12, 543e12)).toBeNull();
+    // Initial catch-up from RB 0 still works after 4 steady frames
+    expect(getHudRebirthRequiredFrames(0, 5, 50_000)).toBe(4);
+    expect(getHudRebirthRequiredFrames(0, 20, 10.85e12)).toBe(4);
   });
 
   it('isolates white and neon-green HUD pixels from low-contrast sand/walls and merges partial HUD passes', () => {
