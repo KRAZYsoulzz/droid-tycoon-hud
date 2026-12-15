@@ -159,8 +159,8 @@ async function installZeroLeakLineSplitter(registerBackend) {
         }
         return dst;
       })();
-      // Copy RGBA pixels out of the WASM heap BEFORE deleting the cv.Mat!
-      const copied = new Uint8Array(outMat.data.slice());
+      // Copy RGBA pixels out of the WASM heap BEFORE deleting the cv.Mat (single copy)
+      const copied = outMat.data.slice();
       return new ImageRaw({ data: copied, width: outMat.cols, height: outMat.rows });
     } finally {
       if (rotM) rotM.delete();

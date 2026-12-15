@@ -151,7 +151,7 @@ export interface DroidHudBridge {
   isElectron: boolean;
   loadState: () => Promise<unknown>;
   saveState: (state: unknown) => Promise<boolean>;
-  setMode: (mode: 'hud' | 'deck') => Promise<void>;
+  setMode: (mode: 'hud' | 'mini' | 'deck') => Promise<void>;
   setClickThrough: (enabled: boolean) => Promise<boolean>;
   setAlwaysOnTop: (enabled: boolean) => Promise<void>;
   setOpacity?: (opacity: number) => Promise<number>;

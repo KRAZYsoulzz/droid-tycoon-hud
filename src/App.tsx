@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CommandDeck, type DeckTab } from './components/CommandDeck';
 import { CompactHud } from './components/CompactHud';
+import { MiniHud } from './components/MiniHud';
 import { TipCreatorModal } from './components/TipCreatorModal';
 import { TutorialModal } from './components/TutorialModal';
 import { GAME_DATA, VARIANT_RANK, VARIANT_STYLES, getNextVariant, getPreviousVariant, parseCompactNumber } from './data';
@@ -37,10 +38,11 @@ import type {
   VisionInspectionResult,
 } from './types/global';
 
-function getInitialMode(): 'hud' | 'deck' {
+function getInitialMode(): 'hud' | 'mini' | 'deck' {
   if (typeof window !== 'undefined') {
     const params = new URLSearchParams(window.location.search);
     if (params.get('mode') === 'deck') return 'deck';
+    if (params.get('mode') === 'mini') return 'mini';
     // In browser preview (outside Electron), default to full Command Deck on wide viewports
     if (!window.droidHud?.isElectron && window.innerWidth >= 900) return 'deck';
   }
@@ -81,7 +83,7 @@ export function App() {
     clearInventory,
   } = useTrackerStore();
 
-  const [mode, setMode] = useState<'hud' | 'deck'>(getInitialMode);
+  const [mode, setMode] = useState<'hud' | 'mini' | 'deck'>(getInitialMode);
   const [deckTab, setDeckTab] = useState<DeckTab>('inventory');
   const [isClickThrough, setIsClickThrough] = useState(false);
   const [isScanning, setIsScanning] = useState(false);
@@ -108,6 +110,8 @@ export function App() {
   const [flashToast, setFlashToast] = useState<CardToastFlash | null>(null);
   const lastRebirthReadyRef = useRef<number | null>(null);
   const lastFlashNoticeTsRef = useRef<number | null>(null);
+  const toastVisibleRef = useRef(false);
+  const lastToastKeyRef = useRef<string>('');
   const [showTipModal, setShowTipModal] = useState(false);
   const [showTutorialModal, setShowTutorialModal] = useState(() => {
     try {
@@ -132,6 +136,7 @@ export function App() {
   const lastRebirthKeyRef = useRef<string | null>(null);
   const lastSuperKeyRef = useRef<string | null>(null);
   const pendingHudRbRef = useRef<{ value: number; count: number } | null>(null);
+  const pendingModalRbRef = useRef<{ value: number; count: number } | null>(null);
   const rbPeakCreditsRef = useRef<{ rb: number; peak: number } | null>(null);
   const pendingCurrencyRef = useRef<
     Partial<
@@ -238,7 +243,7 @@ export function App() {
 
   const handleToggleMode = useCallback(() => {
     setMode((prev) => {
-      const next = prev === 'hud' ? 'deck' : 'hud';
+      const next: 'hud' | 'mini' | 'deck' = prev === 'hud' ? 'mini' : prev === 'mini' ? 'deck' : 'hud';
       window.droidHud?.setMode(next);
       return next;
     });
@@ -1051,7 +1056,35 @@ export function App() {
         if (state.autoSyncRebirthScreen) {
           if (rb.cycleId) setCycleId(rb.cycleId);
           if (typeof rb.targetRank === 'number' && rb.targetRank >= 1) {
-            setCurrentRebirth(rb.targetRank - 1);
+            const modalRb = rb.targetRank - 1;
+            const isForwardStep = modalRb === state.currentRebirth + 1;
+            if (isManual || modalRb === state.currentRebirth) {
+              pendingModalRbRef.current = null;
+              if (modalRb !== state.currentRebirth) setCurrentRebirth(modalRb);
+            } else if (isForwardStep) {
+              // Require 2 agreeing frames on +1 so a single clipped Rank digit never jumps early.
+              if (pendingModalRbRef.current?.value === modalRb) {
+                pendingModalRbRef.current.count += 1;
+                if (pendingModalRbRef.current.count >= 2) {
+                  pendingModalRbRef.current = null;
+                  setCurrentRebirth(modalRb);
+                }
+              } else {
+                pendingModalRbRef.current = { value: modalRb, count: 1 };
+              }
+            } else {
+              // Non-+1 jumps (especially downward drops like 11 -> 1 from clipped "12" -> "2")
+              // require 4 consecutive agreeing Rebirth-screen frames before overwriting RB.
+              if (pendingModalRbRef.current?.value === modalRb) {
+                pendingModalRbRef.current.count += 1;
+                if (pendingModalRbRef.current.count >= 4) {
+                  pendingModalRbRef.current = null;
+                  setCurrentRebirth(modalRb);
+                }
+              } else {
+                pendingModalRbRef.current = { value: modalRb, count: 1 };
+              }
+            }
           }
         }
 
@@ -2058,11 +2091,16 @@ export function App() {
     }
   }, [isElectron, nextRbProgress, state.telemetry.creditsText]);
 
-  // Sync live Droid Info Panel verdict banner + transient flash pills to the floating top-right overlay window in Electron
+  // Sync live Droid Info Panel verdict banner + transient flash pills to the floating top-right overlay window in Electron.
+  // Guarded with a semantic key so unrelated inventory/verdict ticks never spam IPC or DWM during a toast.
   useEffect(() => {
     if (!isElectron || !window.droidHud?.showCardToast || !window.droidHud?.hideCardToast) return;
     if (!activeCardToast && !flashToast) {
-      void window.droidHud.hideCardToast();
+      if (toastVisibleRef.current) {
+        toastVisibleRef.current = false;
+        lastToastKeyRef.current = '';
+        void window.droidHud.hideCardToast();
+      }
       return;
     }
     const cardPayload = activeCardToast
@@ -2086,6 +2124,19 @@ export function App() {
           };
         })()
       : null;
+
+    const nextKey = [
+      cardPayload?.droidId ?? '',
+      cardPayload?.variant ?? '',
+      cardPayload?.verdict?.kind ?? '',
+      flashToast?.id ?? '',
+      state.selectedMonitor,
+      state.currentRebirth,
+      state.cycleId,
+    ].join('|');
+    if (toastVisibleRef.current && lastToastKeyRef.current === nextKey) return;
+    toastVisibleRef.current = true;
+    lastToastKeyRef.current = nextKey;
 
     void window.droidHud.showCardToast(
       {
@@ -2188,6 +2239,30 @@ export function App() {
           />
         )}
         {showTipModal && <TipCreatorModal onClose={() => setShowTipModal(false)} />}
+      </div>
+    );
+  }
+
+  if (mode === 'mini') {
+    return (
+      <div
+        className={`h-screen w-screen ${
+          isElectron
+            ? ''
+            : 'flex items-center justify-center bg-[radial-gradient(ellipse_at_top,#1B2332_0%,#0B0D13_55%,#07080C_100%)] p-3'
+        }`}
+      >
+        <div className={isElectron ? 'h-full w-full' : 'h-[360px] w-[236px]'}>
+          <MiniHud
+            state={state}
+            isClickThrough={isClickThrough}
+            onToggleMode={handleToggleMode}
+            onToggleClickThrough={handleToggleClickThrough}
+            onFulfillRebirthReq={handleFulfillRebirthReq}
+            onMinimize={() => window.droidHud?.minimize()}
+            onClose={() => window.droidHud?.close()}
+          />
+        </div>
       </div>
     );
   }

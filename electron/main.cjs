@@ -474,10 +474,12 @@ function computeToastBounds(monitorIndex = -1, height = lastToastHeight) {
   const safeH = full.height;
   const safeX = aspect > 1.85 ? full.x + Math.round((full.width - safeW) / 2) : full.x;
   const safeY = full.y;
-  const w = Math.min(368, Math.max(300, Math.round(safeW * 0.24)));
+  const w = Math.min(390, Math.max(300, Math.round(safeW * 0.27)));
   const h = Math.max(44, Math.min(340, Math.round(height || 140)));
-  const x = Math.round(safeX + safeW - w - Math.max(16, Math.round(safeW * 0.025)));
-  const y = Math.round(Math.max(wa.y + 8, safeY + Math.max(8, Math.round(safeH * 0.018))));
+  // Centered directly above the right-hand button stack (WORK / SWAP / FUSION / LOUNGE / CUSTOMIZE / SELL / CLOSE)
+  const buttonColCenterX = safeX + safeW * 0.71;
+  const x = Math.round(Math.max(wa.x + 8, Math.min(wa.x + wa.width - w - 8, buttonColCenterX - w / 2)));
+  const y = Math.round(Math.max(wa.y + 8, safeY + Math.max(8, Math.round(safeH * 0.04))));
   return { x, y, width: w, height: h };
 }
 
@@ -609,6 +611,8 @@ function createWindow() {
     applyNativeRoundedCorners(mainWindow);
     if (currentMode === 'hud') {
       scheduleBoundsPatch({ hudWidth: ww, hudHeight: wh });
+    } else if (currentMode === 'mini') {
+      scheduleBoundsPatch({ miniWidth: ww, miniHeight: wh });
     } else {
       scheduleBoundsPatch({ deckWidth: ww, deckHeight: wh });
     }
@@ -642,12 +646,12 @@ let lastHudPos = null;
 ipcMain.handle('window:set-mode', async (_, mode) => {
   if (!mainWindow) return;
   const prevMode = currentMode;
-  currentMode = mode === 'deck' ? 'deck' : 'hud';
+  currentMode = mode === 'deck' ? 'deck' : mode === 'mini' ? 'mini' : 'hud';
   const savedBounds = readJsonSafe(BOUNDS_FILE, {});
   const display = screen.getDisplayMatching(mainWindow.getBounds()).workArea;
 
   if (currentMode === 'deck') {
-    if (prevMode === 'hud') {
+    if (prevMode === 'hud' || prevMode === 'mini') {
       lastHudPos = mainWindow.getPosition();
     }
     const w = Math.min(savedBounds?.deckWidth || 1220, Math.max(800, display.width - 24));
@@ -662,9 +666,20 @@ ipcMain.handle('window:set-mode', async (_, mode) => {
       mainWindow.setIgnoreMouseEvents(false);
       mainWindow.webContents.send('hud:click-through-changed', false);
     }
+  } else if (currentMode === 'mini') {
+    if (prevMode === 'hud') {
+      lastHudPos = mainWindow.getPosition();
+    }
+    const w = Math.max(200, Math.min(480, savedBounds?.miniWidth || 236));
+    const h = Math.max(220, Math.min(display.height - 16, savedBounds?.miniHeight || 360));
+    const curPos = lastHudPos || mainWindow.getPosition();
+    const hudDisplay = screen.getDisplayMatching({ x: curPos[0], y: curPos[1], width: w, height: h }).workArea;
+    const clampedX = Math.max(hudDisplay.x, Math.min(hudDisplay.x + hudDisplay.width - w, curPos[0]));
+    const clampedY = Math.max(hudDisplay.y, Math.min(hudDisplay.y + hudDisplay.height - h, curPos[1]));
+    mainWindow.setBounds({ x: clampedX, y: clampedY, width: w, height: h }, false);
   } else {
-    const w = savedBounds?.hudWidth || 412;
-    const h = savedBounds?.hudHeight || 700;
+    const w = Math.max(360, Math.min(680, savedBounds?.hudWidth || 412));
+    const h = Math.max(460, Math.min(display.height - 16, savedBounds?.hudHeight || 700));
     const curPos = lastHudPos || mainWindow.getPosition();
     const hudDisplay = screen.getDisplayMatching({ x: curPos[0], y: curPos[1], width: w, height: h }).workArea;
     const clampedX = Math.max(hudDisplay.x, Math.min(hudDisplay.x + hudDisplay.width - w, curPos[0]));
@@ -725,16 +740,22 @@ ipcMain.handle('window:minimize', () => mainWindow?.minimize());
 ipcMain.handle('window:close', () => app.quit());
 
 ipcMain.handle('window:resize-hud', (_, width, height, finalize = false) => {
-  if (!mainWindow || mainWindow.isDestroyed() || currentMode !== 'hud') return false;
+  if (!mainWindow || mainWindow.isDestroyed() || currentMode === 'deck') return false;
   const cur = mainWindow.getBounds();
   const wa = screen.getDisplayMatching(cur).workArea;
-  const nextW = Math.max(360, Math.min(Math.min(680, wa.width - 16), Math.round(Number(width) || cur.width)));
-  const nextH = Math.max(460, Math.min(Math.max(460, wa.height - 16), Math.round(Number(height) || cur.height)));
+  const isMini = currentMode === 'mini';
+  const minW = isMini ? 200 : 360;
+  const maxW = Math.min(isMini ? 480 : 680, wa.width - 16);
+  const minH = isMini ? 220 : 460;
+  const maxH = Math.max(minH, wa.height - 16);
+  const nextW = Math.max(minW, Math.min(maxW, Math.round(Number(width) || cur.width)));
+  const nextH = Math.max(minH, Math.min(maxH, Math.round(Number(height) || cur.height)));
   const nextX = Math.max(wa.x, Math.min(wa.x + wa.width - nextW, cur.x));
   const nextY = Math.max(wa.y, Math.min(wa.y + wa.height - nextH, cur.y));
   mainWindow.setBounds({ x: nextX, y: nextY, width: nextW, height: nextH }, false);
   if (finalize) {
-    scheduleBoundsPatch({ hudWidth: nextW, hudHeight: nextH, x: nextX, y: nextY });
+    const sizeKey = isMini ? { miniWidth: nextW, miniHeight: nextH } : { hudWidth: nextW, hudHeight: nextH };
+    scheduleBoundsPatch({ ...sizeKey, x: nextX, y: nextY });
     void applyNativeRoundedCorners(mainWindow, false, 18);
   }
   return true;
@@ -744,12 +765,24 @@ ipcMain.handle('toast:show', (_, payload, monitorIndex = -1) => {
   if (!payload || typeof payload !== 'object') return false;
   pendingToastPayload = payload;
   const win = ensureToastWindow(monitorIndex);
-  const bounds = computeToastBounds(monitorIndex, lastToastHeight);
-  win.setBounds(bounds, false);
+  const nextBounds = computeToastBounds(monitorIndex, lastToastHeight);
+  const cur = win.getBounds();
+  const movedOrResized =
+    cur.x !== nextBounds.x ||
+    cur.y !== nextBounds.y ||
+    cur.width !== nextBounds.width ||
+    cur.height !== nextBounds.height;
+  if (movedOrResized) {
+    win.setBounds(nextBounds, false);
+  }
   if (toastWindowReady) {
     win.webContents.send('toast:data', payload);
-    if (!win.isVisible()) win.showInactive();
-    void applyNativeRoundedCorners(win, false, 16);
+    if (!win.isVisible()) {
+      win.showInactive();
+      void applyNativeRoundedCorners(win, false, 16);
+    } else if (movedOrResized) {
+      void applyNativeRoundedCorners(win, false, 16);
+    }
   }
   return true;
 });

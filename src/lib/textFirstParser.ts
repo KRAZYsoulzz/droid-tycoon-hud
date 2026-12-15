@@ -468,7 +468,8 @@ export function getHudRebirthRequiredFrames(
   // so seeing a steady digit 1..50 means the player is already past RB 0).
   if (currentRebirth === 0) return 4;
   // Lock live HUD auto-sync strictly to +1 steps only.
-  // Larger jumps and downward corrections come from the Rebirth screen, Super Rebirth screen, or manual controls.
+  // Exception: allow recovering if somehow stuck at RB 1 while the real HUD clearly reads 10..50 for 6 steady frames.
+  if (currentRebirth === 1 && detectedRb >= 10) return 6;
   if (detectedRb !== currentRebirth + 1) return null;
   // Cross-check Credits drop when progressing +1 from a >= 1M balance:
   // a real rebirth spends/resets Credits, so ignore +1 background glitches while Credits stay near peak.

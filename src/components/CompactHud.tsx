@@ -317,7 +317,7 @@ export const CompactHud: React.FC<CompactHudProps> = ({
             <button
               type="button"
               onClick={onToggleMode}
-              title="Open Full Command Deck (F10)"
+              title="Cycle Mode: HUD → Mini → Deck (F10)"
               className="rounded-lg p-1 text-slate-400 transition-colors hover:bg-white/[0.09] hover:text-white"
             >
               <Maximize2 className="h-3.5 w-3.5" />
@@ -1026,7 +1026,7 @@ export const CompactHud: React.FC<CompactHudProps> = ({
         </form>
 
         <div className="flex items-center justify-between gap-2 text-[10px] text-slate-500">
-          <span className="font-mono-tabular truncate">F8 Lock · F9 Scan · F10 Deck</span>
+          <span className="font-mono-tabular truncate">F8 Lock · F9 Scan · F10 Mode</span>
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
@@ -1049,9 +1049,10 @@ export const CompactHud: React.FC<CompactHudProps> = ({
             <button
               type="button"
               onClick={onToggleMode}
+              title="Cycle to Mini HUD (F10)"
               className="font-semibold text-sky-300 hover:text-sky-200 whitespace-nowrap transition-colors"
             >
-              Deck →
+              Mini →
             </button>
           </div>
         </div>
