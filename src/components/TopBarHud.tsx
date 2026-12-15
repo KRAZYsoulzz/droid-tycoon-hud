@@ -59,7 +59,7 @@ export const TopBarHud: React.FC<TopBarHudProps> = ({
 
   return (
     <div
-      className="glass-shell-solid relative flex h-full w-full items-center gap-2.5 overflow-hidden rounded-[18px] border border-white/[0.16] px-3 text-slate-100"
+      className="glass-shell-solid relative flex h-full w-full items-stretch gap-2.5 overflow-hidden rounded-[18px] border border-white/[0.16] px-3 py-1.5 text-slate-100"
       style={isElectron ? undefined : { opacity: state.overlayOpacity }}
     >
       {/* Left: Live Status + RB Stepper */}
@@ -103,9 +103,9 @@ export const TopBarHud: React.FC<TopBarHudProps> = ({
         )}
       </div>
 
-      {/* Center-Left: Current RB Requirement Slots */}
+      {/* Center-Left: Current RB Requirement Slots (full bar height) */}
       {nextRb.step && (
-        <div className="app-no-drag flex shrink-0 items-center gap-1.5 pr-2 border-r border-white/[0.1]">
+        <div className="app-no-drag flex shrink-0 items-stretch gap-1.5 pr-2 border-r border-white/[0.1]">
           {nextRb.slots.map((slot) => {
             const vStyle = VARIANT_STYLES[slot.requiredTier];
             const isReady = slot.status === 'MET';
@@ -116,7 +116,7 @@ export const TopBarHud: React.FC<TopBarHudProps> = ({
                 type="button"
                 onClick={() => onFulfillRebirthReq(slot.droid, slot.requiredTier)}
                 title={isReady ? `${slot.droid} Ready` : `Mark ${slot.droid} (${vStyle.label}) owned`}
-                className={`flex items-center gap-1.5 rounded-xl border px-2.5 py-1 text-left transition-colors ${
+                className={`flex h-full items-center gap-2 rounded-xl border px-3 py-1 text-left transition-colors ${
                   isReady
                     ? 'border-emerald-400/40 bg-emerald-500/12'
                     : isUpgrade
@@ -124,11 +124,11 @@ export const TopBarHud: React.FC<TopBarHudProps> = ({
                     : 'border-white/[0.1] bg-white/[0.04] hover:bg-white/[0.08]'
                 }`}
               >
-                <div className="leading-tight">
-                  <div className="whitespace-nowrap text-[11px] font-bold text-white">
+                <div className="flex flex-col justify-center leading-tight">
+                  <div className="whitespace-nowrap text-[12px] font-bold text-white">
                     {slot.droid}
                   </div>
-                  <div className="flex items-center gap-1 text-[9.5px] font-semibold whitespace-nowrap">
+                  <div className="flex items-center gap-1 text-[10px] font-semibold whitespace-nowrap">
                     <span className={vStyle.text}>{vStyle.label}</span>
                     {isUpgrade && typeof slot.upgradeChipsNeeded === 'number' && (
                       <span className="font-mono-tabular text-sky-300">
@@ -138,9 +138,9 @@ export const TopBarHud: React.FC<TopBarHudProps> = ({
                   </div>
                 </div>
                 {isReady ? (
-                  <Check className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
+                  <Check className="h-4 w-4 shrink-0 text-emerald-300" />
                 ) : (
-                  <Plus className="h-3 w-3 shrink-0 text-slate-400" />
+                  <Plus className="h-3.5 w-3.5 shrink-0 text-slate-400" />
                 )}
               </button>
             );
@@ -148,16 +148,16 @@ export const TopBarHud: React.FC<TopBarHudProps> = ({
         </div>
       )}
 
-      {/* Center-Right: Horizontally Scrollable Needed List (No Scrollbar) */}
+      {/* Center-Right: Horizontally Scrollable Needed List (No Scrollbar, full bar height) */}
       <div
         onWheel={handleWheelHorizontal}
-        className="app-no-drag flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className="app-no-drag flex min-w-0 flex-1 items-stretch gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
-        <span className="shrink-0 text-[9.5px] font-bold uppercase tracking-wider text-slate-400">
+        <span className="flex shrink-0 items-center text-[9.5px] font-bold uppercase tracking-wider text-slate-400 pr-0.5">
           Need ({upcomingNeeds.length})
         </span>
         {upcomingNeeds.length === 0 ? (
-          <span className="whitespace-nowrap text-[11px] font-semibold text-emerald-300">
+          <span className="flex items-center whitespace-nowrap text-[11px] font-semibold text-emerald-300">
             All set for RB {state.advisorOptions.targetRebirth}!
           </span>
         ) : (
@@ -169,20 +169,22 @@ export const TopBarHud: React.FC<TopBarHudProps> = ({
                 type="button"
                 onClick={() => onFulfillRebirthReq(need.droidId, need.nextRequiredVariant)}
                 title={`Mark ${need.droidId} (${vStyle.label}) owned · RB ${need.firstNeededRb}`}
-                className="flex shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2 py-1 text-[10.5px] transition-colors hover:bg-white/[0.08]"
+                className="flex h-full shrink-0 flex-col justify-center rounded-xl border border-white/[0.08] bg-white/[0.03] px-2.5 py-1 text-left leading-tight transition-colors hover:bg-white/[0.08]"
               >
-                <span className="font-bold text-slate-100 whitespace-nowrap">{need.droidId}</span>
-                <span className={`font-semibold whitespace-nowrap ${vStyle.text}`}>
-                  {vStyle.label}
-                </span>
-                <span className="font-mono-tabular text-[9.5px] text-slate-400 whitespace-nowrap">
-                  RB{need.firstNeededRb}
-                </span>
-                {typeof need.upgradeChipsNeeded === 'number' && (
-                  <span className="font-mono-tabular text-[9.5px] text-sky-300 whitespace-nowrap">
-                    {formatChipCost(need.upgradeChipsNeeded)}
+                <div className="flex items-center gap-1.5 text-[11px] whitespace-nowrap">
+                  <span className="font-bold text-slate-100">{need.droidId}</span>
+                  <span className="font-mono-tabular text-[9.5px] text-slate-400">
+                    RB{need.firstNeededRb}
                   </span>
-                )}
+                </div>
+                <div className="flex items-center gap-1 text-[10px] font-semibold whitespace-nowrap">
+                  <span className={vStyle.text}>{vStyle.label}</span>
+                  {typeof need.upgradeChipsNeeded === 'number' && (
+                    <span className="font-mono-tabular text-[9.5px] text-sky-300">
+                      · {formatChipCost(need.upgradeChipsNeeded)}
+                    </span>
+                  )}
+                </div>
               </button>
             );
           })

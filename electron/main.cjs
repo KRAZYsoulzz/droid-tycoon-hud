@@ -699,6 +699,12 @@ ipcMain.handle('window:set-mode', async (_, mode) => {
     mainWindow.setBounds({ x: clampedX, y: clampedY, width: w, height: h }, false);
   }
   void applyNativeRoundedCorners(mainWindow, false);
+  // Re-apply after Windows DWM finishes committing the new window bounds (prevents stale region corners on mode switch)
+  setTimeout(() => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      void applyNativeRoundedCorners(mainWindow, false);
+    }
+  }, 80);
 });
 
 ipcMain.handle('window:set-click-through', (_, enabled) => {
