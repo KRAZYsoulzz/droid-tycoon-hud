@@ -808,6 +808,66 @@ describe('ocrParser', () => {
       expect(noTextScourge.modal.variant).not.toBe('SCOURGE');
     }
   });
+
+  it('recovers glued tier+rarity tokens, MISSION prefixes, 2-char title badges, and suppresses Rebirth/B2EMO false errors', () => {
+    expect(extractVariantFromLines(['DEFAULTICONIC'])).toBe('BASE');
+    expect(extractVariantFromLines(['RAINBOWMYTHIC'])).toBe('RAINBOW');
+    expect(extractVariantFromLines(['STELLARLEGENDARY'])).toBe('STELLAR');
+
+    const r6Badge = parseScannerFrame({
+      ok: true,
+      screenKind: 'droid_card',
+      rois: {
+        droid_card_name: ['R6 AA', 'BESKAR EPN'],
+        droid_card_meta: ['10.20K/S', 'R6 AA', 'BESKAR EPN'],
+        droid_card_actions: ['WORK 28/30', 'SWAP 2/2', 'F SELL 04:03'],
+      },
+    });
+    expect(r6Badge.modal?.kind).toBe('droid_card');
+    if (r6Badge.modal?.kind === 'droid_card') {
+      expect(r6Badge.modal.droidId).toBe('R6');
+      expect(r6Badge.modal.variant).toBe('BESKAR');
+    }
+
+    const missionLo = parseScannerFrame({
+      ok: true,
+      screenKind: 'droid_card',
+      rois: {
+        droid_card_name: ['MISSION LO', 'IN PROGRESS 2/2'],
+        droid_card_meta: ['MISSION LO', 'IN PROGRESS 2/2', 'BESKAR EPIC'],
+        droid_card_actions: ['WORK 23/30', 'SELL 04:19'],
+      },
+    });
+    expect(missionLo.modal?.kind).toBe('droid_card');
+    if (missionLo.modal?.kind === 'droid_card') {
+      expect(missionLo.modal.droidId).toBe('LO');
+      expect(missionLo.modal.variant).toBe('BESKAR');
+    }
+
+    const rebirthMisclassified = parseScannerFrame({
+      ok: true,
+      screenKind: 'droid_card',
+      rois: {
+        droid_card_name: [],
+        droid_card_meta: ['CREDITS MULTIPLIER EXP SLOT OFFLINE 240K +80% NEED Your Credits will reset.'],
+        droid_card_actions: ['WORK 30/33', 'LOUNGE 2/11'],
+      },
+    });
+    expect(rebirthMisclassified.modal).toBeNull();
+    expect(rebirthMisclassified.cardDiagnostic).toBeUndefined();
+
+    const b2emoCompanion = parseScannerFrame({
+      ok: true,
+      screenKind: 'droid_card',
+      rois: {
+        droid_card_name: ['B2EMO', '2x Scrap Credits'],
+        droid_card_meta: ['B2EMO', 'DEFAULTICONIC', 'DROID PERR'],
+        droid_card_actions: ['WORK 29/31', 'SWAP 2/2', 'RETURN', 'CLOSE'],
+      },
+    });
+    expect(b2emoCompanion.modal).toBeNull();
+    expect(b2emoCompanion.cardDiagnostic).toBeUndefined();
+  });
 });
 
 

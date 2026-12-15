@@ -263,6 +263,7 @@ export class WgcLiveWatcher {
   private ocrInFlight = false;
   private disableRawGray = false;
   private lastOcrErrAtMs = 0;
+  private lastEmptyHudWarnAtMs = 0;
   private queuedOcrPayload: QueuedOcrPayload | null = null;
   private hudLayout: HudLayoutCalibration | null = null;
   private hudMissStreak = 0;
@@ -1723,10 +1724,14 @@ export class WgcLiveWatcher {
       }
 
       if (Object.keys(rois).length === 0) {
-        recordDiag('warn', 'ocr', 'HUD crop OCR returned empty ROIs', {
-          elapsedMs: res.elapsedMs ?? 0,
-          rawTexts: res.texts.map((t: { text?: string }) => t?.text || '').filter(Boolean).slice(0, 12),
-        });
+        const nowWarn = Date.now();
+        if (nowWarn - this.lastEmptyHudWarnAtMs >= 30_000) {
+          this.lastEmptyHudWarnAtMs = nowWarn;
+          recordDiag('warn', 'ocr', 'HUD crop OCR returned empty ROIs', {
+            elapsedMs: res.elapsedMs ?? 0,
+            rawTexts: res.texts.map((t: { text?: string }) => t?.text || '').filter(Boolean).slice(0, 12),
+          });
+        }
         return;
       }
 
