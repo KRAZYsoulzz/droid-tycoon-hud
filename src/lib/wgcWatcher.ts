@@ -884,7 +884,9 @@ export class WgcLiveWatcher {
           mandatory: {
             chromeMediaSource: 'desktop',
             chromeMediaSourceId: srcInfo.sourceId,
-            maxFrameRate: Math.max(15, Math.min(60, this.opts.fps || 30)),
+            // 10 FPS capture is plenty for instant modal detection (~100ms) while cutting
+            // renderer/GPU video decode load by ~3x compared to 30 FPS while playing.
+            maxFrameRate: Math.max(8, Math.min(12, Math.min(this.opts.fps || 10, 12))),
           },
         },
       };
@@ -1194,34 +1196,38 @@ export class WgcLiveWatcher {
       sampleHudLumaGrid(probeData, this.hudLumaCur);
       const hudHash = computeGridHash(this.hudLumaCur);
 
-      // Ultra-fast motion-settle detector: captures card snapshot ~35-140ms after opening (PS5 controller & KB+M!)
+      // Motion-settle detector: do NOT spam heavy Center PaddleOCR every 140ms while
+      // the player is continuously running/turning around. Fire immediately once motion
+      // actually settles (e.g. a Droid Card / modal opened!) or on explicit input triggers.
       if (frameDiff >= 9.0) {
         this.sceneInMotion = true;
-        if (this.paddleTriggerAtMs === 0) {
-          this.paddleTriggerAtMs = nowMs + 140;
-        }
+        this.paddleTriggerAtMs = 0;
       } else if (this.sceneInMotion && frameDiff < 3.2) {
         this.sceneInMotion = false;
-        this.paddleTriggerAtMs = Math.min(this.paddleTriggerAtMs || nowMs + 35, nowMs + 35);
+        this.paddleTriggerAtMs = nowMs + 45;
       }
 
       if (!this.paddleInFlight) {
         const hashChanged = centerHash !== this.lastPaddleCenterHash;
         const shouldForce = this.paddleForceNext && nowMs >= this.paddleTriggerAtMs;
         const shouldOnSettle =
-          this.paddleTriggerAtMs > 0 && nowMs >= this.paddleTriggerAtMs && hashChanged;
+          !this.sceneInMotion &&
+          this.paddleTriggerAtMs > 0 &&
+          nowMs >= this.paddleTriggerAtMs &&
+          hashChanged;
         const shouldRetryCard =
           this.paddleCardRetryAtMs > 0 && nowMs >= this.paddleCardRetryAtMs;
         const shouldHeartbeat =
-          hashChanged && nowMs - this.lastPaddleCenterAtMs >= (this.sceneInMotion ? 850 : 650);
+          hashChanged &&
+          nowMs - this.lastPaddleCenterAtMs >= (this.sceneInMotion ? 2600 : 1200);
 
         const hudChanged = hudHash !== this.lastPaddleHudHash;
         const hudDue =
           this.lastKind === 'hud' &&
           !this.paddleForceNext &&
           nowMs - this.lastModalAtMs >= 300 &&
-          ((hudChanged && nowMs - this.lastPaddleHudAtMs >= 350) ||
-            nowMs - this.lastPaddleHudAtMs >= 3200);
+          ((hudChanged && nowMs - this.lastPaddleHudAtMs >= 950) ||
+            nowMs - this.lastPaddleHudAtMs >= 3800);
 
         if (shouldForce || shouldOnSettle || shouldRetryCard) {
           this.paddleForceNext = false;
@@ -1596,7 +1602,7 @@ export class WgcLiveWatcher {
       const nowMs = performance.now();
       const shouldRetry =
         Object.keys(rois).length === 0 ||
-        ((missingCurrency || missingRebirth) && nowMs - this.lastHudRetryEmptyAtMs >= 1500);
+        ((missingCurrency || missingRebirth) && nowMs - this.lastHudRetryEmptyAtMs >= 4000);
 
       if (shouldRetry) {
         const pass2 = this.capturePaddleCropRgba(video, sx, sy, sw, sh, 1080, false);

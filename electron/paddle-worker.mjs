@@ -256,8 +256,8 @@ async function initPaddleOcr() {
       dictionaryPath: unpackAsarPath(defaultModels.dictionaryPath),
     };
 
-    const cpuCount = Math.max(1, os.cpus()?.length || 4);
-    const intraThreads = Math.max(2, Math.min(4, Math.floor(cpuCount / 2) || 2));
+    // Cap at 2 threads so PaddleOCR stays light and leaves CPU headroom for Fortnite.
+    const intraThreads = 2;
 
     ocrInstance = await Ocr.create({
       models,
