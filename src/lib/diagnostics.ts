@@ -203,7 +203,7 @@ export function formatDiagnosticSummaryText(bundle: BugReportBundle): string {
   );
   if (bundle.streamMetrics) {
     lines.push(
-      `Live Stream: ${bundle.streamMetrics.engine ?? 'Native'} ${bundle.streamMetrics.width}x${bundle.streamMetrics.height} | ${bundle.streamMetrics.fps.toFixed(1)} FPS (${bundle.streamMetrics.captureMs.toFixed(1)}ms) | kind=${bundle.streamMetrics.screenKind} scale=${bundle.streamMetrics.hudScale.toFixed(2)}`
+      `Live Stream: ${bundle.streamMetrics.engine ?? 'Native'} ${bundle.streamMetrics.width ?? 0}x${bundle.streamMetrics.height ?? 0} | ${(bundle.streamMetrics.fps ?? 0).toFixed(1)} FPS (${(bundle.streamMetrics.captureMs ?? 0).toFixed(1)}ms) | kind=${bundle.streamMetrics.screenKind} scale=${(bundle.streamMetrics.hudScale ?? 1).toFixed(2)}`
     );
   }
   if (bundle.lastProbe) {

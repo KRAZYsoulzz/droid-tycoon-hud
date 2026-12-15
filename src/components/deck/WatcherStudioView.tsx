@@ -127,10 +127,10 @@ export const WatcherStudioView: React.FC<WatcherStudioViewProps> = ({
             <div className="glass-tile flex flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs">
               <span className="font-mono-tabular text-slate-300">
                 <strong className="text-white">{streamMetrics.engine || 'Native'}</strong> ·{' '}
-                {streamMetrics.width}×{streamMetrics.height} · {streamMetrics.hudScale.toFixed(2)}x
+                {streamMetrics.width ?? 0}×{streamMetrics.height ?? 0} · {(streamMetrics.hudScale ?? 1).toFixed(2)}x
               </span>
               <span className="font-mono-tabular font-semibold text-emerald-300">
-                {streamMetrics.fps.toFixed(0)} FPS · {streamMetrics.captureMs.toFixed(1)}ms ·{' '}
+                {(streamMetrics.fps ?? 0).toFixed(0)} FPS · {(streamMetrics.captureMs ?? 0).toFixed(1)}ms ·{' '}
                 <span className="text-sky-200">{streamMetrics.screenKind}</span>
               </span>
             </div>
@@ -686,7 +686,7 @@ export const WatcherStudioView: React.FC<WatcherStudioViewProps> = ({
               <div className="flex flex-col items-center justify-center px-6 py-20 text-center">
                 <p className="font-display text-sm font-bold text-slate-300">
                   {streamMetrics
-                    ? `Watching ${streamMetrics.monitorLabel} (${streamMetrics.fps.toFixed(0)} FPS) — open any Droid Card or press F9`
+                    ? `Watching ${streamMetrics.monitorLabel} (${(streamMetrics.fps ?? 0).toFixed(0)} FPS) — open any Droid Card or press F9`
                     : 'Waiting for frames — check Target Monitor or press F9 to test'}
                 </p>
               </div>
