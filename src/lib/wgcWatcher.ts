@@ -1555,13 +1555,20 @@ export class WgcLiveWatcher {
     if (!bridge?.ocrPaddleRaw) return;
     this.paddleInFlight = true;
     try {
-      // Safe-viewport bottom-left HUD crop (handles 16:9, 16:10, 21:9 ultrawide, 32:9 & 50%-125% HUD scales!)
-      const sx = safe.x;
+      // Bottom-left HUD crop: on 16:9/16:10 safe.x is already 0 (unchanged).
+      // On 21:9/32:9 ultrawide (e.g. 3440x1440), Fortnite can anchor the bottom-left HUD
+      // to the physical left edge (x = 0) instead of the centered 16:9 safe box (x = 440),
+      // so start at x = 0 and span through safe.x + 40% of safe.w to cover both layouts.
+      const isUltrawide = vw / Math.max(1, vh) > 1.85;
+      const sx = isUltrawide ? 0 : safe.x;
       const sy = safe.y + Math.floor(safe.h * 0.66);
-      const sw = Math.max(64, Math.min(vw - sx, Math.ceil(safe.w * 0.40)));
+      const sw = Math.max(
+        64,
+        Math.min(vw - sx, isUltrawide ? safe.x + Math.ceil(safe.w * 0.36) : Math.ceil(safe.w * 0.40))
+      );
       const sh = Math.max(64, Math.min(vh - sy, Math.ceil(safe.h * 0.26)));
 
-      const pass1 = this.capturePaddleCropRgba(video, sx, sy, sw, sh, 840, false);
+      const pass1 = this.capturePaddleCropRgba(video, sx, sy, sw, sh, isUltrawide ? 1080 : 840, false);
       let res = await bridge.ocrPaddleRaw({ rgbaBytes: pass1.rgbaBytes, width: pass1.width, height: pass1.height });
       if (!this.running) return;
 
