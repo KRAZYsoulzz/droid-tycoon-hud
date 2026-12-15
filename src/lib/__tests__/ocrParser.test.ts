@@ -326,6 +326,30 @@ describe('ocrParser', () => {
     expect(floatingWorldText.modal).toBeNull();
   });
 
+  it('never logs phantom IG from cowboy-hat CUSTOMIZE or income OCR noise', () => {
+    const b2emoWithHatNoise = parseScannerFrame({
+      ok: true,
+      screenKind: 'droid_card',
+      rois: {
+        droid_card_name: ['B2EMO', 'DEFAULT ICONIC COMPANION 2/2', '15%/s Worker'],
+        droid_card_meta: ['B2EMO', 'IG', 'IG CUSTOMIZE', 'CLOSE'],
+        droid_card_actions: ['WORK 10/13', 'LOUNGE 6/7', 'IG CUSTOMIZE', 'CLOSE'],
+      },
+    });
+    expect(b2emoWithHatNoise.modal).toBeNull();
+
+    const beskarWithIncomeHatNoise = parseScannerFrame({
+      ok: true,
+      screenKind: 'droid_card',
+      rois: {
+        droid_card_name: ['92.80K/S IG', 'BESKAR MYTHIC SWAP2/2', 'CUSTOMNZE'],
+        droid_card_meta: ['BESKAR MYTHIC SWAP2/2', '92.80K/S IG'],
+        droid_card_actions: ['WORK 13/15', 'SELL', 'CLOSE'],
+      },
+    });
+    expect(beskarWithIncomeHatNoise.modal).toBeNull();
+  });
+
   it('parses the nameless SELL DROID? confirmation modal and fixes C-3P0 / OCR skeleton droid matching', () => {
     const sellConfirm = parseScannerFrame({
       ok: true,

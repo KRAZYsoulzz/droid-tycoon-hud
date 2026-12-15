@@ -223,8 +223,9 @@ function matchDroidNameUncached(lines: string[], joined: string): string | null 
     }
   }
 
-  // 2. Substring match for longer droid names (>= 3 chars, both exact and hyphen/space-insensitive)
-  //    and standalone token match for 2-char IDs
+  // 2. Substring match for longer droid names (>= 3 chars, both exact and hyphen/space-insensitive).
+  //    2-char IDs (IG, R3, R5, R7, PZ, etc.) must match as standalone lines in Step 1 so OCR icon noise
+  //    like the cowboy-hat "IG CUSTOMIZE" or "92.80K/S IG" never logs a phantom droid.
   const upperJoined = joined.toUpperCase();
   const spaceNormJoined = upperJoined.replace(/[-_–—]+/g, ' ').replace(/\s+/g, ' ');
   for (const id of ALL_DROID_IDS) {
@@ -232,8 +233,6 @@ function matchDroidNameUncached(lines: string[], joined: string): string | null 
       if (upperJoined.includes(id)) return id;
       const spaceNormId = id.replace(/[-_]+/g, ' ');
       if (spaceNormId !== id && spaceNormJoined.includes(spaceNormId)) return id;
-    } else if (id.length === 2 && new RegExp(`(^|[^A-Z0-9])${id}([^A-Z0-9]|$)`).test(upperJoined)) {
-      return id;
     }
   }
 
@@ -990,12 +989,16 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
 
     if (ownerControlsPresent) {
       const cleanMetaNameLines = cardMeta.filter((l) => !/[/%+]/.test(l));
+      const metaMatch = matchDroidName(cleanMetaNameLines);
+      // Never accept 2-char IDs (IG, R3, R5, PZ, etc.) from noisy cardMeta fallback lines
+      // (cowboy-hat CUSTOMIZE icon is routinely read as standalone "IG" in droid_card_meta).
+      const safeMetaMatch = metaMatch && metaMatch.length >= 3 ? metaMatch : null;
       const matchedName =
         matchDroidName(cardName) ||
         matchDroidName(cardNamePrefixed) ||
         matchDroidName(cardNameRaw) ||
         matchDroidName(cardNameAdaptive) ||
-        matchDroidName(cleanMetaNameLines);
+        safeMetaMatch;
       const cardHeaderLines = [
         ...cardName,
         ...cardNameRaw,
