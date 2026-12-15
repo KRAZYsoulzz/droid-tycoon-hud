@@ -5,26 +5,33 @@ import type { SellVerdict, VariantId } from '../types/game';
 import type { CardToastFlash, CardToastPayload } from '../types/global';
 import { LiveCardToast } from './LiveCardToast';
 
+const TYCOON_GRID_STYLE: React.CSSProperties = {
+  backgroundColor: '#050b10',
+  backgroundImage:
+    'linear-gradient(to right, rgba(0, 238, 255, 0.08) 1px, transparent 1px), linear-gradient(to bottom, rgba(0, 238, 255, 0.08) 1px, transparent 1px)',
+  backgroundSize: '18px 18px',
+};
+
 const FLASH_STYLES: Record<CardToastFlash['kind'], { box: string; icon: React.ReactNode; title: string }> = {
   added: {
-    box: 'border-sky-400/50 bg-[#071824] shadow-[0_10px_28px_rgba(56,189,248,0.22)]',
-    icon: <PlusCircle className="h-4 w-4 shrink-0 text-sky-300" />,
-    title: 'text-sky-100',
+    box: 'border-[#00eeff] shadow-[0_0_18px_rgba(0,238,255,0.22)]',
+    icon: <PlusCircle className="h-4 w-4 shrink-0 text-[#00eeff]" strokeWidth={2.5} />,
+    title: 'text-white',
   },
   removed: {
-    box: 'border-emerald-400/50 bg-[#071c16] shadow-[0_10px_28px_rgba(16,185,129,0.22)]',
-    icon: <MinusCircle className="h-4 w-4 shrink-0 text-emerald-300" />,
-    title: 'text-emerald-100',
+    box: 'border-[#10f0a0] shadow-[0_0_18px_rgba(16,240,160,0.22)]',
+    icon: <MinusCircle className="h-4 w-4 shrink-0 text-[#10f0a0]" strokeWidth={2.5} />,
+    title: 'text-[#a7f3d0]',
   },
   upgraded: {
-    box: 'border-fuchsia-400/50 bg-[#170c24] shadow-[0_10px_28px_rgba(192,38,211,0.22)]',
-    icon: <ArrowUpCircle className="h-4 w-4 shrink-0 text-fuchsia-300" />,
-    title: 'text-fuchsia-100',
+    box: 'border-[#e879f9] shadow-[0_0_18px_rgba(232,121,249,0.22)]',
+    icon: <ArrowUpCircle className="h-4 w-4 shrink-0 text-[#f0abfc]" strokeWidth={2.5} />,
+    title: 'text-[#fae8ff]',
   },
   rebirth_ready: {
-    box: 'border-amber-400/60 bg-[#1f1606] shadow-[0_10px_30px_rgba(245,158,11,0.28)]',
-    icon: <Sparkles className="h-4 w-4 shrink-0 text-amber-300" />,
-    title: 'text-amber-100',
+    box: 'border-[#ffeb3b] shadow-[0_0_20px_rgba(255,235,59,0.3)]',
+    icon: <Sparkles className="h-4 w-4 shrink-0 text-[#ffeb3b]" strokeWidth={2.5} />,
+    title: 'text-[#fef08a]',
   },
 };
 
@@ -73,17 +80,18 @@ export const FloatingCardToastApp: React.FC = () => {
       )}
       {payload.flash && flashStyle && (
         <div
-          className={`flex items-center gap-2 rounded-[14px] border px-3 py-2 ${flashStyle.box}`}
+          className={`flex items-center gap-2 rounded-[14px] border-2 px-3 py-2 ${flashStyle.box}`}
+          style={TYCOON_GRID_STYLE}
           role="status"
           aria-live="polite"
         >
           {flashStyle.icon ?? <CheckCircle2 className="h-4 w-4 shrink-0 text-slate-300" />}
           <div className="min-w-0 leading-tight">
-            <div className={`font-display truncate text-[12px] font-bold ${flashStyle.title}`}>
+            <div className={`font-display truncate text-[12px] font-black italic uppercase tracking-wide ${flashStyle.title}`}>
               {payload.flash.title}
             </div>
             {payload.flash.subtitle && (
-              <div className="truncate text-[10.5px] text-slate-300/90">
+              <div className="truncate text-[10.5px] font-semibold text-slate-200/90">
                 {payload.flash.subtitle}
               </div>
             )}

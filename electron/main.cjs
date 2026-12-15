@@ -719,6 +719,22 @@ ipcMain.handle('app:open-external', async (_, rawUrl) => {
 ipcMain.handle('window:minimize', () => mainWindow?.minimize());
 ipcMain.handle('window:close', () => app.quit());
 
+ipcMain.handle('window:resize-hud', (_, width, height, finalize = false) => {
+  if (!mainWindow || mainWindow.isDestroyed() || currentMode !== 'hud') return false;
+  const cur = mainWindow.getBounds();
+  const wa = screen.getDisplayMatching(cur).workArea;
+  const nextW = Math.max(360, Math.min(Math.min(680, wa.width - 16), Math.round(Number(width) || cur.width)));
+  const nextH = Math.max(460, Math.min(Math.max(460, wa.height - 16), Math.round(Number(height) || cur.height)));
+  const nextX = Math.max(wa.x, Math.min(wa.x + wa.width - nextW, cur.x));
+  const nextY = Math.max(wa.y, Math.min(wa.y + wa.height - nextH, cur.y));
+  mainWindow.setBounds({ x: nextX, y: nextY, width: nextW, height: nextH }, false);
+  if (finalize) {
+    scheduleBoundsPatch({ hudWidth: nextW, hudHeight: nextH, x: nextX, y: nextY });
+    void applyNativeRoundedCorners(mainWindow, false, 18);
+  }
+  return true;
+});
+
 ipcMain.handle('toast:show', (_, payload, monitorIndex = -1) => {
   if (!payload || typeof payload !== 'object') return false;
   pendingToastPayload = payload;

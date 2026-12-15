@@ -202,9 +202,46 @@ export const CompactHud: React.FC<CompactHudProps> = ({
 
   const isElectron = typeof window !== 'undefined' && Boolean(window.droidHud?.isElectron);
 
+  const handleResizePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!isElectron || !window.droidHud?.resizeHud) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const startX = e.screenX;
+    const startY = e.screenY;
+    const startW = window.innerWidth;
+    const startH = window.innerHeight;
+    let rafId = 0;
+    let lastW = startW;
+    let lastH = startH;
+
+    const onMove = (ev: PointerEvent) => {
+      lastW = Math.max(360, Math.min(680, Math.round(startW + (ev.screenX - startX))));
+      lastH = Math.max(460, Math.round(startH + (ev.screenY - startY)));
+      if (!rafId) {
+        rafId = requestAnimationFrame(() => {
+          rafId = 0;
+          void window.droidHud?.resizeHud?.(lastW, lastH, false);
+        });
+      }
+    };
+
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      void window.droidHud?.resizeHud?.(lastW, lastH, true);
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
   return (
     <div
-      className="glass-shell-solid flex h-full w-full flex-col overflow-hidden rounded-[18px] border border-white/[0.15] text-slate-100"
+      className="glass-shell-solid relative flex h-full w-full flex-col overflow-hidden rounded-[18px] border border-white/[0.15] text-slate-100"
       style={isElectron ? undefined : { opacity: state.overlayOpacity }}
     >
       {/* Top Frosted Glass Header + 4-Tile Telemetry */}
@@ -1019,6 +1056,18 @@ export const CompactHud: React.FC<CompactHudProps> = ({
           </div>
         </div>
       </footer>
+      {isElectron && (
+        <div
+          onPointerDown={handleResizePointerDown}
+          title="Drag to resize HUD"
+          aria-label="Resize HUD"
+          className="app-no-drag absolute bottom-1 right-1 z-20 flex h-4 w-4 cursor-nwse-resize items-end justify-end p-0.5 text-white/35 transition-colors hover:text-sky-300"
+        >
+          <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
+            <path d="M9 1L1 9M9 5L5 9" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+          </svg>
+        </div>
+      )}
     </div>
   );
 };

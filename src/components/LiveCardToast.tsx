@@ -31,120 +31,138 @@ export const LiveCardToast: React.FC<LiveCardToastProps> = ({
     Boolean(nextNeed && maxNeed) &&
     (maxNeed!.rb !== nextNeed!.rb || maxNeed!.tier !== nextNeed!.tier);
 
-  const shellStyle = isSafe
-    ? 'border-emerald-400/55 bg-[#071c16] shadow-[0_14px_36px_rgba(16,185,129,0.28)]'
+  // Stylized to match Fortnite's in-game Droid Tycoon Info Panel:
+  // deep blueprint-grid black, electric cyan frame, bold italic arcade bars.
+  const borderAccent = isSafe
+    ? 'border-[#10f0a0] shadow-[0_0_20px_rgba(16,240,160,0.28)]'
     : isFusion
-    ? 'border-fuchsia-400/55 bg-[#170c24] shadow-[0_14px_36px_rgba(192,38,211,0.25)]'
-    : 'border-amber-400/55 bg-[#1b1407] shadow-[0_14px_36px_rgba(245,158,11,0.25)]';
+    ? 'border-[#e879f9] shadow-[0_0_20px_rgba(232,121,249,0.28)]'
+    : 'border-[#00eeff] shadow-[0_0_20px_rgba(0,238,255,0.28)]';
+
+  const tycoonGridStyle: React.CSSProperties = {
+    backgroundColor: '#050b10',
+    backgroundImage:
+      'linear-gradient(to right, rgba(0, 238, 255, 0.085) 1px, transparent 1px), linear-gradient(to bottom, rgba(0, 238, 255, 0.085) 1px, transparent 1px)',
+    backgroundSize: '18px 18px',
+  };
 
   return (
     <div
-      className={`border px-3.5 py-2.5 ${
-        floating ? 'rounded-[16px]' : 'alert-banner-enter mx-3 mt-2 rounded-2xl backdrop-blur-md'
-      } ${shellStyle}`}
+      className={`relative overflow-hidden border-2 px-3 py-2.5 ${
+        floating ? 'rounded-[16px]' : 'alert-banner-enter mx-3 mt-2 rounded-[16px]'
+      } ${borderAccent}`}
+      style={tycoonGridStyle}
       role="status"
       aria-live="polite"
     >
-      {/* Top Row: Droid Name + Variant + Live Status */}
-      <div className="flex items-center justify-between gap-2">
+      {/* Top cyan accent bar matching the Info Panel's header stripe */}
+      <div
+        className={`pointer-events-none absolute inset-x-0 top-0 h-[3px] ${
+          isSafe ? 'bg-[#10f0a0]' : isFusion ? 'bg-[#e879f9]' : 'bg-[#00eeff]'
+        }`}
+        aria-hidden="true"
+      />
+
+      {/* Top Row: Heavy Italic Droid Name + Variant + Live Tag */}
+      <div className="flex items-center justify-between gap-2 pt-0.5">
         <div className="flex items-center gap-1.5 min-w-0">
-          <span className="font-display truncate text-[13px] font-extrabold text-white">
+          <span className="font-display truncate text-[15px] font-black italic tracking-tight uppercase text-white drop-shadow-[0_2px_0_rgba(0,0,0,0.8)]">
             {droidId}
           </span>
           <VariantBadge variant={variant} />
         </div>
-        <span className="inline-flex items-center gap-1 rounded-full bg-white/[0.08] px-2 py-0.5 font-mono-tabular text-[9.5px] font-bold uppercase tracking-wider text-slate-300 shrink-0">
-          <span className="h-1.5 w-1.5 rounded-full bg-sky-400 animate-pulse" />
-          Live Panel
+        <span className="inline-flex items-center gap-1 rounded bg-[#0b1f29] border border-[#00eeff]/50 px-1.5 py-0.5 font-mono-tabular text-[9px] font-extrabold uppercase tracking-wider text-[#7df9ff] shrink-0">
+          <span className="h-1.5 w-1.5 rounded-full bg-[#10f0a0] animate-pulse" />
+          HUD
         </span>
       </div>
 
-      {/* Main Big Verdict Callout */}
+      {/* Main Verdict Action Bar — styled like the yellow WORK / SELL / CLOSE buttons */}
       {isSafe ? (
-        <div className="mt-2 flex items-center gap-2 rounded-xl border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-2">
-          <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-300" />
-          <div className="min-w-0">
-            <div className="font-display text-[13px] font-black tracking-wide text-emerald-200">
+        <div className="mt-2 flex items-center gap-2 rounded-lg border-2 border-[#053b27] bg-gradient-to-b from-[#34ffba] to-[#0fd18b] px-2.5 py-1.5 shadow-[0_3px_0_#064e36]">
+          <CheckCircle2 className="h-5 w-5 shrink-0 text-[#042419]" strokeWidth={2.75} />
+          <div className="min-w-0 leading-tight">
+            <div className="font-display text-[13.5px] font-black italic uppercase tracking-wide text-[#042419]">
               SAFE TO SELL
             </div>
-            <div className="text-[10.5px] text-emerald-100/80">
-              Not needed for any upcoming rebirth or fusion
+            <div className="text-[10px] font-bold text-[#053b27]">
+              Not needed for upcoming rebirth or fusion
             </div>
           </div>
         </div>
       ) : (
         <div className="mt-2 space-y-1.5">
           <div
-            className={`flex items-center justify-between gap-2 rounded-xl border px-2.5 py-1.5 ${
+            className={`flex items-center justify-between gap-2 rounded-lg border-2 px-2.5 py-1.5 ${
               isFusion
-                ? 'border-fuchsia-400/35 bg-fuchsia-500/15'
-                : 'border-amber-400/35 bg-amber-500/15'
+                ? 'border-[#4a0d5c] bg-gradient-to-b from-[#f0abfc] to-[#c026d3] shadow-[0_3px_0_#3b0764]'
+                : 'border-[#5c4200] bg-gradient-to-b from-[#ffeb3b] to-[#f5b400] shadow-[0_3px_0_#593d00]'
             }`}
           >
-            <div className="flex items-center gap-2 min-w-0">
+            <div className="flex items-center gap-1.5 min-w-0">
               {isFusion ? (
-                <FlaskConical className="h-4 w-4 shrink-0 text-fuchsia-300" />
+                <FlaskConical className="h-4 w-4 shrink-0 text-[#2e0249]" strokeWidth={2.75} />
               ) : (
-                <ShieldAlert className="h-4 w-4 shrink-0 text-amber-300" />
+                <ShieldAlert className="h-4 w-4 shrink-0 text-[#2b1d00]" strokeWidth={2.75} />
               )}
               <span
-                className={`font-display truncate text-[12px] font-black tracking-wide ${
-                  isFusion ? 'text-fuchsia-200' : 'text-amber-200'
+                className={`font-display truncate text-[12.5px] font-black italic uppercase tracking-wide ${
+                  isFusion ? 'text-[#240038]' : 'text-[#1c1300]'
                 }`}
               >
                 {isFusion
-                  ? 'KEEP · FUSION INGREDIENT'
+                  ? 'KEEP · FUSION'
                   : isCoveringUpgrade && coveredNeed
-                  ? `KEEP · UPGRADE FOR ${coveredNeed.droidIds.join(' / ')}`
+                  ? `UPGRADE FOR ${coveredNeed.droidIds.join(' / ')}`
                   : isCovering && coveredNeed
-                  ? `KEEP · COVERS ${coveredNeed.droidIds.join(' / ')}`
-                  : 'KEEP · NEEDED FOR REBIRTH'}
+                  ? `COVERS ${coveredNeed.droidIds.join(' / ')}`
+                  : 'KEEP · REBIRTH'}
               </span>
             </div>
             {isCoveringUpgrade && typeof verdict?.upgradeChipsNeeded === 'number' && (
-              <span className="shrink-0 rounded-md bg-black/35 px-1.5 py-0.5 font-mono-tabular text-[10px] font-bold text-amber-100">
+              <span className="shrink-0 rounded bg-black/85 px-1.5 py-0.5 font-mono-tabular text-[10px] font-black text-[#ffeb3b]">
                 {formatChipCost(verdict.upgradeChipsNeeded)}
               </span>
             )}
           </div>
 
-          {/* Next Needed + Max Needed Grid */}
+          {/* Next Needed + Max Needed Cut-Style Stat Boxes */}
           {nextNeed && (
             <div
               className={`grid gap-1.5 ${hasDistinctMax ? 'grid-cols-2' : 'grid-cols-1'}`}
             >
-              <div className="rounded-xl border border-white/[0.1] bg-black/35 px-2.5 py-1.5">
-                <div className="text-[9.5px] font-semibold uppercase tracking-wider text-slate-400">
+              <div className="rounded-lg border border-[#00eeff]/35 bg-[#07151f]/90 px-2.5 py-1.5">
+                <div className="text-[9px] font-extrabold italic uppercase tracking-wider text-[#6ee7f9]">
                   Next Needed
                 </div>
                 <div className="mt-0.5 flex items-center justify-between gap-1">
                   <span
-                    className={`font-display text-[12px] font-bold ${
+                    className={`font-display text-[12px] font-black italic uppercase ${
                       VARIANT_STYLES[nextNeed.tier].text
                     }`}
                   >
                     {VARIANT_STYLES[nextNeed.tier].label}
                   </span>
-                  <span className="font-mono-tabular text-[11px] font-bold text-white">
+                  <span className="rounded bg-black/80 px-1.5 py-0.5 font-mono-tabular text-[10px] font-black text-white">
                     RB {nextNeed.rb}
                   </span>
                 </div>
               </div>
 
               {hasDistinctMax && maxNeed && (
-                <div className="rounded-xl border border-white/[0.1] bg-black/35 px-2.5 py-1.5">
-                  <div className="text-[9.5px] font-semibold uppercase tracking-wider text-slate-400">
+                <div className="rounded-lg border border-[#00eeff]/35 bg-[#07151f]/90 px-2.5 py-1.5">
+                  <div className="text-[9px] font-extrabold italic uppercase tracking-wider text-[#6ee7f9]">
                     Max Needed
                   </div>
                   <div className="mt-0.5 flex items-center justify-between gap-1">
                     <span
-                      className={`font-display text-[12px] font-bold ${
+                      className={`font-display text-[12px] font-black italic uppercase ${
                         VARIANT_STYLES[maxNeed.tier].text
                       }`}
                     >
                       {VARIANT_STYLES[maxNeed.tier].label}
                     </span>
-                    <span className="font-mono-tabular text-[11px] font-bold text-white">
+                    <span className="rounded bg-black/80 px-1.5 py-0.5 font-mono-tabular text-[10px] font-black text-white">
                       RB {maxNeed.rb}
                     </span>
                   </div>
@@ -153,14 +171,14 @@ export const LiveCardToast: React.FC<LiveCardToastProps> = ({
             </div>
           )}
 
-          {/* Fusion Target Row (if applicable) */}
+          {/* Fusion Target Row */}
           {timeline.fusionNeed && (
-            <div className="flex items-center justify-between gap-2 rounded-xl border border-fuchsia-300/25 bg-fuchsia-500/10 px-2.5 py-1.5 text-[11px]">
-              <span className="inline-flex items-center gap-1 font-semibold text-fuchsia-200 truncate">
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-[#e879f9]/45 bg-[#1b0826]/90 px-2.5 py-1.5 text-[11px]">
+              <span className="inline-flex items-center gap-1 font-extrabold italic uppercase text-[#f5d0fe] truncate">
                 <Sparkles className="h-3 w-3 shrink-0" />
                 Fuse → {timeline.fusionNeed.targetDroid}
               </span>
-              <span className="font-mono-tabular shrink-0 font-bold text-white">
+              <span className="rounded bg-black/80 px-1.5 py-0.5 font-mono-tabular shrink-0 text-[10px] font-black text-white">
                 <span className={VARIANT_STYLES[timeline.fusionNeed.tier].text}>
                   {VARIANT_STYLES[timeline.fusionNeed.tier].label}
                 </span>{' '}
@@ -169,9 +187,8 @@ export const LiveCardToast: React.FC<LiveCardToastProps> = ({
             </div>
           )}
 
-          {/* Fallback detail if protected (e.g. Companion/Iconic/Scourge) with no rebirth/fusion need */}
           {!nextNeed && !timeline.fusionNeed && verdict?.detail && (
-            <div className="text-[11px] text-slate-300 px-0.5">{verdict.detail}</div>
+            <div className="text-[10.5px] font-semibold text-slate-200 px-0.5">{verdict.detail}</div>
           )}
         </div>
       )}

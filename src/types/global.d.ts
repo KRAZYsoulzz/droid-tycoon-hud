@@ -158,6 +158,7 @@ export interface DroidHudBridge {
   setCaptureProtection?: (enabled: boolean) => Promise<boolean>;
   minimize: () => Promise<void>;
   close: () => Promise<void>;
+  resizeHud?: (width: number, height: number, finalize?: boolean) => Promise<boolean>;
   scanScreen: (monitorIndex?: number, forceCardCheck?: boolean, includeCardImage?: boolean, skipHudOcr?: boolean) => Promise<OcrScanOutput>;
   startStream?: (opts: {
     monitorIndex: number;

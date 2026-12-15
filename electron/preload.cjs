@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('droidHud', {
   setCaptureProtection: (enabled) => ipcRenderer.invoke('window:set-capture-protection', enabled),
   minimize: () => ipcRenderer.invoke('window:minimize'),
   close: () => ipcRenderer.invoke('window:close'),
+  resizeHud: (width, height, finalize = false) => ipcRenderer.invoke('window:resize-hud', width, height, finalize),
   scanScreen: (monitorIndex = -1, forceCardCheck = false, includeCardImage = false, skipHudOcr = false) =>
     ipcRenderer.invoke('scanner:scan-screen', monitorIndex, forceCardCheck, includeCardImage, skipHudOcr),
   startStream: (opts) => ipcRenderer.invoke('scanner:start-stream', opts),
