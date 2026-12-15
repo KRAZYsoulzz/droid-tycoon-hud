@@ -170,6 +170,7 @@ export function App() {
   const loggedFirstHudLockRef = useRef(false);
   const lastOcrDebugRef = useRef<LastOcrDebugSnapshot | null>(null);
   const lastCardFailNoticeAtRef = useRef(0);
+  const lastCloseCardAtRef = useRef(0);
 
   // Capture uncaught renderer errors & unhandled promise rejections into the diagnostic trace
   useEffect(() => {
@@ -560,7 +561,7 @@ export function App() {
       }
 
       // Always show the live Droid Info Panel toast while the card is open (even if already in base)
-      if (hasOwnerControls) {
+      if (hasOwnerControls && (isManual || Date.now() - lastCloseCardAtRef.current >= 450)) {
         setActiveCardToast({ droidId, variant });
       }
 
@@ -1344,6 +1345,7 @@ export function App() {
           ny: ev.ny,
         });
         if (ev.action === 'close_card' || ev.action === 'confirm_sell') {
+          lastCloseCardAtRef.current = Date.now();
           setActiveCardToast(null);
         }
         const { next, action } = onInputSignal(

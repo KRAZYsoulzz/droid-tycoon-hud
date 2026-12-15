@@ -515,6 +515,38 @@ export function isolateHudTextRgba(rgba: Uint8Array): Uint8Array {
   return out;
 }
 
+/**
+ * Auto-stretched purple-channel isolator for low-contrast SCOURGE / GALACTIC tier text
+ * sitting on hot-pink Mythic or bright-orange Legendary card headers.
+ */
+export function isolatePurpleTierRgba(rgba: Uint8Array): Uint8Array {
+  const pxCount = Math.floor(rgba.length / 4);
+  if (pxCount === 0) return new Uint8Array(0);
+  const scores = new Float32Array(pxCount);
+  let minS = Infinity;
+  let maxS = -Infinity;
+  for (let p = 0; p < pxCount; p++) {
+    const i = p * 4;
+    const val = rgba[i + 2] - 0.55 * rgba[i] - 0.45 * rgba[i + 1];
+    scores[p] = val;
+    if (val < minS) minS = val;
+    if (val > maxS) maxS = val;
+  }
+  const span = Math.max(1, maxS - minS);
+  const out = new Uint8Array(rgba.length);
+  for (let p = 0; p < pxCount; p++) {
+    const norm = (scores[p] - minS) / span;
+    const clamped = Math.max(0, Math.min(1, (norm - 0.45) / 0.55));
+    const v = Math.round(clamped * 255);
+    const i = p * 4;
+    out[i] = v;
+    out[i + 1] = v;
+    out[i + 2] = v;
+    out[i + 3] = 255;
+  }
+  return out;
+}
+
 export function mergeHudUpdates(
   primary: ParsedHudUpdate,
   fallback: ParsedHudUpdate

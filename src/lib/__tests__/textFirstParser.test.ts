@@ -8,6 +8,7 @@ import {
   getHudRebirthRequiredFrames,
   hudUpdateToRois,
   isolateHudTextRgba,
+  isolatePurpleTierRgba,
   mergeHudUpdates,
   parseHudCropFromTextBoxes,
   parseTextFirstFrame,
@@ -449,6 +450,17 @@ describe('Text-First PaddleOCR ONNX Parser & PS5 Controller Triggers', () => {
     expect(iso[4]).toBe(0);
     expect(iso[8]).toBeGreaterThanOrEqual(240);
     expect(iso[12]).toBeGreaterThanOrEqual(240);
+
+    // Purple-channel isolator pulls dark-purple SCOURGE text out of bright-pink Mythic / orange Legendary headers
+    const purpleSample = new Uint8Array([
+      250, 40, 140, 255, // hot-pink Mythic background -> low
+      250, 140, 20, 255, // bright-orange Legendary background -> low
+      110, 40, 220, 255, // purple SCOURGE text -> high (255)
+    ]);
+    const purpleIso = isolatePurpleTierRgba(purpleSample);
+    expect(purpleIso[0]).toBeLessThan(30);
+    expect(purpleIso[4]).toBeLessThan(30);
+    expect(purpleIso[8]).toBeGreaterThanOrEqual(240);
 
     const merged = mergeHudUpdates(
       {

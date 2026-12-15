@@ -2,7 +2,10 @@ use crate::capture::{list_monitors, resolve_monitor, MonitorInfo};
 use crate::storage::{append_diag_log, bounds_file, patch_bounds, read_json_file};
 use serde_json::{json, Value};
 use std::sync::Mutex;
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{
+    window::Color, AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl,
+    WebviewWindow, WebviewWindowBuilder,
+};
 
 #[cfg(windows)]
 use windows::Win32::Foundation::{COLORREF, HWND, RECT};
@@ -12,7 +15,7 @@ use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowLongW, GetWindowRect, SetLayeredWindowAttributes, SetWindowDisplayAffinity,
     SetWindowLongW, SetWindowPos, ShowWindow, GWL_EXSTYLE, HWND_NOTOPMOST, HWND_TOPMOST,
-    LWA_ALPHA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_SHOWNOACTIVATE,
+    LWA_ALPHA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE,
     WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
     WS_EX_TRANSPARENT,
 };
@@ -221,6 +224,21 @@ fn show_window_no_activate(win: &WebviewWindow) {
 #[cfg(not(windows))]
 fn show_window_no_activate(win: &WebviewWindow) {
     let _ = win.show();
+}
+
+#[cfg(windows)]
+fn hide_window_direct(win: &WebviewWindow) {
+    if let Some(hwnd) = get_hwnd(win) {
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_HIDE);
+        }
+    }
+    let _ = win.hide();
+}
+
+#[cfg(not(windows))]
+fn hide_window_direct(win: &WebviewWindow) {
+    let _ = win.hide();
 }
 
 fn find_monitor_for_point(x: i32, y: i32) -> MonitorInfo {
@@ -517,6 +535,7 @@ pub fn init_toast_window(app: &AppHandle, state: &Mutex<WindowManagerState>) -> 
         .shadow(false)
         .focused(false)
         .visible(false)
+        .background_color(Color(5, 11, 16, 255))
         .inner_size(360.0, 140.0)
         .build()
         .ok()?;
@@ -627,8 +646,8 @@ pub fn resize_card_toast(app: &AppHandle, state: &Mutex<WindowManagerState>, hei
 pub fn hide_card_toast(app: &AppHandle, state: &Mutex<WindowManagerState>) -> bool {
     state.lock().unwrap().pending_toast_payload = None;
     if let Some(win) = app.get_webview_window("toast") {
+        hide_window_direct(&win);
         let _ = win.emit("toast:data", json!({ "card": null, "flash": null }));
-        let _ = win.hide();
     }
     true
 }
