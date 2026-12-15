@@ -1317,6 +1317,8 @@ let paddleReqSeq = 1;
 const pendingPaddleMap = new Map();
 let paddleRestartAttempts = 0;
 let paddleRestartTimer = null;
+let paddleConsecutiveFailures = 0;
+let paddleRecycling = false;
 let paddleStatus = {
   ready: false,
   loading: false,
@@ -1324,6 +1326,33 @@ let paddleStatus = {
   initMs: 0,
   engine: 'paddle_onnx',
 };
+
+function recyclePaddleWorker(reason) {
+  if (isAppQuitting || paddleRecycling) return;
+  paddleRecycling = true;
+  paddleConsecutiveFailures = 0;
+  appendDiagLog('warn', 'worker', `Recycling PaddleOCR worker: ${reason}`);
+  const old = paddleWorker;
+  paddleWorker = null;
+  paddleStatus = { ...paddleStatus, ready: false, loading: true, error: null };
+  for (const entry of pendingPaddleMap.values()) {
+    entry.resolve({ ok: false, error: 'PaddleOCR worker recycling' });
+  }
+  pendingPaddleMap.clear();
+  if (old) {
+    try {
+      void old.terminate();
+    } catch {
+      // ignore
+    }
+  }
+  setTimeout(() => {
+    paddleRecycling = false;
+    if (!isAppQuitting && !paddleWorker) {
+      ensurePaddleWorker();
+    }
+  }, 150);
+}
 
 function ensurePaddleWorker() {
   if (paddleWorker) return paddleWorker;
@@ -1350,6 +1379,10 @@ function ensurePaddleWorker() {
 
   paddleWorker.on('message', (msg) => {
     if (!msg || typeof msg !== 'object') return;
+    if (msg.event === 'recycle') {
+      recyclePaddleWorker(`preventive recycle after ${msg.detectCount || 1200} scans`);
+      return;
+    }
     if (msg.event === 'ready') {
       if (msg.ok) {
         paddleRestartAttempts = 0;
@@ -1370,6 +1403,16 @@ function ensurePaddleWorker() {
         msg.modelsDir ? { modelsDir: msg.modelsDir } : undefined
       );
       return;
+    }
+    if (msg.ok) {
+      paddleConsecutiveFailures = 0;
+    } else if (msg.fatal) {
+      recyclePaddleWorker(`fatal error: ${msg.error || 'WASM crash'}`);
+    } else {
+      paddleConsecutiveFailures += 1;
+      if (paddleConsecutiveFailures >= 5) {
+        recyclePaddleWorker(`5 consecutive OCR failures (last: ${msg.error || 'unknown'})`);
+      }
     }
     if (typeof msg.id === 'number' && pendingPaddleMap.has(msg.id)) {
       const entry = pendingPaddleMap.get(msg.id);

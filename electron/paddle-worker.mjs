@@ -68,6 +68,15 @@ async function initPaddleOcr() {
 
 let sharpModule = null;
 let queue = Promise.resolve();
+let detectCount = 0;
+const RECYCLE_AFTER_SCANS = 1200;
+
+function isFatalOnnxError(msg) {
+  const clean = String(msg || '').trim();
+  if (!clean) return false;
+  if (/^\d{6,}$/.test(clean)) return true; // Emscripten / C++ exception pointer
+  return /memory access out of bounds|out of bounds|bad_alloc|cannot allocate|aborted\(|unreachable|wasm/i.test(clean);
+}
 
 parentPort?.on('message', (msg) => {
   if (!msg || typeof msg !== 'object') return;
@@ -100,6 +109,7 @@ parentPort?.on('message', (msg) => {
           return;
         }
         const res = await ocrInstance.detect({ data: data.subarray(0, w * h * 4), width: w, height: h });
+        detectCount += 1;
         parentPort?.postMessage({
           id,
           ok: true,
@@ -109,6 +119,9 @@ parentPort?.on('message', (msg) => {
           resizedImageHeight: res?.resizedImageHeight || h,
           engine: 'paddle_onnx',
         });
+        if (detectCount >= RECYCLE_AFTER_SCANS) {
+          parentPort?.postMessage({ event: 'recycle', detectCount });
+        }
         return;
       }
 
@@ -137,12 +150,18 @@ parentPort?.on('message', (msg) => {
 
       parentPort?.postMessage({ id, ok: false, error: `Unknown command: ${cmd}` });
     } catch (err) {
+      const errMsg = err?.message || String(err);
+      const fatal = isFatalOnnxError(errMsg);
       parentPort?.postMessage({
         id,
         ok: false,
         elapsedMs: Math.round(performance.now() - t0),
-        error: err?.message || String(err),
+        error: errMsg,
+        ...(fatal ? { fatal: true } : {}),
       });
+      if (fatal) {
+        setTimeout(() => process.exit(1), 10);
+      }
     }
   });
 });
