@@ -2,7 +2,7 @@ use serde::Serialize;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
 #[cfg(windows)]
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
@@ -41,6 +41,10 @@ fn emit_raw_input(kind: &'static str, x: i32, y: i32) {
         return;
     }
     if let Some(app) = HOOK_APP.get() {
+        let delay_ms = if kind == "key_esc" { 80 } else { 130 };
+        if let Some(st) = app.try_state::<crate::AppState>() {
+            st.watcher.notify_input_activity(delay_ms);
+        }
         let payload = RawInputEventPayload {
             push: true,
             event: "raw_input",

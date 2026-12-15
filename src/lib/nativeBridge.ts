@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
+import { resolveRawInputToAction } from './frameDetector';
 import {
   hudUpdateToRois,
   mergeHudUpdates,
@@ -9,7 +10,12 @@ import {
   type OcrTextBox,
 } from './textFirstParser';
 import type { ParsedHudUpdate } from './ocrParser';
-import type { CardToastPayload, DroidHudBridge, ScannerPushEvent } from '../types/global';
+import type {
+  CardToastPayload,
+  DroidHudBridge,
+  RawInputEvent,
+  ScannerPushEvent,
+} from '../types/global';
 
 interface NativeBoxesEvent {
   kind: 'center' | 'hud' | 'hud_glare';
@@ -56,6 +62,44 @@ export function installTauriBridgeIfPresent(): void {
 
   let lastHudPass1: { hash: string; hud: ParsedHudUpdate } | null = null;
   let lastCenterKind = 'hud';
+  let prevCenterKind = 'hud';
+  let lastCardSeenAtMs = 0;
+  let lastClickSellAtMs = 0;
+  let activeMonitorBounds = {
+    x: 0,
+    y: 0,
+    w: typeof window !== 'undefined' ? window.screen.width || 1920 : 1920,
+    h: typeof window !== 'undefined' ? window.screen.height || 1080 : 1080,
+  };
+  let cachedMonitors: Array<{
+    index: number;
+    primary?: boolean;
+    bounds?: { x: number; y: number; width: number; height: number };
+  }> = [];
+
+  const syncMonitorBounds = (monitorIndex: number) => {
+    const mon =
+      monitorIndex >= 0 && monitorIndex < cachedMonitors.length
+        ? cachedMonitors[monitorIndex]
+        : cachedMonitors.find((m) => m.primary) ?? cachedMonitors[0];
+    if (mon?.bounds) {
+      activeMonitorBounds = {
+        x: mon.bounds.x,
+        y: mon.bounds.y,
+        w: mon.bounds.width,
+        h: mon.bounds.height,
+      };
+    }
+  };
+
+  void invoke<typeof cachedMonitors>('scanner_monitors')
+    .then((mons) => {
+      if (Array.isArray(mons)) {
+        cachedMonitors = mons;
+        syncMonitorBounds(-1);
+      }
+    })
+    .catch(() => {});
 
   const bridge: DroidHudBridge = {
     isElectron: true, // Signals desktop overlay shell capabilities to React UI
@@ -71,11 +115,13 @@ export function installTauriBridgeIfPresent(): void {
     minimize: () => invoke('window_minimize'),
     close: () => invoke('window_close'),
     scanScreen: (monitorIndex = -1) => invoke('scanner_scan_screen', { monitorIndex }),
-    startStream: (opts) =>
-      invoke('scanner_start_stream', {
+    startStream: (opts) => {
+      syncMonitorBounds(opts?.monitorIndex ?? -1);
+      return invoke('scanner_start_stream', {
         monitorIndex: opts?.monitorIndex ?? -1,
         inputTriggers: opts?.inputTriggers !== false,
-      }),
+      });
+    },
     stopStream: () => invoke('scanner_stop_stream'),
     getPaddleStatus: () => invoke('scanner_paddle_status'),
     ocrPaddleRaw: (payload) => {
@@ -118,7 +164,42 @@ export function installTauriBridgeIfPresent(): void {
       let disposed = false;
 
       void listen<ScannerPushEvent>('scanner:event', (ev) => {
-        if (!disposed) cb(ev.payload);
+        if (disposed) return;
+        const payload = ev.payload;
+        if (payload.event === 'raw_input') {
+          const raw = payload as RawInputEvent;
+          const resolved = resolveRawInputToAction(raw, {
+            screenKind: lastCenterKind,
+            prevScreenKind: prevCenterKind,
+            lastCardSeenAtMs,
+            lastClickSellAtMs,
+            cardRect: { x0: 0.14, y0: 0.10, x1: 0.86, y1: 0.92 },
+            sellBtnRect: { x0: 0.52, y0: 0.64, x1: 0.84, y1: 0.74 },
+            closeBtnRect: { x0: 0.54, y0: 0.76, x1: 0.82, y1: 0.86 },
+            sellConfirmRect: { x0: 0.44, y0: 0.56, x1: 0.76, y1: 0.82 },
+            sellCloseRect: { x0: 0.16, y0: 0.56, x1: 0.46, y1: 0.82 },
+            monitorBounds: activeMonitorBounds,
+          });
+          if (resolved) {
+            if (resolved.action === 'click_sell') {
+              lastClickSellAtMs = raw.ts || Date.now();
+            } else if (resolved.action === 'confirm_sell' || resolved.action === 'cancel_sell') {
+              lastClickSellAtMs = 0;
+            }
+            cb({
+              push: true,
+              event: 'input_signal',
+              action: resolved.action,
+              source: resolved.source,
+              nx: resolved.nx,
+              ny: resolved.ny,
+              screenKind: lastCenterKind,
+              ts: raw.ts || Date.now(),
+            });
+          }
+          return;
+        }
+        cb(payload);
       }).then((u) => {
         if (disposed) u();
         else unsubs.push(u);
@@ -134,6 +215,9 @@ export function installTauriBridgeIfPresent(): void {
             monitorLabel: msg.monitorLabel,
           });
           const nextKind = parsed.screenKind || 'hud';
+          if (nextKind === 'droid_card') {
+            lastCardSeenAtMs = Date.now();
+          }
           if (nextKind !== lastCenterKind || nextKind === 'droid_card') {
             cb({
               push: true,
@@ -146,7 +230,10 @@ export function installTauriBridgeIfPresent(): void {
               usedTemplate: false,
               ts: Date.now(),
             });
-            lastCenterKind = nextKind;
+            if (nextKind !== lastCenterKind) {
+              prevCenterKind = lastCenterKind;
+              lastCenterKind = nextKind;
+            }
           }
           if (nextKind !== 'hud' || msg.isManual) {
             cb({

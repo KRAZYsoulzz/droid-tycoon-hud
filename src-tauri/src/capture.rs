@@ -135,21 +135,27 @@ pub fn get_modal_safe_rect(w: i32, h: i32) -> SafeRect {
     SafeRect { x: 0, y: 0, w, h }
 }
 
-/// Fast native Win32 GDI BitBlt capture returning top-down RGBA bytes (4 bytes/pixel).
+/// Fast native Win32 GDI BitBlt capture writing top-down RGBA bytes into a reusable buffer.
 #[cfg(windows)]
-pub fn capture_rect_rgba(x: i32, y: i32, width: i32, height: i32) -> Option<Vec<u8>> {
+pub fn capture_rect_rgba_into(
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    rgba: &mut Vec<u8>,
+) -> bool {
     if width <= 0 || height <= 0 {
-        return None;
+        return false;
     }
     unsafe {
         let screen_dc = GetDC(None);
         if screen_dc.is_invalid() {
-            return None;
+            return false;
         }
         let mem_dc = CreateCompatibleDC(screen_dc);
         if mem_dc.is_invalid() {
             let _ = ReleaseDC(None, screen_dc);
-            return None;
+            return false;
         }
         let bmi = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
@@ -169,15 +175,15 @@ pub fn capture_rect_rgba(x: i32, y: i32, width: i32, height: i32) -> Option<Vec<
             _ => {
                 let _ = DeleteDC(mem_dc);
                 let _ = ReleaseDC(None, screen_dc);
-                return None;
+                return false;
             }
         };
         let old = SelectObject(mem_dc, hbm);
         let blt_ok = BitBlt(mem_dc, 0, 0, width, height, screen_dc, x, y, SRCCOPY).is_ok();
         let byte_len = (width as usize) * (height as usize) * 4;
-        let out = if blt_ok {
+        if blt_ok {
             let src = std::slice::from_raw_parts(bits as *const u8, byte_len);
-            let mut rgba = vec![0u8; byte_len];
+            rgba.resize(byte_len, 0);
             // Convert BGRA -> RGBA in a tight linear loop
             for (s, d) in src.chunks_exact(4).zip(rgba.chunks_exact_mut(4)) {
                 d[0] = s[2];
@@ -185,21 +191,34 @@ pub fn capture_rect_rgba(x: i32, y: i32, width: i32, height: i32) -> Option<Vec<
                 d[2] = s[0];
                 d[3] = 255;
             }
-            Some(rgba)
-        } else {
-            None
-        };
+        }
         let _ = SelectObject(mem_dc, old);
         let _ = DeleteObject(hbm);
         let _ = DeleteDC(mem_dc);
         let _ = ReleaseDC(None, screen_dc);
-        out
+        blt_ok
     }
 }
 
 #[cfg(not(windows))]
-pub fn capture_rect_rgba(_x: i32, _y: i32, _width: i32, _height: i32) -> Option<Vec<u8>> {
-    None
+pub fn capture_rect_rgba_into(
+    _x: i32,
+    _y: i32,
+    _width: i32,
+    _height: i32,
+    _rgba: &mut Vec<u8>,
+) -> bool {
+    false
+}
+
+/// Fast native Win32 GDI BitBlt capture returning top-down RGBA bytes (4 bytes/pixel).
+pub fn capture_rect_rgba(x: i32, y: i32, width: i32, height: i32) -> Option<Vec<u8>> {
+    let mut buf = Vec::new();
+    if capture_rect_rgba_into(x, y, width, height, &mut buf) {
+        Some(buf)
+    } else {
+        None
+    }
 }
 
 /// Fast pure-Rust bilinear RGBA resize (used for both 384x216 probe downsampling and PaddleOCR crops).

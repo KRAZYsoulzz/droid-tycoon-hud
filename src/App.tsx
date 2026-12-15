@@ -143,7 +143,7 @@ export function App() {
   const recentCardVariantRef = useRef<{ droidId: string; variant: VariantId; ts: number } | null>(null);
   const lastRebirthKeyRef = useRef<string | null>(null);
   const lastSuperKeyRef = useRef<string | null>(null);
-  const pendingHudRbRef = useRef<{ value: number; count: number } | null>(null);
+  const pendingHudRbRef = useRef<{ value: number; count: number; ts: number; lastHash?: string } | null>(null);
   const pendingModalRbRef = useRef<{ value: number; count: number } | null>(null);
   const rbPeakCreditsRef = useRef<{ rb: number; peak: number } | null>(null);
   const pendingCurrencyRef = useRef<
@@ -912,12 +912,16 @@ export function App() {
             rbPeakCreditsRef.current.peak = liveCreditsVal;
           }
         }
-        if (typeof parsed.hud.rebirthLevel !== 'number') {
+        const nowRbTs = Date.now();
+        if (pendingHudRbRef.current && nowRbTs - pendingHudRbRef.current.ts > 15_000) {
           pendingHudRbRef.current = null;
+        }
+        if (typeof parsed.hud.rebirthLevel !== 'number') {
+          // Keep pendingHudRbRef across brief HUD OCR misses / Pass-1 before Pass-2 glare merge
         } else {
           const detectedRb = parsed.hud.rebirthLevel;
           if (isManual) {
-            pendingHudRbRef.current = { value: detectedRb, count: 1 };
+            pendingHudRbRef.current = { value: detectedRb, count: 1, ts: nowRbTs };
             if (detectedRb !== state.currentRebirth) {
               rbPeakCreditsRef.current =
                 liveCreditsVal !== null ? { rb: detectedRb, peak: liveCreditsVal } : null;
@@ -943,7 +947,11 @@ export function App() {
             if (requiredFrames === null) {
               pendingHudRbRef.current = null;
             } else if (pendingHudRbRef.current?.value === detectedRb) {
-              pendingHudRbRef.current.count += 1;
+              if (!res.frameHash || pendingHudRbRef.current.lastHash !== res.frameHash) {
+                pendingHudRbRef.current.count += 1;
+                pendingHudRbRef.current.lastHash = res.frameHash;
+              }
+              pendingHudRbRef.current.ts = nowRbTs;
               if (pendingHudRbRef.current.count >= requiredFrames) {
                 pendingHudRbRef.current = null;
                 rbPeakCreditsRef.current =
@@ -955,7 +963,12 @@ export function App() {
                 });
               }
             } else {
-              pendingHudRbRef.current = { value: detectedRb, count: 1 };
+              pendingHudRbRef.current = {
+                value: detectedRb,
+                count: 1,
+                ts: nowRbTs,
+                lastHash: res.frameHash,
+              };
             }
           }
         }
@@ -1330,6 +1343,9 @@ export function App() {
           nx: ev.nx,
           ny: ev.ny,
         });
+        if (ev.action === 'close_card' || ev.action === 'confirm_sell') {
+          setActiveCardToast(null);
+        }
         const { next, action } = onInputSignal(
           sellMachineRef.current,
           { action: ev.action, source: ev.source, screenKind: ev.screenKind },

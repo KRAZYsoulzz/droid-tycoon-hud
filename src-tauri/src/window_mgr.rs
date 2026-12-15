@@ -542,6 +542,11 @@ pub fn init_toast_window(app: &AppHandle, state: &Mutex<WindowManagerState>) -> 
 }
 
 pub fn show_card_toast(app: &AppHandle, state: &Mutex<WindowManagerState>, payload: Value, monitor_index: i32) -> bool {
+    let has_card = payload.get("card").map(|v| !v.is_null()).unwrap_or(false);
+    let has_flash = payload.get("flash").map(|v| !v.is_null()).unwrap_or(false);
+    if !has_card && !has_flash {
+        return hide_card_toast(app, state);
+    }
     let (h, ready) = {
         let mut st = state.lock().unwrap();
         st.pending_toast_payload = Some(payload.clone());
@@ -622,6 +627,7 @@ pub fn resize_card_toast(app: &AppHandle, state: &Mutex<WindowManagerState>, hei
 pub fn hide_card_toast(app: &AppHandle, state: &Mutex<WindowManagerState>) -> bool {
     state.lock().unwrap().pending_toast_payload = None;
     if let Some(win) = app.get_webview_window("toast") {
+        let _ = win.emit("toast:data", json!({ "card": null, "flash": null }));
         let _ = win.hide();
     }
     true

@@ -27,9 +27,9 @@ use window_mgr::{
     WindowManagerState,
 };
 
-struct AppState {
-    win_mgr: Mutex<WindowManagerState>,
-    watcher: WatcherController,
+pub struct AppState {
+    pub win_mgr: Mutex<WindowManagerState>,
+    pub watcher: WatcherController,
 }
 
 fn resolve_models_dir(app: &AppHandle) -> PathBuf {
@@ -129,13 +129,13 @@ fn window_close(app: AppHandle, app_state: State<'_, AppState>) {
 }
 
 #[tauri::command]
-async fn toast_show(
+fn toast_show(
     app: AppHandle,
     app_state: State<'_, AppState>,
     payload: Value,
     monitor_index: i32,
-) -> Result<bool, String> {
-    Ok(show_card_toast(&app, &app_state.win_mgr, payload, monitor_index))
+) -> bool {
+    show_card_toast(&app, &app_state.win_mgr, payload, monitor_index)
 }
 
 #[tauri::command]
@@ -167,7 +167,8 @@ fn scanner_monitors() -> Vec<Value> {
                 "index": m.index,
                 "id": m.id,
                 "label": m.label,
-                "primary": m.primary
+                "primary": m.primary,
+                "bounds": { "x": m.x, "y": m.y, "width": m.width, "height": m.height }
             })
         })
         .collect()
