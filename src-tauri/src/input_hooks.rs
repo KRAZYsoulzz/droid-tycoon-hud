@@ -1,0 +1,142 @@
+use serde::Serialize;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::OnceLock;
+use std::time::{SystemTime, UNIX_EPOCH};
+use tauri::{AppHandle, Emitter};
+
+#[cfg(windows)]
+use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+#[cfg(windows)]
+use windows::Win32::UI::WindowsAndMessaging::{
+    CallNextHookEx, DispatchMessageW, GetMessageW, PostThreadMessageW, SetWindowsHookExW,
+    TranslateMessage, UnhookWindowsHookEx, HHOOK, KBDLLHOOKSTRUCT, MSG, MSLLHOOKSTRUCT,
+    WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_LBUTTONDOWN, WM_QUIT,
+};
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RawInputEventPayload {
+    pub push: bool,
+    pub event: &'static str,
+    pub kind: &'static str,
+    pub x: i32,
+    pub y: i32,
+    pub ts: u64,
+}
+
+static HOOK_APP: OnceLock<AppHandle> = OnceLock::new();
+static HOOK_RUNNING: AtomicBool = AtomicBool::new(false);
+static HOOK_THREAD_ID: AtomicU32 = AtomicU32::new(0);
+static LAST_MOUSE_X: AtomicU32 = AtomicU32::new(0);
+static LAST_MOUSE_Y: AtomicU32 = AtomicU32::new(0);
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn emit_raw_input(kind: &'static str, x: i32, y: i32) {
+    if !HOOK_RUNNING.load(Ordering::Relaxed) {
+        return;
+    }
+    if let Some(app) = HOOK_APP.get() {
+        let payload = RawInputEventPayload {
+            push: true,
+            event: "raw_input",
+            kind,
+            x,
+            y,
+            ts: now_ms(),
+        };
+        let _ = app.emit("scanner:event", payload);
+    }
+}
+
+#[cfg(windows)]
+unsafe extern "system" fn mouse_hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if code >= 0 && wparam.0 as u32 == WM_LBUTTONDOWN {
+        let info = &*(lparam.0 as *const MSLLHOOKSTRUCT);
+        let x = info.pt.x;
+        let y = info.pt.y;
+        LAST_MOUSE_X.store(x as u32, Ordering::Relaxed);
+        LAST_MOUSE_Y.store(y as u32, Ordering::Relaxed);
+        emit_raw_input("lbutton_down", x, y);
+    }
+    CallNextHookEx(HHOOK::default(), code, wparam, lparam)
+}
+
+#[cfg(windows)]
+unsafe extern "system" fn keyboard_hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if code >= 0 && wparam.0 as u32 == WM_KEYDOWN {
+        let info = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
+        let kind = match info.vkCode {
+            0x45 => Some("key_e"),      // E
+            0x46 => Some("key_f"),      // F
+            0x0D => Some("key_enter"),  // Enter
+            0x20 => Some("key_space"),  // Space
+            0x1B => Some("key_esc"),    // Esc
+            _ => None,
+        };
+        if let Some(k) = kind {
+            let x = LAST_MOUSE_X.load(Ordering::Relaxed) as i32;
+            let y = LAST_MOUSE_Y.load(Ordering::Relaxed) as i32;
+            emit_raw_input(k, x, y);
+        }
+    }
+    CallNextHookEx(HHOOK::default(), code, wparam, lparam)
+}
+
+pub fn start_input_hooks(app: AppHandle) -> bool {
+    let _ = HOOK_APP.set(app);
+    if HOOK_RUNNING.swap(true, Ordering::SeqCst) {
+        return true;
+    }
+
+    #[cfg(windows)]
+    {
+        std::thread::Builder::new()
+            .name("win32-input-hooks".into())
+            .spawn(|| unsafe {
+                let tid = windows::Win32::System::Threading::GetCurrentThreadId();
+                HOOK_THREAD_ID.store(tid, Ordering::SeqCst);
+
+                let m_hook = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_hook_proc), None, 0);
+                let k_hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook_proc), None, 0);
+
+                let mut msg = MSG::default();
+                while HOOK_RUNNING.load(Ordering::Relaxed) && GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                    let _ = TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+
+                if let Ok(h) = m_hook {
+                    let _ = UnhookWindowsHookEx(h);
+                }
+                if let Ok(h) = k_hook {
+                    let _ = UnhookWindowsHookEx(h);
+                }
+                HOOK_THREAD_ID.store(0, Ordering::SeqCst);
+            })
+            .ok();
+        true
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+pub fn stop_input_hooks() -> bool {
+    HOOK_RUNNING.store(false, Ordering::SeqCst);
+    #[cfg(windows)]
+    {
+        let tid = HOOK_THREAD_ID.load(Ordering::SeqCst);
+        if tid != 0 {
+            unsafe {
+                let _ = PostThreadMessageW(tid, WM_QUIT, WPARAM(0), LPARAM(0));
+            }
+        }
+    }
+    true
+}

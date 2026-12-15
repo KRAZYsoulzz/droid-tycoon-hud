@@ -1,0 +1,471 @@
+pub mod capture;
+pub mod input_hooks;
+pub mod ocr;
+pub mod storage;
+pub mod watcher;
+pub mod window_mgr;
+
+use base64::Engine as _;
+use capture::{list_monitors, resolve_monitor};
+use ocr::{detect_file, detect_rgba, get_status, init_engine, OcrDetectResult, PaddleEngineStatus};
+use serde_json::{json, Value};
+use std::path::PathBuf;
+use std::sync::Mutex;
+use storage::{
+    append_diag_log, diag_log_file, export_bug_report, logs_dir, read_json_file, state_file,
+    templates_file, write_json_atomic,
+};
+use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut, ShortcutState};
+use tauri_plugin_opener::OpenerExt;
+use watcher::WatcherController;
+use window_mgr::{
+    apply_rounded_corners, hide_card_toast, init_main_window, resize_card_toast, resize_hud,
+    set_mode, set_window_capture_protection, set_window_click_through, set_window_opacity,
+    set_window_topmost, show_card_toast, WindowManagerState,
+};
+
+struct AppState {
+    win_mgr: Mutex<WindowManagerState>,
+    watcher: WatcherController,
+}
+
+fn resolve_models_dir(app: &AppHandle) -> PathBuf {
+    if let Ok(res_dir) = app.path().resource_dir() {
+        let bundled = res_dir.join("resources").join("models");
+        if bundled.join("ch_PP-OCRv4_det_infer.onnx").exists() {
+            return bundled;
+        }
+        let flat = res_dir.join("models");
+        if flat.join("ch_PP-OCRv4_det_infer.onnx").exists() {
+            return flat;
+        }
+    }
+    // Dev fallback relative to cargo manifest or cwd
+    let dev_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("resources")
+        .join("models");
+    if dev_path.join("ch_PP-OCRv4_det_infer.onnx").exists() {
+        return dev_path;
+    }
+    PathBuf::from("src-tauri/resources/models")
+}
+
+#[tauri::command]
+fn state_load() -> Option<Value> {
+    read_json_file(&state_file())
+}
+
+#[tauri::command]
+fn state_save(state: Value) -> bool {
+    write_json_atomic(&state_file(), &state)
+}
+
+#[tauri::command]
+fn window_set_mode(app: AppHandle, app_state: State<'_, AppState>, mode: String) {
+    set_mode(&app, &app_state.win_mgr, &mode);
+}
+
+#[tauri::command]
+fn window_resize_hud(
+    app: AppHandle,
+    app_state: State<'_, AppState>,
+    width: f64,
+    height: f64,
+    finalize: bool,
+) -> bool {
+    resize_hud(&app, &app_state.win_mgr, width, height, finalize)
+}
+
+#[tauri::command]
+fn window_set_click_through(app: AppHandle, app_state: State<'_, AppState>, enabled: bool) -> bool {
+    let mut st = app_state.win_mgr.lock().unwrap();
+    st.click_through = enabled;
+    drop(st);
+    if let Some(win) = app.get_webview_window("main") {
+        set_window_click_through(&win, enabled);
+    }
+    let _ = app.emit("hud:click-through-changed", enabled);
+    enabled
+}
+
+#[tauri::command]
+fn window_set_always_on_top(app: AppHandle, enabled: bool) {
+    if let Some(win) = app.get_webview_window("main") {
+        set_window_topmost(&win, enabled);
+    }
+}
+
+#[tauri::command]
+fn window_set_opacity(app: AppHandle, opacity: f64) -> f64 {
+    if let Some(win) = app.get_webview_window("main") {
+        return set_window_opacity(&win, opacity);
+    }
+    opacity.clamp(0.35, 1.0)
+}
+
+#[tauri::command]
+fn window_set_capture_protection(app: AppHandle, enabled: bool) -> bool {
+    if let Some(win) = app.get_webview_window("main") {
+        return set_window_capture_protection(&win, enabled);
+    }
+    false
+}
+
+#[tauri::command]
+fn window_minimize(app: AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.minimize();
+    }
+}
+
+#[tauri::command]
+fn window_close(app: AppHandle, app_state: State<'_, AppState>) {
+    app_state.watcher.stop();
+    input_hooks::stop_input_hooks();
+    app.exit(0);
+}
+
+#[tauri::command]
+fn toast_show(
+    app: AppHandle,
+    app_state: State<'_, AppState>,
+    payload: Value,
+    monitor_index: i32,
+) -> bool {
+    show_card_toast(&app, &app_state.win_mgr, payload, monitor_index)
+}
+
+#[tauri::command]
+fn toast_resize(
+    app: AppHandle,
+    app_state: State<'_, AppState>,
+    height: f64,
+    monitor_index: i32,
+) -> i32 {
+    resize_card_toast(&app, &app_state.win_mgr, height, monitor_index)
+}
+
+#[tauri::command]
+fn toast_hide(app: AppHandle, app_state: State<'_, AppState>) -> bool {
+    hide_card_toast(&app, &app_state.win_mgr)
+}
+
+#[tauri::command]
+fn scanner_monitors() -> Vec<Value> {
+    list_monitors()
+        .into_iter()
+        .map(|m| {
+            json!({
+                "index": m.index,
+                "id": m.id,
+                "label": m.label,
+                "primary": m.primary
+            })
+        })
+        .collect()
+}
+
+#[tauri::command]
+fn scanner_start_stream(
+    app: AppHandle,
+    app_state: State<'_, AppState>,
+    monitor_index: i32,
+    input_triggers: bool,
+) -> Value {
+    let mon = resolve_monitor(monitor_index);
+    if input_triggers {
+        input_hooks::start_input_hooks(app.clone());
+    }
+    app_state.watcher.start(app, monitor_index);
+    json!({
+        "ok": true,
+        "streaming": true,
+        "monitorLabel": mon.label,
+        "resKey": format!("{}x{}", mon.width, mon.height),
+        "calibration": {}
+    })
+}
+
+#[tauri::command]
+fn scanner_stop_stream(app_state: State<'_, AppState>) -> Value {
+    app_state.watcher.stop();
+    input_hooks::stop_input_hooks();
+    json!({ "ok": true })
+}
+
+#[tauri::command]
+fn scanner_scan_screen(app_state: State<'_, AppState>, monitor_index: i32) -> Value {
+    let mon = resolve_monitor(monitor_index);
+    app_state.watcher.trigger_manual_scan(monitor_index);
+    json!({
+        "ok": true,
+        "monitorLabel": mon.label,
+        "elapsedMs": 0,
+        "screenKind": "hud",
+        "rois": {}
+    })
+}
+
+#[tauri::command]
+fn scanner_retry_card_deep(app_state: State<'_, AppState>) -> Value {
+    app_state.watcher.trigger_deep_retry();
+    json!({ "ok": true })
+}
+
+#[tauri::command]
+fn scanner_start_input_hooks(app: AppHandle) -> Value {
+    let ok = input_hooks::start_input_hooks(app);
+    json!({ "ok": ok, "hooks": ok })
+}
+
+#[tauri::command]
+fn scanner_stop_input_hooks() -> Value {
+    let ok = input_hooks::stop_input_hooks();
+    json!({ "ok": ok, "hooks": false })
+}
+
+#[tauri::command]
+fn scanner_paddle_status() -> PaddleEngineStatus {
+    get_status()
+}
+
+#[tauri::command]
+fn scanner_ocr_paddle_raw(rgba_base64: String, width: usize, height: usize) -> OcrDetectResult {
+    match base64::engine::general_purpose::STANDARD.decode(&rgba_base64) {
+        Ok(bytes) => detect_rgba(&bytes, width, height),
+        Err(e) => OcrDetectResult {
+            ok: false,
+            elapsed_ms: 0,
+            texts: vec![],
+            resized_image_width: width,
+            resized_image_height: height,
+            engine: "rust_ort_paddle".into(),
+            error: Some(format!("Invalid base64 RGBA: {e}")),
+        },
+    }
+}
+
+#[tauri::command]
+fn scanner_ocr_paddle_file(file_path: String, max_width: usize) -> OcrDetectResult {
+    detect_file(&file_path, max_width)
+}
+
+#[tauri::command]
+async fn scanner_pick_file(app: AppHandle) -> Option<String> {
+    let picked = app
+        .dialog()
+        .file()
+        .add_filter("Images", &["png", "jpg", "jpeg", "bmp", "webp"])
+        .blocking_pick_file();
+    picked.map(|p| p.to_string())
+}
+
+#[tauri::command]
+fn scanner_get_calibration() -> Value {
+    read_json_file(&templates_file()).unwrap_or_else(|| json!({}))
+}
+
+#[tauri::command]
+fn scanner_reset_calibration() -> Value {
+    let _ = write_json_atomic(&templates_file(), &json!({}));
+    json!({ "ok": true, "calibration": {} })
+}
+
+#[tauri::command]
+fn diag_log(entry: Value) -> bool {
+    let level = entry.get("level").and_then(|v| v.as_str()).unwrap_or("info");
+    let cat = entry
+        .get("category")
+        .and_then(|v| v.as_str())
+        .unwrap_or("runtime");
+    let msg = entry.get("message").and_then(|v| v.as_str()).unwrap_or("");
+    let data = entry.get("data");
+    append_diag_log(level, cat, msg, data);
+    true
+}
+
+#[tauri::command]
+fn diag_get_info(app: AppHandle) -> Value {
+    let displays: Vec<Value> = list_monitors()
+        .into_iter()
+        .map(|m| {
+            json!({
+                "id": m.id,
+                "bounds": { "x": m.x, "y": m.y, "width": m.width, "height": m.height },
+                "scaleFactor": 1.0,
+                "primary": m.primary
+            })
+        })
+        .collect();
+    json!({
+        "version": app.package_info().version.to_string(),
+        "platform": format!("win32 (Rust/Tauri v2)"),
+        "isElectron": false,
+        "displays": displays,
+        "logPath": diag_log_file().to_string_lossy().to_string()
+    })
+}
+
+#[tauri::command]
+fn diag_export_bundle(app: AppHandle, bundle: Value) -> Value {
+    match export_bug_report(&bundle) {
+        Ok((file_path, dir_path)) => {
+            let _ = app.opener().open_path(&dir_path, None::<&str>);
+            json!({ "ok": true, "filePath": file_path, "dirPath": dir_path })
+        }
+        Err(err) => json!({ "ok": false, "error": err }),
+    }
+}
+
+#[tauri::command]
+fn diag_open_logs_folder(app: AppHandle) -> Value {
+    let dir = logs_dir().to_string_lossy().to_string();
+    let ok = app.opener().open_path(&dir, None::<&str>).is_ok();
+    json!({ "ok": ok, "dirPath": dir })
+}
+
+#[tauri::command]
+fn app_open_external(app: AppHandle, url: String) -> Value {
+    let allowed = url.starts_with("https://") || url.starts_with("http://") || url.starts_with("mailto:");
+    if !allowed {
+        return json!({ "ok": false, "error": "Unsupported protocol" });
+    }
+    match app.opener().open_url(&url, None::<&str>) {
+        Ok(_) => json!({ "ok": true }),
+        Err(e) => json!({ "ok": false, "error": e.to_string() }),
+    }
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.unminimize();
+                let _ = win.show();
+                let _ = win.set_focus();
+            }
+        }))
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, shortcut, event| {
+                    if event.state != ShortcutState::Pressed {
+                        return;
+                    }
+                    let f8 = Shortcut::new(None, Code::F8);
+                    let f9 = Shortcut::new(None, Code::F9);
+                    let f10 = Shortcut::new(None, Code::F10);
+                    if shortcut == &f8 {
+                        let st_handle = app.state::<AppState>();
+                        let next = {
+                            let mut st = st_handle.win_mgr.lock().unwrap();
+                            st.click_through = !st.click_through;
+                            st.click_through
+                        };
+                        if let Some(win) = app.get_webview_window("main") {
+                            set_window_click_through(&win, next);
+                        }
+                        let _ = app.emit("hud:click-through-changed", next);
+                    } else if shortcut == &f9 {
+                        let _ = app.emit("hud:trigger-scan", ());
+                    } else if shortcut == &f10 {
+                        let _ = app.emit("hud:toggle-mode", ());
+                    }
+                })
+                .build(),
+        )
+        .manage(AppState {
+            win_mgr: Mutex::new(WindowManagerState::default()),
+            watcher: WatcherController::default(),
+        })
+        .setup(|app| {
+            let handle = app.handle().clone();
+
+            if let Some(main_win) = app.get_webview_window("main") {
+                init_main_window(&main_win);
+                let win_for_ev = main_win.clone();
+                main_win.on_window_event(move |ev| match ev {
+                    tauri::WindowEvent::Moved(pos) => {
+                        let scale = win_for_ev.scale_factor().unwrap_or(1.0);
+                        storage::patch_bounds(json!({
+                            "x": (pos.x as f64 / scale).round() as i32,
+                            "y": (pos.y as f64 / scale).round() as i32
+                        }));
+                    }
+                    tauri::WindowEvent::Resized(_) => {
+                        apply_rounded_corners(&win_for_ev, false, 18);
+                    }
+                    _ => {}
+                });
+            }
+
+            // Register global hotkeys F8 (Click-Through), F9 (Scan Now), F10 (Mode Cycle)
+            let gs = app.global_shortcut();
+            let _ = gs.register(Shortcut::new(None, Code::F8));
+            let _ = gs.register(Shortcut::new(None, Code::F9));
+            let _ = gs.register(Shortcut::new(None, Code::F10));
+
+            // Warm up native Rust PaddleOCR PP-OCRv4 ONNX engine on a background thread
+            let models_dir = resolve_models_dir(&handle);
+            std::thread::Builder::new()
+                .name("rust-paddle-init".into())
+                .spawn(move || {
+                    match init_engine(&models_dir) {
+                        Ok(ms) => append_diag_log(
+                            "info",
+                            "worker",
+                            &format!("Native Rust PaddleOCR ONNX ready in {ms}ms"),
+                            Some(&json!({ "modelsDir": models_dir.to_string_lossy() })),
+                        ),
+                        Err(e) => append_diag_log(
+                            "error",
+                            "worker",
+                            "Native Rust PaddleOCR init failed",
+                            Some(&json!({ "error": e })),
+                        ),
+                    }
+                })
+                .ok();
+
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            state_load,
+            state_save,
+            window_set_mode,
+            window_resize_hud,
+            window_set_click_through,
+            window_set_always_on_top,
+            window_set_opacity,
+            window_set_capture_protection,
+            window_minimize,
+            window_close,
+            toast_show,
+            toast_resize,
+            toast_hide,
+            scanner_monitors,
+            scanner_start_stream,
+            scanner_stop_stream,
+            scanner_scan_screen,
+            scanner_retry_card_deep,
+            scanner_start_input_hooks,
+            scanner_stop_input_hooks,
+            scanner_paddle_status,
+            scanner_ocr_paddle_raw,
+            scanner_ocr_paddle_file,
+            scanner_pick_file,
+            scanner_get_calibration,
+            scanner_reset_calibration,
+            diag_log,
+            diag_get_info,
+            diag_export_bundle,
+            diag_open_logs_folder,
+            app_open_external,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Droid Tycoon HUD");
+}

@@ -12,12 +12,15 @@
     "electron": "electron .",
     "electron:dev": "concurrently -k \"vite --port 5173\" \"wait-on http://localhost:5173 && cross-env VITE_DEV_SERVER_URL=http://localhost:5173 electron .\"",
     "dist:exe": "vite build && electron-builder --win nsis portable",
+    "tauri:dev": "tauri dev",
+    "tauri:build": "tauri build",
     "sync:data": "node scripts/sync-game-data.mjs",
     "lint": "tsc --noEmit",
     "test": "vitest run"
   },
   "dependencies": {
     "@gutenye/ocr-node": "^1.4.9",
+    "@tauri-apps/api": "^2.13.0",
     "electron-updater": "^6.8.11",
     "framer-motion": "^12.4.7",
     "lucide-react": "^0.475.0",
@@ -26,6 +29,7 @@
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.0.9",
+    "@tauri-apps/cli": "^2.13.1",
     "@types/node": "^22.13.5",
     "@types/react": "^19.0.10",
     "@types/react-dom": "^19.0.4",
