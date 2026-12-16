@@ -329,12 +329,18 @@ pub fn set_mode(app: &AppHandle, state: &Mutex<WindowManagerState>, mode_str: &s
         HudMode::Deck => {
             let dw = ((saved_i32(&saved, "deckWidth").unwrap_or(1220) as f64) * scale).round() as i32;
             let dh = ((saved_i32(&saved, "deckHeight").unwrap_or(780) as f64) * scale).round() as i32;
-            let min_w = (800.0 * scale).round() as i32;
-            let min_h = (540.0 * scale).round() as i32;
-            let w = dw.min((mon.work_width - pad24).max(min_w));
-            let h = dh.min((mon.work_height - pad24).max(min_h));
-            let x = cur_pos.x.clamp(mon.work_x + pad12, (mon.work_x + mon.work_width - w - pad12).max(mon.work_x + pad12));
-            let y = cur_pos.y.clamp(mon.work_y + pad12, (mon.work_y + mon.work_height - h - pad12).max(mon.work_y + pad12));
+            let min_w = (780.0 * scale).round() as i32;
+            let min_h = (520.0 * scale).round() as i32;
+            let w = dw.clamp(min_w, (mon.work_width - pad24).max(min_w));
+            let h = dh.clamp(min_h, (mon.work_height - pad24).max(min_h));
+            let pref_x = saved_i32(&saved, "deckX")
+                .map(|v| ((v as f64) * scale).round() as i32)
+                .unwrap_or(cur_pos.x);
+            let pref_y = saved_i32(&saved, "deckY")
+                .map(|v| ((v as f64) * scale).round() as i32)
+                .unwrap_or(cur_pos.y);
+            let x = pref_x.clamp(mon.work_x + pad12, (mon.work_x + mon.work_width - w - pad12).max(mon.work_x + pad12));
+            let y = pref_y.clamp(mon.work_y + pad12, (mon.work_y + mon.work_height - h - pad12).max(mon.work_y + pad12));
             if st.click_through {
                 st.click_through = false;
                 set_window_click_through(&win, false);
@@ -349,14 +355,20 @@ pub fn set_mode(app: &AppHandle, state: &Mutex<WindowManagerState>, mode_str: &s
                 .map(|v| ((v as f64) * scale).round() as i32)
                 .unwrap_or(default_w);
             let bh = ((saved_i32(&saved, "barHeight").unwrap_or(68) as f64) * scale).round() as i32;
-            let min_w = (600.0 * scale).round() as i32;
+            let min_w = (560.0 * scale).round() as i32;
             let max_w = (mon.work_width - pad16).max(min_w);
             let min_h = (52.0 * scale).round() as i32;
-            let max_h = (140.0 * scale).round() as i32;
+            let max_h = (220.0 * scale).round() as i32;
             let w = bw.clamp(min_w, max_w);
             let h = bh.clamp(min_h, max_h);
-            let x = mon.work_x + (mon.work_width - w) / 2;
-            let y = mon.work_y + pad12;
+            let pref_x = saved_i32(&saved, "barX")
+                .map(|v| ((v as f64) * scale).round() as i32)
+                .unwrap_or(mon.work_x + (mon.work_width - w) / 2);
+            let pref_y = saved_i32(&saved, "barY")
+                .map(|v| ((v as f64) * scale).round() as i32)
+                .unwrap_or(mon.work_y + pad12);
+            let x = pref_x.clamp(mon.work_x + 8, (mon.work_x + mon.work_width - w - 8).max(mon.work_x + 8));
+            let y = pref_y.clamp(mon.work_y + 8, (mon.work_y + mon.work_height - h - 8).max(mon.work_y + 8));
             (x, y, w, h)
         }
         HudMode::Mini => {
@@ -365,7 +377,7 @@ pub fn set_mode(app: &AppHandle, state: &Mutex<WindowManagerState>, mode_str: &s
             let base = st.last_hud_pos.unwrap_or((cur_pos.x, cur_pos.y));
             let m = find_monitor_for_point(base.0 + 20, base.1 + 20);
             let min_w = (200.0 * scale).round() as i32;
-            let max_w = (480.0 * scale).round() as i32;
+            let max_w = (520.0 * scale).round() as i32;
             let min_h = (220.0 * scale).round() as i32;
             let max_h = (m.work_height - pad16).max(min_h);
             let w = mw.clamp(min_w, max_w.min((m.work_width - pad16).max(min_w)));
@@ -380,7 +392,7 @@ pub fn set_mode(app: &AppHandle, state: &Mutex<WindowManagerState>, mode_str: &s
             let base = st.last_hud_pos.unwrap_or((cur_pos.x, cur_pos.y));
             let m = find_monitor_for_point(base.0 + 20, base.1 + 20);
             let min_w = (280.0 * scale).round() as i32;
-            let max_w = (680.0 * scale).round() as i32;
+            let max_w = (720.0 * scale).round() as i32;
             let min_h = (360.0 * scale).round() as i32;
             let max_h = (m.work_height - pad16).max(min_h);
             let w = hw.clamp(min_w, max_w.min((m.work_width - pad16).max(min_w)));
@@ -414,55 +426,62 @@ pub fn resize_hud(
     width_dip: f64,
     height_dip: f64,
     finalize: bool,
+    x_dip: Option<f64>,
+    y_dip: Option<f64>,
 ) -> bool {
     let Some(win) = app.get_webview_window("main") else {
         return false;
     };
     let mode = state.lock().unwrap().mode;
-    if mode == HudMode::Deck {
-        return false;
-    }
     let scale = win.scale_factor().unwrap_or(1.0);
     let cur_pos = win.outer_position().unwrap_or(PhysicalPosition::new(0, 0));
     let mon = find_monitor_for_point(cur_pos.x + 20, cur_pos.y + 20);
     let pad16 = (16.0 * scale).round() as i32;
     let (min_w, max_w, min_h, max_h) = match mode {
+        HudMode::Deck => {
+            let min_w = (780.0 * scale).round() as i32;
+            let min_h = (520.0 * scale).round() as i32;
+            (min_w, (mon.work_width - pad16).max(min_w), min_h, (mon.work_height - pad16).max(min_h))
+        }
         HudMode::Bar => {
-            let min_w = (600.0 * scale).round() as i32;
-            (min_w, (mon.work_width - pad16).max(min_w), (52.0 * scale).round() as i32, (140.0 * scale).round() as i32)
+            let min_w = (560.0 * scale).round() as i32;
+            (min_w, (mon.work_width - pad16).max(min_w), (52.0 * scale).round() as i32, (220.0 * scale).round() as i32)
         }
         HudMode::Mini => {
             let min_w = (200.0 * scale).round() as i32;
             let min_h = (220.0 * scale).round() as i32;
-            (min_w, ((480.0 * scale).round() as i32).min((mon.work_width - pad16).max(min_w)), min_h, (mon.work_height - pad16).max(min_h))
+            (min_w, ((520.0 * scale).round() as i32).min((mon.work_width - pad16).max(min_w)), min_h, (mon.work_height - pad16).max(min_h))
         }
-        _ => {
+        HudMode::Hud => {
             let min_w = (280.0 * scale).round() as i32;
             let min_h = (360.0 * scale).round() as i32;
-            (min_w, ((680.0 * scale).round() as i32).min((mon.work_width - pad16).max(min_w)), min_h, (mon.work_height - pad16).max(min_h))
+            (min_w, ((720.0 * scale).round() as i32).min((mon.work_width - pad16).max(min_w)), min_h, (mon.work_height - pad16).max(min_h))
         }
     };
     let w = ((width_dip * scale).round() as i32).clamp(min_w, max_w.max(min_w));
     let h = ((height_dip * scale).round() as i32).clamp(min_h, max_h.max(min_h));
-    let x = cur_pos.x.clamp(mon.work_x, (mon.work_x + mon.work_width - w).max(mon.work_x));
-    let y = cur_pos.y.clamp(mon.work_y, (mon.work_y + mon.work_height - h).max(mon.work_y));
+    let target_x = x_dip.map(|v| (v * scale).round() as i32).unwrap_or(cur_pos.x);
+    let target_y = y_dip.map(|v| (v * scale).round() as i32).unwrap_or(cur_pos.y);
+    let x = target_x.clamp(mon.work_x, (mon.work_x + mon.work_width - w).max(mon.work_x));
+    let y = target_y.clamp(mon.work_y, (mon.work_y + mon.work_height - h).max(mon.work_y));
 
-    if finalize {
-        apply_rounded_corners(&win, true, 18);
-    }
     let _ = win.set_size(PhysicalSize::new(w as u32, h as u32));
     let _ = win.set_position(PhysicalPosition::new(x, y));
+    apply_rounded_corners_for_size(&win, w, h, 18);
+    if matches!(mode, HudMode::Hud | HudMode::Mini) {
+        state.lock().unwrap().last_hud_pos = Some((x, y));
+    }
     if finalize {
         let dip_w = (w as f64 / scale).round() as i32;
         let dip_h = (h as f64 / scale).round() as i32;
         let dip_x = (x as f64 / scale).round() as i32;
         let dip_y = (y as f64 / scale).round() as i32;
         match mode {
-            HudMode::Bar => patch_bounds(json!({ "barWidth": dip_w, "barHeight": dip_h, "x": dip_x, "y": dip_y })),
+            HudMode::Deck => patch_bounds(json!({ "deckWidth": dip_w, "deckHeight": dip_h, "deckX": dip_x, "deckY": dip_y })),
+            HudMode::Bar => patch_bounds(json!({ "barWidth": dip_w, "barHeight": dip_h, "barX": dip_x, "barY": dip_y })),
             HudMode::Mini => patch_bounds(json!({ "miniWidth": dip_w, "miniHeight": dip_h, "x": dip_x, "y": dip_y })),
-            _ => patch_bounds(json!({ "hudWidth": dip_w, "hudHeight": dip_h, "x": dip_x, "y": dip_y })),
+            HudMode::Hud => patch_bounds(json!({ "hudWidth": dip_w, "hudHeight": dip_h, "x": dip_x, "y": dip_y })),
         }
-        apply_rounded_corners_for_size(&win, w, h, 18);
     }
     true
 }
@@ -820,6 +839,8 @@ pub fn resize_buddy_window(
     width_dip: f64,
     height_dip: f64,
     finalize: bool,
+    x_dip: Option<f64>,
+    y_dip: Option<f64>,
 ) -> bool {
     let Some(win) = app.get_webview_window("buddy") else {
         return false;
@@ -834,14 +855,14 @@ pub fn resize_buddy_window(
     let max_h = (mon.work_height - pad16).max(min_h);
     let w = ((width_dip * scale).round() as i32).clamp(min_w, max_w.max(min_w));
     let h = ((height_dip * scale).round() as i32).clamp(min_h, max_h.max(min_h));
-    let x = cur_pos.x.clamp(mon.work_x, (mon.work_x + mon.work_width - w).max(mon.work_x));
-    let y = cur_pos.y.clamp(mon.work_y, (mon.work_y + mon.work_height - h).max(mon.work_y));
+    let target_x = x_dip.map(|v| (v * scale).round() as i32).unwrap_or(cur_pos.x);
+    let target_y = y_dip.map(|v| (v * scale).round() as i32).unwrap_or(cur_pos.y);
+    let x = target_x.clamp(mon.work_x, (mon.work_x + mon.work_width - w).max(mon.work_x));
+    let y = target_y.clamp(mon.work_y, (mon.work_y + mon.work_height - h).max(mon.work_y));
 
-    if finalize {
-        apply_rounded_corners(&win, true, 18);
-    }
     let _ = win.set_size(PhysicalSize::new(w as u32, h as u32));
     let _ = win.set_position(PhysicalPosition::new(x, y));
+    apply_rounded_corners_for_size(&win, w, h, 18);
     if finalize {
         let dip_x = (x as f64 / scale).round() as i32;
         let dip_y = (y as f64 / scale).round() as i32;
@@ -853,7 +874,6 @@ pub fn resize_buddy_window(
             "buddyWidth": dip_w,
             "buddyHeight": dip_h,
         }));
-        apply_rounded_corners_for_size(&win, w, h, 18);
     }
     true
 }

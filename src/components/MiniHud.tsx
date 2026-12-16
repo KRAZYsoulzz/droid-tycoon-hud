@@ -4,6 +4,7 @@ import { VARIANT_STYLES, formatChipCost } from '../data';
 import { getNextRebirthProgress, getUpcomingNeeds } from '../lib/sellAdvisor';
 import type { TrackerState } from '../store/useTrackerStore';
 import type { VariantId } from '../types/game';
+import { WindowResizeHandles } from './WindowResizeHandles';
 
 interface MiniHudProps {
   state: TrackerState;
@@ -48,43 +49,6 @@ export const MiniHud: React.FC<MiniHudProps> = ({
       state.advisorOptions.targetRebirth,
     ]
   );
-
-  const handleResizePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!isElectron || !window.droidHud?.resizeHud) return;
-    e.preventDefault();
-    e.stopPropagation();
-    const startX = e.screenX;
-    const startY = e.screenY;
-    const startW = window.innerWidth;
-    const startH = window.innerHeight;
-    let rafId = 0;
-    let lastW = startW;
-    let lastH = startH;
-
-    const onMove = (ev: PointerEvent) => {
-      lastW = Math.max(200, Math.min(480, Math.round(startW + (ev.screenX - startX))));
-      lastH = Math.max(220, Math.round(startH + (ev.screenY - startY)));
-      if (!rafId) {
-        rafId = requestAnimationFrame(() => {
-          rafId = 0;
-          void window.droidHud?.resizeHud?.(lastW, lastH, false);
-        });
-      }
-    };
-
-    const onUp = () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      if (rafId) {
-        cancelAnimationFrame(rafId);
-        rafId = 0;
-      }
-      void window.droidHud?.resizeHud?.(lastW, lastH, true);
-    };
-
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-  };
 
   return (
     <div
@@ -256,18 +220,16 @@ export const MiniHud: React.FC<MiniHudProps> = ({
         )}
       </div>
 
-      {/* Bottom-right frameless resize grip (horizontal + vertical) */}
+      {/* All-edge + corner resize handles (horizontal + vertical) */}
       {isElectron && (
-        <div
-          onPointerDown={handleResizePointerDown}
-          title="Drag to resize Mini HUD"
-          aria-label="Resize Mini HUD"
-          className="app-no-drag absolute bottom-1 right-1 z-20 flex h-4 w-4 cursor-nwse-resize items-end justify-end p-0.5 text-white/35 transition-colors hover:text-sky-300"
-        >
-          <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
-            <path d="M9 1L1 9M9 5L5 9" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-          </svg>
-        </div>
+        <WindowResizeHandles
+          minWidth={200}
+          maxWidth={520}
+          minHeight={220}
+          maxHeight={2000}
+          label="Mini HUD"
+          onResize={(w, h, finalize, x, y) => void window.droidHud?.resizeHud?.(w, h, finalize, x, y)}
+        />
       )}
     </div>
   );

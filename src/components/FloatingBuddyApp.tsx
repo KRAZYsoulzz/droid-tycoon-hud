@@ -3,6 +3,7 @@ import { Check, Copy, Users, X } from 'lucide-react';
 import { GAME_DATA, VARIANT_STYLES } from '../data';
 import type { BuddyWindowPayload } from '../types/global';
 import { RarityBadge } from './Badges';
+import { WindowResizeHandles } from './WindowResizeHandles';
 
 export const FloatingBuddyApp: React.FC = () => {
   const [payload, setPayload] = useState<BuddyWindowPayload | null>(null);
@@ -19,43 +20,6 @@ export const FloatingBuddyApp: React.FC = () => {
       off?.();
     };
   }, []);
-
-  const handleResizePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!window.droidHud?.resizeBuddyWindow) return;
-    e.preventDefault();
-    e.stopPropagation();
-    const startX = e.screenX;
-    const startY = e.screenY;
-    const startW = window.innerWidth;
-    const startH = window.innerHeight;
-    let rafId = 0;
-    let lastW = startW;
-    let lastH = startH;
-
-    const onMove = (ev: PointerEvent) => {
-      lastW = Math.max(250, Math.min(720, Math.round(startW + (ev.screenX - startX))));
-      lastH = Math.max(220, Math.round(startH + (ev.screenY - startY)));
-      if (!rafId) {
-        rafId = requestAnimationFrame(() => {
-          rafId = 0;
-          void window.droidHud?.resizeBuddyWindow?.(lastW, lastH, false);
-        });
-      }
-    };
-
-    const onUp = () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      if (rafId) {
-        cancelAnimationFrame(rafId);
-        rafId = 0;
-      }
-      void window.droidHud?.resizeBuddyWindow?.(lastW, lastH, true);
-    };
-
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-  };
 
   const friends = payload?.friends ?? [];
   const friendProfiles = payload?.friendProfiles ?? {};
@@ -246,17 +210,16 @@ export const FloatingBuddyApp: React.FC = () => {
         )}
       </div>
 
-      {/* Bottom-Right Resize Grip */}
-      <div
-        onPointerDown={handleResizePointerDown}
-        title="Drag to resize Buddy window"
-        aria-label="Resize Buddy window"
-        className="app-no-drag absolute bottom-1.5 right-1.5 z-20 flex h-5 w-5 cursor-nwse-resize items-end justify-end p-0.5 text-white/40 transition-colors hover:text-sky-300"
-      >
-        <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
-          <path d="M9 1L1 9M9 5L5 9" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-        </svg>
-      </div>
+      <WindowResizeHandles
+        minWidth={250}
+        maxWidth={720}
+        minHeight={220}
+        maxHeight={2000}
+        label="Buddy window"
+        onResize={(w, h, finalize, x, y) =>
+          void window.droidHud?.resizeBuddyWindow?.(w, h, finalize, x, y)
+        }
+      />
     </div>
   );
 };

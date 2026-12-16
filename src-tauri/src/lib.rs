@@ -19,6 +19,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut, ShortcutState};
 use tauri_plugin_opener::OpenerExt;
+use tauri_plugin_updater::UpdaterExt;
 use watcher::WatcherController;
 use window_mgr::{
     apply_rounded_corners_for_size, close_buddy_window, hide_card_toast, init_main_window,
@@ -31,6 +32,7 @@ use window_mgr::{
 pub struct AppState {
     pub win_mgr: Mutex<WindowManagerState>,
     pub watcher: WatcherController,
+    pub pending_update: Mutex<Option<(tauri_plugin_updater::Update, Vec<u8>)>>,
 }
 
 fn resolve_models_dir(app: &AppHandle) -> PathBuf {
@@ -76,8 +78,10 @@ fn window_resize_hud(
     width: f64,
     height: f64,
     finalize: bool,
+    x: Option<f64>,
+    y: Option<f64>,
 ) -> bool {
-    resize_hud(&app, &app_state.win_mgr, width, height, finalize)
+    resize_hud(&app, &app_state.win_mgr, width, height, finalize, x, y)
 }
 
 #[tauri::command]
@@ -179,8 +183,15 @@ fn buddy_close(app: AppHandle) -> bool {
 }
 
 #[tauri::command]
-fn buddy_resize(app: AppHandle, width: f64, height: f64, finalize: Option<bool>) -> bool {
-    resize_buddy_window(&app, width, height, finalize.unwrap_or(false))
+fn buddy_resize(
+    app: AppHandle,
+    width: f64,
+    height: f64,
+    finalize: Option<bool>,
+    x: Option<f64>,
+    y: Option<f64>,
+) -> bool {
+    resize_buddy_window(&app, width, height, finalize.unwrap_or(false), x, y)
 }
 
 #[tauri::command]
@@ -375,6 +386,131 @@ fn app_open_external(app: AppHandle, url: String) -> Value {
     }
 }
 
+async fn run_updater_check_internal(app: &AppHandle, silent_errors: bool) -> Value {
+    let current_ver = app.package_info().version.to_string();
+    if cfg!(debug_assertions) {
+        let _ = app.emit(
+            "updater:status",
+            json!({ "state": "dev", "version": current_ver }),
+        );
+        return json!({ "ok": true, "version": current_ver });
+    }
+
+    let _ = app.emit("updater:status", json!({ "state": "checking" }));
+    let updater = match app.updater() {
+        Ok(u) => u,
+        Err(e) => {
+            let msg = format!("Updater unavailable: {e}");
+            append_diag_log("warn", "updater", &msg, None);
+            if !silent_errors {
+                let _ = app.emit("updater:status", json!({ "state": "error", "message": msg }));
+            }
+            return json!({ "ok": false, "error": msg });
+        }
+    };
+
+    match updater.check().await {
+        Ok(Some(update)) => {
+            let next_ver = update.version.clone();
+            let _ = app.emit(
+                "updater:status",
+                json!({ "state": "available", "version": next_ver }),
+            );
+            let mut downloaded: u64 = 0;
+            let mut last_pct: i32 = -1;
+            let app_prog = app.clone();
+            let ver_prog = next_ver.clone();
+            let res = update
+                .download(
+                    move |chunk_len, content_len| {
+                        downloaded += chunk_len as u64;
+                        if let Some(total) = content_len {
+                            if total > 0 {
+                                let pct = ((downloaded as f64 / total as f64) * 100.0).round() as i32;
+                                let clamped = pct.clamp(0, 100);
+                                if clamped != last_pct && (clamped == 100 || clamped - last_pct >= 5) {
+                                    last_pct = clamped;
+                                    let _ = app_prog.emit(
+                                        "updater:status",
+                                        json!({
+                                            "state": "downloading",
+                                            "version": ver_prog,
+                                            "progress": clamped
+                                        }),
+                                    );
+                                }
+                            }
+                        }
+                    },
+                    || {},
+                )
+                .await;
+
+            match res {
+                Ok(bytes) => {
+                    *app.state::<AppState>().pending_update.lock().unwrap() = Some((update, bytes));
+                    let _ = app.emit(
+                        "updater:status",
+                        json!({ "state": "downloaded", "version": next_ver }),
+                    );
+                    append_diag_log(
+                        "info",
+                        "updater",
+                        &format!("Downloaded update v{next_ver}"),
+                        None,
+                    );
+                    json!({ "ok": true, "version": next_ver })
+                }
+                Err(e) => {
+                    let msg = format!("Download failed: {e}");
+                    append_diag_log("error", "updater", &msg, None);
+                    if !silent_errors {
+                        let _ = app.emit("updater:status", json!({ "state": "error", "message": msg }));
+                    }
+                    json!({ "ok": false, "error": msg })
+                }
+            }
+        }
+        Ok(None) => {
+            let _ = app.emit(
+                "updater:status",
+                json!({ "state": "up-to-date", "version": current_ver }),
+            );
+            json!({ "ok": true, "version": current_ver })
+        }
+        Err(e) => {
+            let msg = format!("Update check failed: {e}");
+            append_diag_log("warn", "updater", &msg, None);
+            if !silent_errors {
+                let _ = app.emit("updater:status", json!({ "state": "error", "message": msg }));
+            }
+            json!({ "ok": false, "error": msg })
+        }
+    }
+}
+
+#[tauri::command]
+async fn updater_check(app: AppHandle) -> Value {
+    run_updater_check_internal(&app, false).await
+}
+
+#[tauri::command]
+async fn updater_install(app: AppHandle, app_state: State<'_, AppState>) -> Result<(), String> {
+    let pending = app_state.pending_update.lock().unwrap().take();
+    let Some((update, bytes)) = pending else {
+        return Err("No downloaded update is ready to install".into());
+    };
+    save_buddy_bounds(&app);
+    app_state.watcher.stop();
+    input_hooks::stop_input_hooks();
+    if let Err(e) = update.install(bytes) {
+        let msg = format!("Install failed: {e}");
+        let _ = app.emit("updater:status", json!({ "state": "error", "message": msg }));
+        return Err(msg);
+    }
+    app.restart();
+}
+
 static LAST_F8_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static LAST_F9_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static LAST_F10_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -434,6 +570,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             if let Some(win) = app.get_webview_window("main") {
                 let _ = win.unminimize();
@@ -463,6 +600,7 @@ pub fn run() {
         .manage(AppState {
             win_mgr: Mutex::new(WindowManagerState::default()),
             watcher: WatcherController::default(),
+            pending_update: Mutex::new(None),
         })
         .setup(|app| {
             let handle = app.handle().clone();
@@ -478,16 +616,25 @@ pub fn run() {
                         }
                         let st_handle = app_for_ev.state::<AppState>();
                         let mut st = st_handle.win_mgr.lock().unwrap();
-                        if !matches!(st.mode, HudMode::Hud | HudMode::Mini) {
-                            return;
+                        let mode = st.mode;
+                        if matches!(mode, HudMode::Hud | HudMode::Mini) {
+                            st.last_hud_pos = Some((pos.x, pos.y));
                         }
-                        st.last_hud_pos = Some((pos.x, pos.y));
                         drop(st);
                         let scale = win_for_ev.scale_factor().unwrap_or(1.0);
-                        storage::patch_bounds(json!({
-                            "x": (pos.x as f64 / scale).round() as i32,
-                            "y": (pos.y as f64 / scale).round() as i32
-                        }));
+                        let dip_x = (pos.x as f64 / scale).round() as i32;
+                        let dip_y = (pos.y as f64 / scale).round() as i32;
+                        match mode {
+                            HudMode::Hud | HudMode::Mini => {
+                                storage::patch_bounds(json!({ "x": dip_x, "y": dip_y }));
+                            }
+                            HudMode::Bar => {
+                                storage::patch_bounds(json!({ "barX": dip_x, "barY": dip_y }));
+                            }
+                            HudMode::Deck => {
+                                storage::patch_bounds(json!({ "deckX": dip_x, "deckY": dip_y }));
+                            }
+                        }
                     }
                     tauri::WindowEvent::Resized(size) => {
                         if size.width > 0 && size.height > 0 {
@@ -555,6 +702,17 @@ pub fn run() {
                 })
                 .ok();
 
+            if !cfg!(debug_assertions) {
+                let upd_handle = handle.clone();
+                std::thread::Builder::new()
+                    .name("rust-updater-startup".into())
+                    .spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_secs(4));
+                        tauri::async_runtime::block_on(run_updater_check_internal(&upd_handle, true));
+                    })
+                    .ok();
+            }
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -595,6 +753,8 @@ pub fn run() {
             diag_export_bundle,
             diag_open_logs_folder,
             app_open_external,
+            updater_check,
+            updater_install,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Droid Tycoon HUD");

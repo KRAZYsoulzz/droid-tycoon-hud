@@ -106,8 +106,8 @@ export function installTauriBridgeIfPresent(): void {
     loadState: () => invoke('state_load'),
     saveState: (state) => invoke('state_save', { state }),
     setMode: (mode) => invoke('window_set_mode', { mode }),
-    resizeHud: (width, height, finalize = false) =>
-      invoke('window_resize_hud', { width, height, finalize }),
+    resizeHud: (width, height, finalize = false, x, y) =>
+      invoke('window_resize_hud', { width, height, finalize, x, y }),
     setClickThrough: (enabled) => invoke('window_set_click_through', { enabled }),
     setAlwaysOnTop: (enabled) => invoke('window_set_always_on_top', { enabled }),
     setOpacity: (opacity) => invoke('window_set_opacity', { opacity }),
@@ -324,6 +324,22 @@ export function installTauriBridgeIfPresent(): void {
     exportBugReport: (bundle) => invoke('diag_export_bundle', { bundle }),
     openLogsFolder: () => invoke('diag_open_logs_folder'),
     openExternal: (url) => invoke('app_open_external', { url }),
+    checkForUpdates: () => invoke('updater_check'),
+    installUpdate: () => invoke('updater_install'),
+    onUpdaterStatus: (cb) => {
+      let unsub: (() => void) | null = null;
+      let disposed = false;
+      void listen<Parameters<typeof cb>[0]>('updater:status', (ev) => {
+        if (!disposed) cb(ev.payload);
+      }).then((u) => {
+        if (disposed) u();
+        else unsub = u;
+      });
+      return () => {
+        disposed = true;
+        unsub?.();
+      };
+    },
     showCardToast: (payload, monitorIndex = -1) =>
       invoke('toast_show', { payload, monitorIndex }),
     markToastReady: () => invoke<CardToastPayload | null>('toast_ready'),
@@ -347,8 +363,8 @@ export function installTauriBridgeIfPresent(): void {
     openBuddyWindow: (payload) => invoke('buddy_open', { payload }),
     updateBuddyData: (payload) => invoke('buddy_update', { payload }),
     closeBuddyWindow: () => invoke('buddy_close'),
-    resizeBuddyWindow: (width, height, finalize = false) =>
-      invoke('buddy_resize', { width, height, finalize }),
+    resizeBuddyWindow: (width, height, finalize = false, x, y) =>
+      invoke('buddy_resize', { width, height, finalize, x, y }),
     markBuddyReady: () => invoke('buddy_mark_ready'),
     onBuddyData: (cb) => {
       let unsub: (() => void) | null = null;

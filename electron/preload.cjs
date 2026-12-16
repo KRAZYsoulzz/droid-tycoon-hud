@@ -11,7 +11,8 @@ contextBridge.exposeInMainWorld('droidHud', {
   setCaptureProtection: (enabled) => ipcRenderer.invoke('window:set-capture-protection', enabled),
   minimize: () => ipcRenderer.invoke('window:minimize'),
   close: () => ipcRenderer.invoke('window:close'),
-  resizeHud: (width, height, finalize = false) => ipcRenderer.invoke('window:resize-hud', width, height, finalize),
+  resizeHud: (width, height, finalize = false, x, y) =>
+    ipcRenderer.invoke('window:resize-hud', width, height, finalize, x, y),
   scanScreen: (monitorIndex = -1, forceCardCheck = false, includeCardImage = false, skipHudOcr = false) =>
     ipcRenderer.invoke('scanner:scan-screen', monitorIndex, forceCardCheck, includeCardImage, skipHudOcr),
   startStream: (opts) => ipcRenderer.invoke('scanner:start-stream', opts),
@@ -79,8 +80,8 @@ contextBridge.exposeInMainWorld('droidHud', {
   openBuddyWindow: (payload) => ipcRenderer.invoke('buddy:open', payload),
   updateBuddyData: (payload) => ipcRenderer.invoke('buddy:update', payload),
   closeBuddyWindow: () => ipcRenderer.invoke('buddy:close'),
-  resizeBuddyWindow: (width, height, finalize = false) =>
-    ipcRenderer.invoke('buddy:resize', width, height, finalize),
+  resizeBuddyWindow: (width, height, finalize = false, x, y) =>
+    ipcRenderer.invoke('buddy:resize', width, height, finalize, x, y),
   markBuddyReady: () => ipcRenderer.invoke('buddy:ready'),
   onBuddyData: (cb) => {
     const handler = (_, payload) => cb(payload);
