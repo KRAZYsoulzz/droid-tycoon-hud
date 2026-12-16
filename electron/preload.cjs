@@ -76,4 +76,20 @@ contextBridge.exposeInMainWorld('droidHud', {
     ipcRenderer.on('toast:data', handler);
     return () => ipcRenderer.removeListener('toast:data', handler);
   },
+  openBuddyWindow: (payload) => ipcRenderer.invoke('buddy:open', payload),
+  updateBuddyData: (payload) => ipcRenderer.invoke('buddy:update', payload),
+  closeBuddyWindow: () => ipcRenderer.invoke('buddy:close'),
+  resizeBuddyWindow: (width, height, finalize = false) =>
+    ipcRenderer.invoke('buddy:resize', width, height, finalize),
+  markBuddyReady: () => ipcRenderer.invoke('buddy:ready'),
+  onBuddyData: (cb) => {
+    const handler = (_, payload) => cb(payload);
+    ipcRenderer.on('buddy:data', handler);
+    return () => ipcRenderer.removeListener('buddy:data', handler);
+  },
+  onBuddyWindowClosed: (cb) => {
+    const handler = () => cb();
+    ipcRenderer.on('hud:buddy-window-closed', handler);
+    return () => ipcRenderer.removeListener('hud:buddy-window-closed', handler);
+  },
 });

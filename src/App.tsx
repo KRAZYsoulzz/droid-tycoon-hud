@@ -136,6 +136,7 @@ export function App() {
   const toastVisibleRef = useRef(false);
   const lastToastKeyRef = useRef<string>('');
   const [showTipModal, setShowTipModal] = useState(false);
+  const [buddyWindowOpen, setBuddyWindowOpen] = useState(false);
   const [showFeedbackModal, setShowFeedbackModal] = useState(false);
   const [showTutorialModal, setShowTutorialModal] = useState(() => {
     try {
@@ -2230,6 +2231,84 @@ export function App() {
     };
   }, [friendSyncCodesKey, refreshFriendProfiles]);
 
+  const buddyWindowPayload = useMemo(
+    () => ({
+      friends: state.friendSync.friends,
+      friendProfiles,
+      shareCode: state.friendSync.shareCode,
+      syncStatus: friendSyncStatus,
+      syncError: friendSyncError,
+    }),
+    [
+      state.friendSync.friends,
+      friendProfiles,
+      state.friendSync.shareCode,
+      friendSyncStatus,
+      friendSyncError,
+    ]
+  );
+
+  const buddyAutoOpenedRef = useRef(false);
+
+  const handleOpenBuddyWindow = useCallback(() => {
+    if (!window.droidHud?.openBuddyWindow) return;
+    setBuddyWindowOpen(true);
+    try {
+      localStorage.setItem('droid_hud_buddy_popup_v1', '1');
+    } catch {
+      // ignore storage errors
+    }
+    void window.droidHud.openBuddyWindow(buddyWindowPayload);
+  }, [buddyWindowPayload]);
+
+  const handleCloseBuddyWindow = useCallback(() => {
+    setBuddyWindowOpen(false);
+    try {
+      localStorage.setItem('droid_hud_buddy_popup_v1', '0');
+    } catch {
+      // ignore storage errors
+    }
+    void window.droidHud?.closeBuddyWindow?.();
+  }, []);
+
+  useEffect(() => {
+    const off = window.droidHud?.onBuddyWindowClosed?.(() => {
+      setBuddyWindowOpen(false);
+      try {
+        localStorage.setItem('droid_hud_buddy_popup_v1', '0');
+      } catch {
+        // ignore storage errors
+      }
+    });
+    return () => off?.();
+  }, []);
+
+  useEffect(() => {
+    if (buddyAutoOpenedRef.current || !isElectron || state.friendSync.friends.length === 0) return;
+    let shouldReopen = false;
+    try {
+      shouldReopen = localStorage.getItem('droid_hud_buddy_popup_v1') === '1';
+    } catch {
+      shouldReopen = false;
+    }
+    if (!shouldReopen || !window.droidHud?.openBuddyWindow) {
+      buddyAutoOpenedRef.current = true;
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      if (buddyAutoOpenedRef.current) return;
+      buddyAutoOpenedRef.current = true;
+      setBuddyWindowOpen(true);
+      void window.droidHud?.openBuddyWindow?.(buddyWindowPayload);
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [isElectron, state.friendSync.friends.length, buddyWindowPayload]);
+
+  useEffect(() => {
+    if (!buddyWindowOpen || !window.droidHud?.updateBuddyData) return;
+    void window.droidHud.updateBuddyData(buddyWindowPayload);
+  }, [buddyWindowOpen, buddyWindowPayload]);
+
   // Debounced live publish of my own progress snapshot when Live Share is enabled
   useEffect(() => {
     if (!state.friendSync.enabled) {
@@ -2438,6 +2517,9 @@ export function App() {
           onRefreshFriends={() => {
             void refreshFriendProfiles();
           }}
+          buddyWindowOpen={buddyWindowOpen}
+          onOpenBuddyWindow={handleOpenBuddyWindow}
+          onCloseBuddyWindow={handleCloseBuddyWindow}
         />
         {showTutorialModal && (
           <TutorialModal
@@ -2547,6 +2629,9 @@ export function App() {
         friendProfiles={friendProfiles}
         onAddFriend={addFriendLink}
         onRemoveFriend={removeFriendLink}
+        buddyWindowOpen={buddyWindowOpen}
+        onOpenBuddyWindow={handleOpenBuddyWindow}
+        onCloseBuddyWindow={handleCloseBuddyWindow}
       />
       {showTutorialModal && (
         <TutorialModal
