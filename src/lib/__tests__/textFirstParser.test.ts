@@ -422,12 +422,29 @@ describe('Text-First PaddleOCR ONNX Parser & PS5 Controller Triggers', () => {
       expect(parsed.hud.kyberCrystalsText).toBe(c.ky);
     }
 
-    // Downward jumps and jumps > +1 are strictly blocked on live HUD auto-sync
+    // Downward jumps and jumps > +1 are strictly blocked on live HUD auto-sync (including RB 1 -> 17 & RB 2 -> 17)
+    expect(getHudRebirthRequiredFrames(1, 17, 50_000)).toBeNull();
+    expect(getHudRebirthRequiredFrames(2, 17, 50_000)).toBeNull();
     expect(getHudRebirthRequiredFrames(20, 2, 10.85e12)).toBeNull();
     expect(getHudRebirthRequiredFrames(20, 4, 10.85e12)).toBeNull();
     expect(getHudRebirthRequiredFrames(2, 20, 10.85e12)).toBeNull();
     expect(getHudRebirthRequiredFrames(40, 1, 50_000)).toBeNull();
     expect(getHudRebirthRequiredFrames(40, 46, 543e12, 543e12)).toBeNull();
+    // Companion perks (+7) or player level (17) lower in separated-box HUD crops never become rebirthLevel
+    const sepHud = parseHudCropFromTextBoxes(
+      [
+        box(30, 55, 130, 95, '45.2B'),
+        box(150, 55, 220, 78, '12.4K'),
+        box(240, 55, 290, 78, '18'),
+        box(235, 95, 275, 118, '17'),
+        box(200, 175, 250, 195, '+7 Pickaxe'),
+        box(260, 175, 300, 195, '17'),
+      ],
+      840,
+      280
+    );
+    expect(sepHud.rebirthLevel).toBeUndefined();
+    expect(sepHud.kyberCrystalsText).toBe('17');
     // +1 allowed when Credits dropped after a real rebirth (or peak unknown / < 1M)
     expect(getHudRebirthRequiredFrames(19, 20, 2.06e12)).toBe(3);
     expect(getHudRebirthRequiredFrames(40, 41, 10e12, 543e12)).toBe(3);

@@ -158,4 +158,31 @@ describe('sellStateMachine', () => {
     );
     expect(confirmInsideUpgrade.action.type).toBe('none');
   });
+
+  it('ignores late DROID SOLD banner 900ms after confirm_sell so opening the next card (e.g. Kyber R5) is never deleted', () => {
+    let st = createInitialSellMachineState();
+    st = onDroidCardResolved(st, { droidId: 'R5', variant: 'BASE' }, 1000).next;
+    st = onInputSignal(st, { action: 'click_sell', source: 'hook_key_f' }, 1050).next;
+    st = onModalTransition(st, 'sell_modal', 1100).next;
+
+    // 1. Confirmed sale commits R5 BASE at t=1200
+    let r = onInputSignal(st, { action: 'confirm_sell', source: 'mouse_confirm' }, 1200);
+    st = r.next;
+    expect(r.action).toEqual({
+      type: 'commit_sell',
+      droidId: 'R5',
+      variant: 'BASE',
+      source: 'mouse_confirm',
+    });
+
+    // 2. Late DROID SOLD! banner fires at t=2100 (900ms later) -> must NOT commit OR arm backfill
+    r = onModalTransition(st, 'droid_sold', 2100);
+    st = r.next;
+    expect(r.action.type).toBe('none');
+    expect(st.completedSellAwaitingCard).toBeNull();
+
+    // 3. Player immediately inspects their R5 KYBER at t=2400 -> must NOT be deleted!
+    r = onDroidCardResolved(st, { droidId: 'R5', variant: 'KYBER' }, 2400);
+    expect(r.action.type).toBe('none');
+  });
 });

@@ -289,8 +289,8 @@ export function parseTextFirstFrame(
   ) {
     const rois: Record<string, string[]> = {
       rebirth_header: allClean.filter((s) => /REBIRTH/i.test(s)),
-      rebirth_rank: allClean.filter((s) => /RANK\s*\d+/i.test(s)),
-      rebirth_path: allClean.filter((s) => /PATH\s*\d+/i.test(s)),
+      rebirth_rank: lines.filter((l) => l.cy < 0.28 && /RANK\s*\d+/i.test(l.cleanText)).map((l) => l.cleanText),
+      rebirth_path: lines.filter((l) => l.cy < 0.28 && /PATH\s*\d+/i.test(l.cleanText)).map((l) => l.cleanText),
     };
     const scan: OcrScanOutput = {
       ok: true,
@@ -467,9 +467,7 @@ export function getHudRebirthRequiredFrames(
   // First-time catch-up from RB 0 (real RB 0 hides the green RB icon in Fortnite,
   // so seeing a steady digit 1..50 means the player is already past RB 0).
   if (currentRebirth === 0) return 4;
-  // Lock live HUD auto-sync strictly to +1 steps only.
-  // Exception: allow recovering if somehow stuck at RB 1 while the real HUD clearly reads 10..50 for 6 steady frames.
-  if (currentRebirth === 1 && detectedRb >= 10) return 6;
+  // Lock live HUD auto-sync strictly to +1 steps only (initial catch-up allowed only from RB 0).
   if (detectedRb !== currentRebirth + 1) return null;
   // Cross-check Credits drop when progressing +1 from a >= 1M balance:
   // confirm quickly (3 frames) when Credits dropped after a real rebirth;
@@ -612,13 +610,15 @@ export function parseHudCropFromTextBoxes(
     }
   }
 
-  // Filter to numeric/metric boxes (exclude companion perks, timers, playtime rewards, and multiplier badges like 169.7x)
+  // Filter to numeric/metric boxes (exclude companion perks, timers, playtime rewards, levels, and multiplier badges like 169.7x)
   const numericBoxes = lines
     .filter(
       (l) =>
-        !/upgrade|chips|crit|chance|amount|companion|slot|spawned|playtime|reward|mission|krazydako/i.test(
+        !/upgrade|chips|crit|chance|amount|companion|slot|spawned|playtime|reward|mission|pickaxe|level|bars|rank|shield|health|ammo|krazydako/i.test(
           l.cleanText
-        )
+        ) &&
+        !/^\s*\+\s*\d/.test(l.cleanText) &&
+        !/^\s*\d+(?:\.\d+)?%\s*$/.test(l.cleanText)
     )
     .map((l) => {
       const cleaned = l.cleanText
@@ -718,13 +718,13 @@ export function parseHudCropFromTextBoxes(
     }
   }
 
-  // Remaining numeric boxes to the right of Credits (within vertical HUD band, excluding lower player level)
+  // Remaining numeric boxes to the right of Credits (strictly within the top+bottom HUD metric band, never lower companion/level rows)
   const rightBoxes = numericBoxes
     .filter(
       (b) =>
         b !== creditCandidate &&
         b.line.cx >= Math.max(0.22, creditRightX - 0.04) &&
-        b.line.cy <= creditMidY + 0.48
+        b.line.cy <= creditMidY + 0.25
     )
     .sort((a, b) => a.line.cy - b.line.cy || a.line.nx0 - b.line.nx0);
 
@@ -741,9 +741,17 @@ export function parseHudCropFromTextBoxes(
   const topRowBoxes = rightBoxes
     .filter((b) => b.line.cy <= splitY)
     .sort((a, b) => a.line.nx0 - b.line.nx0);
-  const botRowBoxes = rightBoxes
+  const botCandidates = rightBoxes
     .filter((b) => b.line.cy > splitY)
-    .sort((a, b) => a.line.nx0 - b.line.nx0);
+    .sort((a, b) => a.line.cy - b.line.cy || a.line.nx0 - b.line.nx0);
+  const firstBotY = botCandidates[0]?.line.cy;
+  const botRowBoxes = (
+    firstBotY !== undefined
+      ? botCandidates.filter(
+          (b) => Math.abs(b.line.cy - firstBotY) <= Math.max(0.05, b.line.h * 1.1)
+        )
+      : []
+  ).sort((a, b) => a.line.nx0 - b.line.nx0);
 
   const topTokens = topRowBoxes.flatMap((b) => (b.tokens.length > 0 ? b.tokens : b.single ? [b.single] : []));
   const botTokens = botRowBoxes.flatMap((b) => (b.tokens.length > 0 ? b.tokens : b.single ? [b.single] : []));
