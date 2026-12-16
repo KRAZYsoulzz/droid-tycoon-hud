@@ -77,6 +77,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tagName: ${{ steps.tag_step.outputs.tag }}
+          tauriScript: npm run tauri
           releaseName: Droid Tycoon HUD ${{ steps.tag_step.outputs.tag }}
           releaseBody: Automated native Rust release ${{ steps.tag_step.outputs.tag }}
           releaseDraft: false
