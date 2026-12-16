@@ -1,6 +1,6 @@
 import React from 'react';
-import { CheckCircle2, FlaskConical, ShieldAlert, Sparkles } from 'lucide-react';
-import { VARIANT_STYLES, formatChipCost } from '../data';
+import { CheckCircle2, Crown, FlaskConical, Lock, ShieldAlert, Sparkles } from 'lucide-react';
+import { GAME_DATA, VARIANT_STYLES, formatChipCost } from '../data';
 import type { DroidNeedTimeline } from '../lib/sellAdvisor';
 import type { FriendDroidMatch, SellVerdict, VariantId } from '../types/game';
 import { VariantBadge } from './Badges';
@@ -12,6 +12,7 @@ interface LiveCardToastProps {
   timeline: DroidNeedTimeline;
   friendMatches?: FriendDroidMatch[];
   floating?: boolean;
+  isIconic?: boolean;
 }
 
 export const LiveCardToast: React.FC<LiveCardToastProps> = ({
@@ -21,9 +22,15 @@ export const LiveCardToast: React.FC<LiveCardToastProps> = ({
   timeline,
   friendMatches,
   floating = false,
+  isIconic: isIconicProp = false,
 }) => {
-  const isSafe = verdict?.kind === 'SAFE_TO_SELL';
-  const isFusion = verdict?.kind === 'KEEP_FUSION' || (!timeline.nextNeed && Boolean(timeline.fusionNeed));
+  const isIconic =
+    isIconicProp ||
+    GAME_DATA.droids[droidId]?.rarity === 'ICONIC' ||
+    Boolean(verdict?.headline?.startsWith('Iconic'));
+  const isProtected = !isIconic && verdict?.kind === 'PROTECTED';
+  const isSafe = !isIconic && verdict?.kind === 'SAFE_TO_SELL';
+  const isFusion = !isIconic && (verdict?.kind === 'KEEP_FUSION' || (!timeline.nextNeed && Boolean(timeline.fusionNeed)));
   const coveredNeed = timeline.coveredNeed;
   const nextNeed = timeline.nextNeed ?? (coveredNeed ? { tier: coveredNeed.nextTier, rb: coveredNeed.nextRb } : null);
   const maxNeed = timeline.maxNeed ?? (coveredNeed ? { tier: coveredNeed.maxTier, rb: coveredNeed.maxRb } : null);
@@ -35,7 +42,9 @@ export const LiveCardToast: React.FC<LiveCardToastProps> = ({
 
   // Stylized to match Fortnite's in-game Droid Tycoon Info Panel:
   // deep blueprint-grid black, electric cyan frame, bold italic arcade bars.
-  const borderAccent = isSafe
+  const borderAccent = isIconic
+    ? 'border-[#38bdf8] shadow-[0_0_20px_rgba(56,189,248,0.28)]'
+    : isSafe
     ? 'border-[#10f0a0] shadow-[0_0_20px_rgba(16,240,160,0.28)]'
     : isFusion
     ? 'border-[#e879f9] shadow-[0_0_20px_rgba(232,121,249,0.28)]'
@@ -60,7 +69,7 @@ export const LiveCardToast: React.FC<LiveCardToastProps> = ({
       {/* Top cyan accent bar matching the Info Panel's header stripe */}
       <div
         className={`pointer-events-none absolute inset-x-0 top-0 h-[3px] ${
-          isSafe ? 'bg-[#10f0a0]' : isFusion ? 'bg-[#e879f9]' : 'bg-[#00eeff]'
+          isIconic ? 'bg-[#38bdf8]' : isSafe ? 'bg-[#10f0a0]' : isFusion ? 'bg-[#e879f9]' : 'bg-[#00eeff]'
         }`}
         aria-hidden="true"
       />
@@ -80,7 +89,31 @@ export const LiveCardToast: React.FC<LiveCardToastProps> = ({
       </div>
 
       {/* Main Verdict Action Bar — styled like the yellow WORK / SELL / CLOSE buttons */}
-      {isSafe ? (
+      {isIconic ? (
+        <div className="mt-2 flex items-center gap-2 rounded-lg border-2 border-[#0c4a6e] bg-gradient-to-b from-[#7dd3fc] to-[#0284c7] px-2.5 py-1.5 shadow-[0_3px_0_#082f49]">
+          <Crown className="h-5 w-5 shrink-0 text-[#041e30]" strokeWidth={2.75} />
+          <div className="min-w-0 leading-tight">
+            <div className="font-display pr-1 text-[13px] font-black italic uppercase tracking-wide text-[#041e30]">
+              ICONIC · NOT IN REBIRTHS
+            </div>
+            <div className="text-[10px] font-bold text-[#072a42]">
+              Special Iconic class — never required for Rebirths or Fusions
+            </div>
+          </div>
+        </div>
+      ) : isProtected ? (
+        <div className="mt-2 flex items-center gap-2 rounded-lg border-2 border-slate-600 bg-gradient-to-b from-slate-200 to-slate-400 px-2.5 py-1.5 shadow-[0_3px_0_#1e293b]">
+          <Lock className="h-4 w-4 shrink-0 text-slate-900" strokeWidth={2.75} />
+          <div className="min-w-0 leading-tight">
+            <div className="font-display pr-1 text-[12.5px] font-black italic uppercase tracking-wide text-slate-900">
+              {verdict?.headline?.toUpperCase() || 'PROTECTED DROID'}
+            </div>
+            <div className="text-[10px] font-bold text-slate-800">
+              {verdict?.detail || 'Protected by your Sell Advisor settings'}
+            </div>
+          </div>
+        </div>
+      ) : isSafe ? (
         <div className="mt-2 flex items-center gap-2 rounded-lg border-2 border-[#053b27] bg-gradient-to-b from-[#34ffba] to-[#0fd18b] px-2.5 py-1.5 shadow-[0_3px_0_#064e36]">
           <CheckCircle2 className="h-5 w-5 shrink-0 text-[#042419]" strokeWidth={2.75} />
           <div className="min-w-0 leading-tight">

@@ -50,10 +50,32 @@ export function createInitialSellMachineState(): SellMachineState {
   };
 }
 
+export const RECENT_SALE_LOCKOUT_MS = 3_500;
+
 function getFreshActiveCard(state: SellMachineState, now: number): ActiveCardSnapshot | null {
   if (!state.activeCard) return null;
   if (now - state.activeCard.seenAt > 45_000) return null;
+  // Immediate gameplay disarm: once the player has left the card for >1.8s without an active sell modal,
+  // never let normal gameplay clicks/keys sell a previously viewed droid!
+  if (
+    state.leftCardAt !== null &&
+    now - state.leftCardAt > 1_800 &&
+    !state.pendingSell?.seenSellModal
+  ) {
+    return null;
+  }
   return state.activeCard;
+}
+
+function getFreshPendingSell(state: SellMachineState, now: number): PendingSellSnapshot | null {
+  if (!state.pendingSell) return null;
+  if (!state.pendingSell.seenSellModal && now - state.pendingSell.armedAt > 2_800) {
+    return null;
+  }
+  if (state.pendingSell.seenSellModal && now - state.pendingSell.armedAt > 25_000) {
+    return null;
+  }
+  return state.pendingSell;
 }
 
 /**
@@ -146,16 +168,35 @@ export function onInputSignal(
   now: number
 ): { next: SellMachineState; action: SellMachineAction } {
   const recentCard = getFreshActiveCard(state, now);
+  const freshPending = getFreshPendingSell(state, now);
+  const effectiveScreenKind = signal.screenKind ?? state.currentScreenKind;
+  const hasNewCardSinceLastSale = Boolean(
+    recentCard && recentCard.seenAt > state.lastCommittedSaleAt
+  );
 
   if (signal.action === 'click_sell') {
-    if (signal.screenKind === 'upgrade_modal' || signal.screenKind === 'rebirth_modal' || signal.screenKind === 'super_rebirth_modal') {
+    if (
+      effectiveScreenKind === 'upgrade_modal' ||
+      effectiveScreenKind === 'rebirth_modal' ||
+      effectiveScreenKind === 'super_rebirth_modal'
+    ) {
       return { next: { ...state, pendingSell: null }, action: { type: 'none' } };
     }
-    if (signal.source === 'hook_key_f' && signal.screenKind === 'hud' && !recentCard && !state.pendingSell) {
-      return { next: state, action: { type: 'none' } };
+    // Block stray gameplay clicks/keys right after a committed sale unless a brand-new card was opened
+    if (
+      !hasNewCardSinceLastSale &&
+      state.lastCommittedSaleAt > 0 &&
+      now - state.lastCommittedSaleAt < RECENT_SALE_LOCKOUT_MS &&
+      effectiveScreenKind !== 'droid_card'
+    ) {
+      return { next: { ...state, pendingSell: null }, action: { type: 'none' } };
     }
-    const targetDroidId = state.pendingSell?.droidId ?? recentCard?.droidId ?? null;
-    const targetVariant = state.pendingSell?.variant ?? recentCard?.variant ?? null;
+    // In normal 'hud' gameplay with no fresh card and no active pending sell, never arm a blind null-droid sell!
+    if (effectiveScreenKind === 'hud' && !recentCard && !freshPending) {
+      return { next: { ...state, pendingSell: null }, action: { type: 'none' } };
+    }
+    const targetDroidId = freshPending?.droidId ?? recentCard?.droidId ?? null;
+    const targetVariant = freshPending?.variant ?? recentCard?.variant ?? null;
     return {
       next: {
         ...state,
@@ -163,7 +204,7 @@ export function onInputSignal(
           droidId: targetDroidId,
           variant: targetVariant,
           armedAt: now,
-          seenSellModal: state.pendingSell?.seenSellModal ?? false,
+          seenSellModal: freshPending?.seenSellModal ?? false,
           armedBy: 'input_click_sell',
         },
       },
@@ -177,7 +218,7 @@ export function onInputSignal(
   }
 
   if (signal.action === 'cancel_sell') {
-    const prevId = state.pendingSell?.droidId ?? recentCard?.droidId ?? null;
+    const prevId = freshPending?.droidId ?? recentCard?.droidId ?? null;
     return {
       next: {
         ...state,
@@ -185,29 +226,37 @@ export function onInputSignal(
         completedSellAwaitingCard: null,
         lastSellCancelledAt: now,
       },
-      action: state.pendingSell
+      action: freshPending
         ? { type: 'cancelled', droidId: prevId, source: signal.source }
         : { type: 'none' },
     };
   }
 
   if (signal.action === 'confirm_sell') {
-    if (signal.screenKind === 'upgrade_modal' || signal.screenKind === 'rebirth_modal' || signal.screenKind === 'super_rebirth_modal') {
-      return { next: { ...state, pendingSell: null }, action: { type: 'none' } };
-    }
     if (
-      (signal.source === 'hook_space' || signal.source === 'hook_enter') &&
-      signal.screenKind === 'hud' &&
-      !state.pendingSell
+      effectiveScreenKind === 'upgrade_modal' ||
+      effectiveScreenKind === 'rebirth_modal' ||
+      effectiveScreenKind === 'super_rebirth_modal'
     ) {
-      return { next: state, action: { type: 'none' } };
-    }
-    // Prevent double-committing the same sale within 1,200ms
-    if (now - state.lastCommittedSaleAt < 1_200) {
       return { next: { ...state, pendingSell: null }, action: { type: 'none' } };
     }
-    const targetDroidId = state.pendingSell?.droidId ?? recentCard?.droidId ?? null;
-    const targetVariant = state.pendingSell?.variant ?? recentCard?.variant ?? null;
+    // Require either an armed pendingSell OR sell_modal on screen before accepting confirm_sell!
+    if (!freshPending && effectiveScreenKind !== 'sell_modal') {
+      return { next: { ...state, pendingSell: null }, action: { type: 'none' } };
+    }
+    // 3.5s post-sale lockout prevents double-commits unless a brand-new card resolved after the last sale!
+    if (
+      !hasNewCardSinceLastSale &&
+      state.lastCommittedSaleAt > 0 &&
+      now - state.lastCommittedSaleAt < RECENT_SALE_LOCKOUT_MS
+    ) {
+      return {
+        next: { ...state, pendingSell: null, completedSellAwaitingCard: null },
+        action: { type: 'none' },
+      };
+    }
+    const targetDroidId = freshPending?.droidId ?? recentCard?.droidId ?? null;
+    const targetVariant = freshPending?.variant ?? recentCard?.variant ?? null;
 
     if (targetDroidId) {
       return {
@@ -228,15 +277,18 @@ export function onInputSignal(
       };
     }
 
-    // Confirmed sell BEFORE Thread 2 OCR finished reading the card -> pin backfill slot!
-    return {
-      next: {
-        ...state,
-        pendingSell: null,
-        completedSellAwaitingCard: { at: now, source: signal.source },
-      },
-      action: { type: 'awaiting_card_for_sell', source: signal.source },
-    };
+    // Confirmed sell BEFORE Thread 2 OCR finished reading the card -> pin backfill slot ONLY if card just opened!
+    if (effectiveScreenKind === 'droid_card' || effectiveScreenKind === 'sell_modal' || freshPending) {
+      return {
+        next: {
+          ...state,
+          pendingSell: null,
+          completedSellAwaitingCard: { at: now, source: signal.source },
+        },
+        action: { type: 'awaiting_card_for_sell', source: signal.source },
+      };
+    }
+    return { next: { ...state, pendingSell: null }, action: { type: 'none' } };
   }
 
   if (signal.action === 'close_card') {
@@ -266,13 +318,34 @@ export function onModalTransition(
 ): { next: SellMachineState; action: SellMachineAction } {
   const prevKind = state.currentScreenKind;
   const recentCard = getFreshActiveCard(state, now);
+  const freshPending = getFreshPendingSell(state, now);
+  const hasNewCardSinceLastSale = Boolean(
+    recentCard && recentCard.seenAt > state.lastCommittedSaleAt
+  );
 
   if (nextKind === 'sell_modal') {
+    // Late in-flight sell_modal OCR arriving 50–1,500ms AFTER confirm_sell already committed:
+    // ignore completely so it never re-arms pendingSell or completedSellAwaitingCard!
+    if (
+      !hasNewCardSinceLastSale &&
+      state.lastCommittedSaleAt > 0 &&
+      now - state.lastCommittedSaleAt < RECENT_SALE_LOCKOUT_MS
+    ) {
+      return {
+        next: {
+          ...state,
+          currentScreenKind: 'sell_modal',
+          pendingSell: null,
+          completedSellAwaitingCard: null,
+        },
+        action: { type: 'none' },
+      };
+    }
     const targetDroidId =
-      recentCard?.droidId ?? state.pendingSell?.droidId ?? explicitSellInfo?.droidId ?? null;
+      recentCard?.droidId ?? freshPending?.droidId ?? explicitSellInfo?.droidId ?? null;
     const targetVariant =
-      recentCard?.variant ?? state.pendingSell?.variant ?? explicitSellInfo?.variant ?? null;
-    const wasAlreadyArmed = Boolean(state.pendingSell);
+      recentCard?.variant ?? freshPending?.variant ?? explicitSellInfo?.variant ?? null;
+    const wasAlreadyArmed = Boolean(freshPending);
     return {
       next: {
         ...state,
@@ -280,9 +353,9 @@ export function onModalTransition(
         pendingSell: {
           droidId: targetDroidId,
           variant: targetVariant,
-          armedAt: state.pendingSell?.armedAt ?? now,
+          armedAt: freshPending?.armedAt ?? now,
           seenSellModal: true,
-          armedBy: state.pendingSell?.armedBy ?? 'sell_modal',
+          armedBy: freshPending?.armedBy ?? 'sell_modal',
         },
       },
       action: wasAlreadyArmed
@@ -295,14 +368,18 @@ export function onModalTransition(
     // A DROID SOLD! toast lingers ~1–2.5s after a confirmed click/key sale; ignore it AND never
     // arm completedSellAwaitingCard within 3.5s of an already-committed sale so the next card opened
     // (e.g. a Kyber copy of the same droid) cannot be double-deleted!
-    if (now - state.lastCommittedSaleAt < 3_500) {
+    if (
+      !hasNewCardSinceLastSale &&
+      state.lastCommittedSaleAt > 0 &&
+      now - state.lastCommittedSaleAt < RECENT_SALE_LOCKOUT_MS
+    ) {
       return {
         next: { ...state, currentScreenKind: 'droid_sold', pendingSell: null, completedSellAwaitingCard: null },
         action: { type: 'none' },
       };
     }
-    const targetDroidId = state.pendingSell?.droidId ?? recentCard?.droidId ?? null;
-    const targetVariant = state.pendingSell?.variant ?? recentCard?.variant ?? null;
+    const targetDroidId = freshPending?.droidId ?? recentCard?.droidId ?? null;
+    const targetVariant = freshPending?.variant ?? recentCard?.variant ?? null;
     if (targetDroidId) {
       return {
         next: {
@@ -334,20 +411,29 @@ export function onModalTransition(
   }
 
   // Exiting sell_modal to HUD (or another non-card screen):
-  // If NOT explicitly cancelled within 500ms and NOT already committed by confirm_sell click/key, commit now!
+  // If NOT explicitly cancelled within 600ms and NOT already committed within 3.5s, commit now!
   if (
-    state.pendingSell &&
-    state.pendingSell.seenSellModal &&
+    freshPending &&
+    freshPending.seenSellModal &&
     nextKind !== 'droid_card'
   ) {
-    const pending = state.pendingSell;
-    if (now - state.lastSellCancelledAt < 500 || now - state.lastCommittedSaleAt < 1_200) {
+    if (
+      now - state.lastSellCancelledAt < 600 ||
+      (!hasNewCardSinceLastSale &&
+        state.lastCommittedSaleAt > 0 &&
+        now - state.lastCommittedSaleAt < RECENT_SALE_LOCKOUT_MS)
+    ) {
       return {
-        next: { ...state, currentScreenKind: nextKind, pendingSell: null },
+        next: {
+          ...state,
+          currentScreenKind: nextKind,
+          pendingSell: null,
+          completedSellAwaitingCard: null,
+        },
         action: { type: 'none' },
       };
     }
-    if (pending.droidId) {
+    if (freshPending.droidId) {
       return {
         next: {
           ...state,
@@ -360,34 +446,41 @@ export function onModalTransition(
         },
         action: {
           type: 'commit_sell',
-          droidId: pending.droidId,
-          variant: pending.variant,
+          droidId: freshPending.droidId,
+          variant: freshPending.variant,
           source: 'sell_modal_dismiss',
         },
       };
     }
+    if (now - freshPending.armedAt <= 2_500) {
+      return {
+        next: {
+          ...state,
+          currentScreenKind: nextKind,
+          pendingSell: null,
+          completedSellAwaitingCard: { at: now, source: 'sell_modal_dismiss' },
+        },
+        action: { type: 'awaiting_card_for_sell', source: 'sell_modal_dismiss' },
+      };
+    }
     return {
-      next: {
-        ...state,
-        currentScreenKind: nextKind,
-        pendingSell: null,
-        completedSellAwaitingCard: { at: now, source: 'sell_modal_dismiss' },
-      },
-      action: { type: 'awaiting_card_for_sell', source: 'sell_modal_dismiss' },
+      next: { ...state, currentScreenKind: nextKind, pendingSell: null },
+      action: { type: 'none' },
     };
   }
 
-  // Returning to HUD from droid_card: track leftCardAt so stale cards expire after 4s
+  // Returning to HUD from droid_card: stamp leftCardAt immediately so gameplay disarms after 1.8s
   let nextActiveCard = state.activeCard;
   let nextLeftAt = state.leftCardAt;
-  let nextPending = state.pendingSell;
+  let nextPending = freshPending;
 
   if (nextKind === 'hud') {
-    if (prevKind === 'droid_card' && nextActiveCard) {
+    if (nextActiveCard) {
       nextLeftAt = nextLeftAt ?? now;
-    } else if (nextActiveCard && nextLeftAt && now - nextLeftAt > 4_000) {
-      nextActiveCard = null;
-      nextLeftAt = null;
+      if (now - nextLeftAt > 1_800 && !nextPending?.seenSellModal) {
+        nextActiveCard = null;
+        nextLeftAt = null;
+      }
     }
     // Expire click_sell arming if sell_modal never appeared within 1.5s
     if (nextPending && !nextPending.seenSellModal && now - nextPending.armedAt > 1_500) {

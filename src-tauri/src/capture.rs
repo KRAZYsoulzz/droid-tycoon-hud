@@ -1,12 +1,23 @@
+use base64::Engine as _;
+use image::codecs::jpeg::JpegEncoder;
+use image::ExtendedColorType;
 use serde::Serialize;
 
 #[cfg(windows)]
-use windows::Win32::Foundation::{BOOL, LPARAM, RECT};
+use windows::Win32::Foundation::{BOOL, HWND, LPARAM, RECT};
+#[cfg(windows)]
+use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 #[cfg(windows)]
 use windows::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, EnumDisplayMonitors,
     GetDC, GetMonitorInfoW, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
     DIB_RGB_COLORS, HDC, HMONITOR, MONITORINFO, SRCCOPY,
+};
+#[cfg(windows)]
+use windows::Win32::UI::WindowsAndMessaging::{
+    EnumWindows, GetClassNameW, GetWindowLongW, GetWindowRect, GetWindowTextW,
+    GetWindowThreadProcessId, IsIconic, IsWindowVisible, GWL_EXSTYLE, WS_EX_TOOLWINDOW,
+    WS_EX_TRANSPARENT,
 };
 
 #[derive(Debug, Clone, Serialize)]
@@ -331,4 +342,286 @@ pub fn isolate_purple_tier_rgba(rgba: &[u8]) -> Vec<u8> {
         d[3] = 255;
     }
     out
+}
+
+/// Encodes an RGBA image slice into a compact `data:image/jpeg;base64,...` data URL.
+pub fn encode_rgba_to_jpeg_data_url(
+    rgba: &[u8],
+    width: usize,
+    height: usize,
+    quality: u8,
+) -> Option<String> {
+    if width == 0 || height == 0 || rgba.len() < width * height * 4 {
+        return None;
+    }
+    let mut rgb = Vec::with_capacity(width * height * 3);
+    for px in rgba[..width * height * 4].chunks_exact(4) {
+        rgb.push(px[0]);
+        rgb.push(px[1]);
+        rgb.push(px[2]);
+    }
+    let mut buf: Vec<u8> = Vec::with_capacity(width * height / 3);
+    let mut enc = JpegEncoder::new_with_quality(&mut buf, quality.clamp(30, 95));
+    if enc
+        .encode(&rgb, width as u32, height as u32, ExtendedColorType::Rgb8)
+        .is_err()
+    {
+        return None;
+    }
+    let b64 = base64::engine::general_purpose::STANDARD.encode(&buf);
+    Some(format!("data:image/jpeg;base64,{b64}"))
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MonitorVisibility {
+    pub fortnite_found: bool,
+    pub fortnite_on_monitor: bool,
+    pub center_visible: bool,
+    pub hud_visible: bool,
+}
+
+#[cfg(windows)]
+fn rect_area(r: &RECT) -> i64 {
+    let w = (r.right - r.left).max(0) as i64;
+    let h = (r.bottom - r.top).max(0) as i64;
+    w * h
+}
+
+#[cfg(windows)]
+fn rect_intersection_area(a: &RECT, b: &RECT) -> i64 {
+    let left = a.left.max(b.left);
+    let top = a.top.max(b.top);
+    let right = a.right.min(b.right);
+    let bottom = a.bottom.min(b.bottom);
+    if right <= left || bottom <= top {
+        0
+    } else {
+        ((right - left) as i64) * ((bottom - top) as i64)
+    }
+}
+
+#[cfg(windows)]
+fn is_window_cloaked(hwnd: HWND) -> bool {
+    unsafe {
+        let mut cloaked: u32 = 0;
+        let ok = DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_CLOAKED,
+            &mut cloaked as *mut u32 as *mut std::ffi::c_void,
+            std::mem::size_of::<u32>() as u32,
+        )
+        .is_ok();
+        ok && cloaked != 0
+    }
+}
+
+/// Fast Win32 check (zero OpenProcess handles — 100% EasyAntiCheat-friendly)
+/// verifying whether `hwnd` is the live Unreal Engine Fortnite client window.
+#[cfg(windows)]
+pub fn is_fortnite_hwnd(hwnd: HWND) -> bool {
+    if hwnd.0.is_null() {
+        return false;
+    }
+    unsafe {
+        if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+            return false;
+        }
+        let mut pid: u32 = 0;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid == 0 || pid == std::process::id() {
+            return false;
+        }
+
+        let mut class_buf = [0u16; 64];
+        let class_len = GetClassNameW(hwnd, &mut class_buf) as usize;
+        if class_len == 0 {
+            return false;
+        }
+        let class_name = String::from_utf16_lossy(&class_buf[..class_len]);
+
+        let mut title_buf = [0u16; 64];
+        let title_len = GetWindowTextW(hwnd, &mut title_buf) as usize;
+        if title_len == 0 {
+            return false;
+        }
+        let title = String::from_utf16_lossy(&title_buf[..title_len]);
+        let trimmed = title.trim();
+
+        (class_name.eq_ignore_ascii_case("UnrealWindow")
+            && trimmed.len() >= 8
+            && trimmed[..8].eq_ignore_ascii_case("Fortnite"))
+            || trimmed.eq_ignore_ascii_case("Fortnite")
+    }
+}
+
+#[cfg(windows)]
+struct VisibilityScanCtx {
+    self_pid: u32,
+    fortnite_found: bool,
+    fortnite_rect: Option<RECT>,
+    occluders_above: Vec<RECT>,
+}
+
+#[cfg(windows)]
+unsafe extern "system" fn visibility_enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    let ctx = &mut *(lparam.0 as *mut VisibilityScanCtx);
+    if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() || is_window_cloaked(hwnd) {
+        return BOOL(1);
+    }
+
+    let mut rect = RECT::default();
+    if GetWindowRect(hwnd, &mut rect).is_err() {
+        return BOOL(1);
+    }
+    let w = rect.right - rect.left;
+    let h = rect.bottom - rect.top;
+    if w < 120 || h < 80 {
+        return BOOL(1);
+    }
+
+    if is_fortnite_hwnd(hwnd) {
+        ctx.fortnite_found = true;
+        ctx.fortnite_rect = Some(rect);
+        // Stop enumerating once we reach Fortnite in top-to-bottom Z-order;
+        // anything below Fortnite cannot occlude it!
+        return BOOL(0);
+    }
+
+    let mut pid: u32 = 0;
+    GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    if pid == ctx.self_pid {
+        // Ignore our compact HUD, Mini, Bar, Toast, and Buddy overlays;
+        // ONLY treat Command Deck (large workspace >= 680x480) as an occluder!
+        if w >= 680 && h >= 480 {
+            ctx.occluders_above.push(rect);
+        }
+        return BOOL(1);
+    }
+
+    let ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+    if (ex_style & WS_EX_TRANSPARENT.0) != 0 {
+        return BOOL(1);
+    }
+    if (ex_style & WS_EX_TOOLWINDOW.0) != 0 && (w < 480 || h < 320) {
+        return BOOL(1);
+    }
+
+    // Ignore the desktop wallpaper/shell background host windows
+    let mut class_buf = [0u16; 48];
+    let class_len = GetClassNameW(hwnd, &mut class_buf) as usize;
+    if class_len > 0 {
+        let cname = String::from_utf16_lossy(&class_buf[..class_len]);
+        if cname == "Progman"
+            || cname == "WorkerW"
+            || cname == "Shell_TrayWnd"
+            || cname == "Shell_SecondaryTrayWnd"
+        {
+            return BOOL(1);
+        }
+    }
+
+    ctx.occluders_above.push(rect);
+    BOOL(1)
+}
+
+/// Checks whether Fortnite is visible on `mon` (supports dual-monitor unfocused play)
+/// and whether non-overlay windows (e.g. Command Deck, browser, Discord) cover its Center or HUD zones.
+pub fn check_fortnite_visibility_on_monitor(mon: &MonitorInfo) -> MonitorVisibility {
+    #[cfg(windows)]
+    {
+        let mut ctx = VisibilityScanCtx {
+            self_pid: std::process::id(),
+            fortnite_found: false,
+            fortnite_rect: None,
+            occluders_above: Vec::with_capacity(12),
+        };
+        unsafe {
+            let _ = EnumWindows(
+                Some(visibility_enum_proc),
+                LPARAM(&mut ctx as *mut VisibilityScanCtx as isize),
+            );
+        }
+
+        let Some(fn_rect) = ctx.fortnite_rect else {
+            return MonitorVisibility {
+                fortnite_found: false,
+                fortnite_on_monitor: false,
+                center_visible: false,
+                hud_visible: false,
+            };
+        };
+
+        let mon_rect = RECT {
+            left: mon.x,
+            top: mon.y,
+            right: mon.x + mon.width,
+            bottom: mon.y + mon.height,
+        };
+        let mon_area = rect_area(&mon_rect).max(1);
+        let fn_overlap = rect_intersection_area(&fn_rect, &mon_rect);
+        if (fn_overlap as f64) < (mon_area as f64) * 0.40 {
+            return MonitorVisibility {
+                fortnite_found: true,
+                fortnite_on_monitor: false,
+                center_visible: false,
+                hud_visible: false,
+            };
+        }
+
+        let safe = get_modal_safe_rect(mon.width, mon.height);
+        let sx0 = mon.x + safe.x;
+        let sy0 = mon.y + safe.y;
+
+        let center_zone = RECT {
+            left: sx0 + ((safe.w as f64) * 0.22).round() as i32,
+            top: sy0 + ((safe.h as f64) * 0.18).round() as i32,
+            right: sx0 + ((safe.w as f64) * 0.78).round() as i32,
+            bottom: sy0 + ((safe.h as f64) * 0.82).round() as i32,
+        };
+        let is_ultrawide = (mon.width as f64) / (mon.height.max(1) as f64) > 1.85;
+        let hx0 = if is_ultrawide { mon.x } else { sx0 };
+        let hw = if is_ultrawide {
+            safe.x + ((safe.w as f64) * 0.36).round() as i32
+        } else {
+            ((safe.w as f64) * 0.38).round() as i32
+        };
+        let hud_zone = RECT {
+            left: hx0,
+            top: sy0 + ((safe.h as f64) * 0.68).round() as i32,
+            right: (hx0 + hw).min(mon.x + mon.width),
+            bottom: (sy0 + ((safe.h as f64) * 0.94).round() as i32).min(mon.y + mon.height),
+        };
+
+        let center_area = rect_area(&center_zone).max(1) as f64;
+        let hud_area = rect_area(&hud_zone).max(1) as f64;
+
+        let mut center_occ = 0.0f64;
+        let mut hud_occ = 0.0f64;
+        for occ in &ctx.occluders_above {
+            let co = rect_intersection_area(occ, &center_zone) as f64;
+            let ho = rect_intersection_area(occ, &hud_zone) as f64;
+            center_occ += co;
+            if ho > hud_occ {
+                hud_occ = ho;
+            }
+        }
+
+        MonitorVisibility {
+            fortnite_found: true,
+            fortnite_on_monitor: true,
+            center_visible: (center_occ / center_area) < 0.25,
+            hud_visible: (hud_occ / hud_area) < 0.18,
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = mon;
+        MonitorVisibility {
+            fortnite_found: true,
+            fortnite_on_monitor: true,
+            center_visible: true,
+            hud_visible: true,
+        }
+    }
 }

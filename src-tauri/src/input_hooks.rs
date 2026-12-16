@@ -1,5 +1,5 @@
 use serde::Serialize;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicU64, Ordering};
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
@@ -8,9 +8,10 @@ use tauri::{AppHandle, Emitter, Manager};
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 #[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, DispatchMessageW, GetMessageW, PostThreadMessageW, SetWindowsHookExW,
-    TranslateMessage, UnhookWindowsHookEx, HHOOK, KBDLLHOOKSTRUCT, MSG, MSLLHOOKSTRUCT,
-    WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_LBUTTONDOWN, WM_QUIT, WM_SYSKEYDOWN,
+    CallNextHookEx, DispatchMessageW, GetForegroundWindow, GetMessageW, PostThreadMessageW,
+    SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx, HHOOK, KBDLLHOOKSTRUCT, MSG,
+    MSLLHOOKSTRUCT, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_LBUTTONDOWN, WM_QUIT,
+    WM_SYSKEYDOWN,
 };
 
 #[derive(Debug, Clone, Serialize)]
@@ -29,6 +30,9 @@ static GAME_HOOKS_ACTIVE: AtomicBool = AtomicBool::new(false);
 static HOOK_THREAD_ID: AtomicU32 = AtomicU32::new(0);
 static LAST_MOUSE_X: AtomicU32 = AtomicU32::new(0);
 static LAST_MOUSE_Y: AtomicU32 = AtomicU32::new(0);
+static LAST_FG_HWND: AtomicIsize = AtomicIsize::new(0);
+static LAST_FG_IS_FORTNITE: AtomicBool = AtomicBool::new(false);
+static LAST_FG_CHECK_MS: AtomicU64 = AtomicU64::new(0);
 
 fn now_ms() -> u64 {
     SystemTime::now()
@@ -37,8 +41,38 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+#[cfg(windows)]
+fn is_fortnite_foreground() -> bool {
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg.0.is_null() {
+            return false;
+        }
+        let raw = fg.0 as isize;
+        let now = now_ms();
+        if raw == LAST_FG_HWND.load(Ordering::Relaxed)
+            && now.saturating_sub(LAST_FG_CHECK_MS.load(Ordering::Relaxed)) < 500
+        {
+            return LAST_FG_IS_FORTNITE.load(Ordering::Relaxed);
+        }
+        let is_fn = crate::capture::is_fortnite_hwnd(fg);
+        LAST_FG_HWND.store(raw, Ordering::Relaxed);
+        LAST_FG_IS_FORTNITE.store(is_fn, Ordering::Relaxed);
+        LAST_FG_CHECK_MS.store(now, Ordering::Relaxed);
+        is_fn
+    }
+}
+
+#[cfg(not(windows))]
+fn is_fortnite_foreground() -> bool {
+    false
+}
+
 fn emit_raw_input(kind: &'static str, x: i32, y: i32) {
-    if !HOOK_RUNNING.load(Ordering::Relaxed) || !GAME_HOOKS_ACTIVE.load(Ordering::Relaxed) {
+    if !HOOK_RUNNING.load(Ordering::Relaxed)
+        || !GAME_HOOKS_ACTIVE.load(Ordering::Relaxed)
+        || !is_fortnite_foreground()
+    {
         return;
     }
     if let Some(app) = HOOK_APP.get() {

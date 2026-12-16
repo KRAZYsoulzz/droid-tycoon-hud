@@ -30,7 +30,12 @@ import {
   getNextVariant,
 } from '../data';
 import { findFriendsNeedingDroid, isValidShareCode, normalizeShareCode } from '../lib/friendSync';
-import { getDroidNeedTimeline, getNextRebirthProgress, getUpcomingNeeds } from '../lib/sellAdvisor';
+import {
+  evaluateScannedCardVerdict,
+  getDroidNeedTimeline,
+  getNextRebirthProgress,
+  getUpcomingNeeds,
+} from '../lib/sellAdvisor';
 import type { TrackerState } from '../store/useTrackerStore';
 import type {
   AdvisorOptions,
@@ -57,7 +62,7 @@ interface CompactHudProps {
   updateStatus?: UpdateStatusEvent | null;
   onInstallUpdate?: () => void;
   undoNotice: UndoableNotice | null;
-  activeCardToast?: { droidId: string; variant: VariantId } | null;
+  activeCardToast?: { droidId: string; variant: VariantId; isIconic?: boolean } | null;
   onUndoNotice: () => void;
   onDismissUndo: () => void;
   onToggleMode: () => void;
@@ -207,13 +212,24 @@ export const CompactHud: React.FC<CompactHudProps> = ({
 
   const activeCardVerdict = useMemo(() => {
     if (!activeCardToast) return null;
-    const exact = state.inventory.find(
-      (i) => i.droidId === activeCardToast.droidId && i.variant === activeCardToast.variant
-    );
-    if (exact && verdicts[exact.uid]) return verdicts[exact.uid];
-    const anyMatch = state.inventory.find((i) => i.droidId === activeCardToast.droidId);
-    return anyMatch ? verdicts[anyMatch.uid] ?? null : null;
-  }, [activeCardToast, state.inventory, verdicts]);
+    return evaluateScannedCardVerdict({
+      inventory: state.inventory,
+      verdicts,
+      cycleId: state.cycleId,
+      currentRebirth: state.currentRebirth,
+      options: state.advisorOptions,
+      droidId: activeCardToast.droidId,
+      variant: activeCardToast.variant,
+      isIconic: activeCardToast.isIconic,
+    });
+  }, [
+    activeCardToast,
+    state.advisorOptions,
+    state.currentRebirth,
+    state.cycleId,
+    state.inventory,
+    verdicts,
+  ]);
 
   const activeCardTimeline = useMemo(() => {
     if (!activeCardToast) return null;
@@ -547,6 +563,7 @@ export const CompactHud: React.FC<CompactHudProps> = ({
           verdict={activeCardVerdict}
           timeline={activeCardTimeline}
           friendMatches={activeCardFriendMatches}
+          isIconic={Boolean(activeCardToast.isIconic)}
         />
       )}
 

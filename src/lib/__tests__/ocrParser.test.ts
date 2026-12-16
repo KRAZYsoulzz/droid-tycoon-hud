@@ -336,7 +336,14 @@ describe('ocrParser', () => {
         droid_card_actions: ['WORK 10/13', 'LOUNGE 6/7', 'IG CUSTOMIZE', 'CLOSE'],
       },
     });
-    expect(b2emoWithHatNoise.modal).toBeNull();
+    expect(b2emoWithHatNoise.modal).toMatchObject({
+      kind: 'droid_card',
+      droidId: 'B2EMO',
+      variant: 'BASE',
+      rarity: 'ICONIC',
+      isIconic: true,
+      unlistedIconic: true,
+    });
 
     const beskarWithIncomeHatNoise = parseScannerFrame({
       ok: true,
@@ -865,8 +872,94 @@ describe('ocrParser', () => {
         droid_card_actions: ['WORK 29/31', 'SWAP 2/2', 'RETURN', 'CLOSE'],
       },
     });
-    expect(b2emoCompanion.modal).toBeNull();
+    expect(b2emoCompanion.modal).toMatchObject({
+      kind: 'droid_card',
+      droidId: 'B2EMO',
+      variant: 'BASE',
+      rarity: 'ICONIC',
+      isIconic: true,
+      unlistedIconic: true,
+    });
     expect(b2emoCompanion.cardDiagnostic).toBeUndefined();
+  });
+
+  it('prevents B2EMO with background PITA text from matching PIT, resolves 2-char IG [BESKAR] via fuzzy stats, and rejects SWAP 2/2 & LOUNGE 8/1 slot corruption', () => {
+    // 1. Exact B2EMO + background "PITA" / "LO PITU" + "SWAP 2/2" + "LOUNGE 6/1" from live diagnostic.log:
+    const b2emoWithBgPita = parseScannerFrame({
+      ok: true,
+      screenKind: 'droid_card',
+      rois: {
+        droid_card_actions: [
+          'WORK S1/Sr',
+          'DEFAULTICONIC AA SWAP 2/2',
+          '2x Senp Credi x LOUNGE 6/1',
+          'F RETURN',
+          'CLOSE',
+        ],
+        droid_card_meta: [
+          'S1/Sr',
+          'B2EMO',
+          'DEFAULTICONIC AA',
+          'PITA',
+          '2x Senp Credi',
+          '+30% orticat Amount',
+          'CUSTOMNZE',
+          '15%/s Worker',
+        ],
+        droid_card_name: ['PITA', 'B2EMO', 'DEFAULTICONIC AA'],
+      },
+    });
+    expect(b2emoWithBgPita.modal).toMatchObject({
+      kind: 'droid_card',
+      droidId: 'B2EMO',
+      variant: 'BASE',
+      rarity: 'ICONIC',
+      isIconic: true,
+      unlistedIconic: true,
+      workUsed: undefined,
+      workMax: undefined,
+      loungeUsed: undefined,
+      loungeMax: undefined,
+    });
+
+    // 2. Valid OCR digit normalization on slots ("WAORK 31/SI" -> 31/51, "LOUNGE 5/I1" -> 5/11)
+    const validFuzzySlots = parseScannerFrame({
+      ok: true,
+      screenKind: 'droid_card',
+      rois: {
+        droid_card_name: ['LOADLIFTER'],
+        droid_card_meta: ['KYBER MVTHIC', 'FUSHON1/3', '+2.6/sec Droid orafting', '4.15M/S Worker'],
+        droid_card_actions: ['WAORK 31/SI', 'SWAP 2/2', 'LOUNGE 5/I1', '+10% CUSTOMNZE', 'SELL', 'CLOSE'],
+      },
+    });
+    expect(validFuzzySlots.modal).toMatchObject({
+      kind: 'droid_card',
+      droidId: 'LOADLIFTER',
+      variant: 'KYBER',
+      rarity: 'MYTHIC',
+      workUsed: 31,
+      workMax: 51,
+      loungeUsed: 5,
+      loungeMax: 11,
+    });
+
+    // 3. 2-char "IG" title missed by OCR, with fuzzy "BESKAR MVTHIC" + "+260 Max Healtt" + "92.80K/s Bgttle"
+    const igBeskarFuzzy = parseScannerFrame({
+      ok: true,
+      screenKind: 'droid_card',
+      rois: {
+        droid_card_name: ['+260 Max Healtt', '92.80K/s Bgttle'],
+        droid_card_income: ['92.80K/s Bgttle'],
+        droid_card_meta: ['BESKAR MVTHIC', '+260 Max Healtt', '92.80K/s Bgttle'],
+        droid_card_actions: ['WORK 32/33', 'LOUNGE 5/11', 'CUSTOMNZE', 'SELL', 'CLOSE'],
+      },
+    });
+    expect(igBeskarFuzzy.modal).toMatchObject({
+      kind: 'droid_card',
+      droidId: 'IG',
+      variant: 'BESKAR',
+      rarity: 'MYTHIC',
+    });
   });
 });
 

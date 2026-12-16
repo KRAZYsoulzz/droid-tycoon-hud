@@ -8,7 +8,15 @@ import { TipCreatorModal } from './components/TipCreatorModal';
 import { TutorialModal } from './components/TutorialModal';
 import { GAME_DATA, VARIANT_RANK, VARIANT_STYLES, getNextVariant, getPreviousVariant, parseCompactNumber } from './data';
 import { parseScannerFrame, type OcrScanOutput } from './lib/ocrParser';
-import { evaluateInventory, getDroidNeedTimeline, getNextRebirthProgress, getUpcomingNeeds } from './lib/sellAdvisor';
+import {
+  evaluateInventory,
+  evaluateScannedCardVerdict,
+  getDroidNeedTimeline,
+  getFusionCoveredBaseIds,
+  getNextRebirthProgress,
+  getUpcomingNeeds,
+  isIconicDroidId,
+} from './lib/sellAdvisor';
 import {
   createInitialSellMachineState,
   onDroidCardResolved,
@@ -121,7 +129,9 @@ export function App() {
   const [activeCardToast, setActiveCardToast] = useState<{
     droidId: string;
     variant: VariantId;
+    isIconic?: boolean;
   } | null>(null);
+  const [appVersion, setAppVersion] = useState<string | undefined>(undefined);
   const [friendProfiles, setFriendProfiles] = useState<Record<string, FriendProfileSnapshot>>({});
   const [friendSyncStatus, setFriendSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'error'>('idle');
   const [friendSyncError, setFriendSyncError] = useState<string | null>(null);
@@ -506,10 +516,10 @@ export function App() {
         return;
       }
 
-      // Check fusion shortcut (e.g., RIV-3T covering RIC / IG / KX)
+      // Check covering fusion (all fusion recipes + shortcuts, e.g. LOW-MO -> LOADLIFTER, RIV-3T -> RIC/IG/KX)
       const shortcutMet = state.inventory.find((i) => {
-        const covers = GAME_DATA.fusionShortcuts[i.droidId];
-        return Boolean(covers?.includes(droidId) && (VARIANT_RANK[i.variant] ?? 1) >= reqRank);
+        const covers = getFusionCoveredBaseIds(i.droidId);
+        return covers.includes(droidId) && (VARIANT_RANK[i.variant] ?? 1) >= reqRank;
       });
       if (shortcutMet) {
         removeDroid(shortcutMet.uid);
@@ -567,8 +577,31 @@ export function App() {
       rawSummary?: string[],
       kyberColor?: KyberColor,
       detectedLocation: DroidLocation = 'work',
-      frameHash?: string
+      frameHash?: string,
+      explicitIconic?: boolean
     ) => {
+      const iconicCard = isIconicDroidId(droidId, explicitIconic);
+
+      // Iconic droids (B2EMO, BB-8, R2-D2, CHOPPER, etc.) are never part of Rebirths or Fusions:
+      // show a clean "ICONIC · NOT IN REBIRTHS" toast and never pollute Rebirth inventory or arm sells!
+      if (iconicCard) {
+        if (hasOwnerControls && (isManual || Date.now() - lastCloseCardAtRef.current >= 450)) {
+          setActiveCardToast({ droidId, variant, isIconic: true });
+        }
+        const iconicKey = `ICONIC:${droidId}:${variant}`;
+        if (iconicKey !== lastCardKeyRef.current || isManual) {
+          lastCardKeyRef.current = iconicKey;
+          if (isManual) {
+            pushDetection({
+              type: 'droid_card',
+              summary: `Iconic Card: ${droidId} [${variant}] · Not needed for Rebirths`,
+              rawLines: rawSummary,
+            });
+          }
+        }
+        return;
+      }
+
       const { next, action } = onDroidCardResolved(
         sellMachineRef.current,
         { droidId, variant, frameHash },
@@ -587,7 +620,7 @@ export function App() {
 
       // Always show the live Droid Info Panel toast while the card is open (even if already in base)
       if (hasOwnerControls && (isManual || Date.now() - lastCloseCardAtRef.current >= 450)) {
-        setActiveCardToast({ droidId, variant });
+        setActiveCardToast({ droidId, variant, isIconic: false });
       }
 
       const cardKey = `${droidId}:${variant}`;
@@ -830,7 +863,9 @@ export function App() {
           const prevNum = parseCompactNumber(current);
           const nextNum = parseCompactNumber(incoming);
           if (prevNum !== null && prevNum > 0 && nextNum !== null) {
-            const suddenDrop = nextNum < prevNum * 0.1 && prevNum >= 100;
+            const suddenDrop =
+              (prevNum >= 100 && nextNum < prevNum * 0.15) ||
+              (prevNum >= 10 && nextNum <= Math.floor(prevNum * 0.25));
             const suddenSpike = nextNum > prevNum * 5 && nextNum - prevNum >= 50;
             if (suddenDrop || suddenSpike) {
               const prevPending = pendingCurrencyRef.current[field];
@@ -875,14 +910,14 @@ export function App() {
           updateTelemetry(telemetryPatch);
         }
         if (!loggedFirstHudLockRef.current) {
-          loggedFirstHudLockRef.current = true;
           const parts = [
-            parsed.hud.creditsText && `Credits ${parsed.hud.creditsText}`,
-            parsed.hud.upgradeChipsText && `Chips ${parsed.hud.upgradeChipsText}`,
-            parsed.hud.novaCrystalsText && `Nova ${parsed.hud.novaCrystalsText}`,
-            parsed.hud.kyberCrystalsText && `Kyber ${parsed.hud.kyberCrystalsText}`,
+            guardedCredits && `Credits ${guardedCredits}`,
+            guardedChips && `Chips ${guardedChips}`,
+            guardedNova && `Nova ${guardedNova}`,
+            guardedKyber && `Kyber ${guardedKyber}`,
           ].filter(Boolean);
-          if (parts.length > 0) {
+          if (guardedCredits && parts.length >= 2) {
+            loggedFirstHudLockRef.current = true;
             pushDetection({
               type: 'hud',
               summary: `Live HUD Synced: ${parts.join(' · ')} (${res.monitorLabel ?? 'Display'})`,
@@ -946,19 +981,11 @@ export function App() {
           // Keep pendingHudRbRef across brief HUD OCR misses / Pass-1 before Pass-2 glare merge
         } else {
           const detectedRb = parsed.hud.rebirthLevel;
-          if (isManual) {
-            const allowManualHudJump =
-              state.currentRebirth === 0 ||
-              detectedRb === state.currentRebirth ||
-              detectedRb === state.currentRebirth + 1;
-            if (allowManualHudJump) {
-              pendingHudRbRef.current = { value: detectedRb, count: 1, ts: nowRbTs };
-              if (detectedRb !== state.currentRebirth) {
-                rbPeakCreditsRef.current =
-                  liveCreditsVal !== null ? { rb: detectedRb, peak: liveCreditsVal } : null;
-                setCurrentRebirth(detectedRb);
-              }
-            }
+          if (isManual && state.currentRebirth === 0) {
+            pendingHudRbRef.current = { value: detectedRb, count: 1, ts: nowRbTs };
+            rbPeakCreditsRef.current =
+              liveCreditsVal !== null ? { rb: detectedRb, peak: liveCreditsVal } : null;
+            setCurrentRebirth(detectedRb);
           } else if (detectedRb === state.currentRebirth) {
             // Reset any pending glitch streak whenever the live HUD agrees with current RB.
             pendingHudRbRef.current = null;
@@ -1038,11 +1065,15 @@ export function App() {
             pending.preChips != null &&
             pending.chipCost != null &&
             pending.chipCost >= Math.max(20, pending.preChips * 0.015) &&
-            Boolean(wgcWatcherRef.current?.isRunning() && wgcWatcherRef.current?.isPaddleReady());
+            Boolean(
+              (wgcWatcherRef.current?.isRunning() && wgcWatcherRef.current?.isPaddleReady()) ||
+                (state.autoScanEnabled && window.droidHud?.triggerHudRefresh && paddleStatus?.ready)
+            );
 
           if (canVerifyChips) {
             pending.closedAt = Date.now();
             wgcWatcherRef.current?.triggerImmediateHudRefresh();
+            void window.droidHud?.triggerHudRefresh?.();
             pending.fallbackTimerId = window.setTimeout(() => {
               const cur = pendingUpgradeRef.current;
               if (!cur || cur !== pending) return;
@@ -1298,7 +1329,8 @@ export function App() {
           parsed.rawSummary,
           card.kyberColor,
           card.detectedLocation ?? 'work',
-          res.frameHash
+          res.frameHash,
+          card.isIconic
         );
         return {
           needsDecisionFallback: false,
@@ -1436,11 +1468,15 @@ export function App() {
             pending.preChips != null &&
             pending.chipCost != null &&
             pending.chipCost >= Math.max(20, pending.preChips * 0.015) &&
-            Boolean(wgcWatcherRef.current?.isRunning() && wgcWatcherRef.current?.isPaddleReady());
+            Boolean(
+              (wgcWatcherRef.current?.isRunning() && wgcWatcherRef.current?.isPaddleReady()) ||
+                (state.autoScanEnabled && window.droidHud?.triggerHudRefresh && paddleStatus?.ready)
+            );
 
           if (canVerifyChips) {
             pending.closedAt = Date.now();
             wgcWatcherRef.current?.triggerImmediateHudRefresh();
+            void window.droidHud?.triggerHudRefresh?.();
             pending.fallbackTimerId = window.setTimeout(() => {
               const cur = pendingUpgradeRef.current;
               if (!cur || cur !== pending) return;
@@ -1546,7 +1582,7 @@ export function App() {
         if (isManual) {
           pushDetection({
             type: 'hud',
-            summary: 'Live Screen Watcher requires the Electron desktop app (npm run electron).',
+            summary: 'Live Screen Watcher requires the Droid Tycoon HUD desktop app.',
           });
         }
         return;
@@ -1590,7 +1626,7 @@ export function App() {
     if (!window.droidHud?.pickScreenshot || !window.droidHud?.scanFile) {
       pushDetection({
         type: 'error',
-        summary: 'File screenshot test requires running inside Electron.',
+        summary: 'File screenshot test requires running inside the desktop app.',
       });
       return;
     }
@@ -1628,7 +1664,7 @@ export function App() {
       if (!window.droidHud?.calibrateAnchor) {
         pushDetection({
           type: 'error',
-          summary: 'Live Anchor Calibration requires the Electron desktop app.',
+          summary: 'Live Anchor Calibration is not required in PaddleOCR Text-First mode.',
         });
         return;
       }
@@ -1733,6 +1769,22 @@ export function App() {
   }, []);
 
   const handleInspectVision = useCallback(async () => {
+    if (window.droidHud?.inspectVision) {
+      setInspectingVision(true);
+      try {
+        const res = await window.droidHud.inspectVision(state.selectedMonitor);
+        setVisionInspection(res);
+        if (res.ok) {
+          pushDetection({
+            type: 'hud',
+            summary: `Vision Check (${res.elapsedMs}ms): ${res.screenKind} · ${res.fullBoxCount} frame / ${res.hudBoxCount} HUD boxes`,
+          });
+        }
+      } finally {
+        setInspectingVision(false);
+      }
+      return;
+    }
     const watcher = wgcWatcherRef.current;
     if (!watcher?.isRunning()) {
       setVisionInspection({
@@ -1764,7 +1816,7 @@ export function App() {
     } finally {
       setInspectingVision(false);
     }
-  }, [pushDetection]);
+  }, [pushDetection, state.selectedMonitor]);
 
   const buildBugReportBundle = useCallback(async (): Promise<BugReportBundle> => {
     let appInfo: BugReportBundle['appInfo'] = {
@@ -1802,17 +1854,42 @@ export function App() {
     } else if (window.droidHud?.captureNativeDebugSnapshot) {
       try {
         const snap = await window.droidHud.captureNativeDebugSnapshot(state.selectedMonitor);
-        if (snap?.ok && snap.diagnostics) {
+        if (snap?.ok) {
+          let annotatedProbePngDataUrl = snap.annotatedProbePngDataUrl;
+          let screenKind = snap.screenKind ?? 'hud';
+          if (window.droidHud.inspectVision) {
+            try {
+              const vision = await window.droidHud.inspectVision(state.selectedMonitor);
+              if (vision.ok) {
+                screenKind = vision.screenKind;
+                if (vision.annotatedPngDataUrl) {
+                  annotatedProbePngDataUrl = vision.annotatedPngDataUrl;
+                }
+              }
+            } catch {
+              // keep baseline snapshot
+            }
+          }
           lastProbe = {
             ts: snap.ts ?? Date.now(),
-            screenKind: snap.screenKind ?? 'hud',
-            confidence: snap.confidence ?? 0,
+            screenKind,
+            confidence: snap.confidence ?? 0.95,
             hudScale: snap.hudScale ?? 1,
             usedTemplate: Boolean(snap.usedTemplate),
-            visualVariant: snap.visualVariant ?? 'UNKNOWN',
+            visualVariant: snap.visualVariant ?? 'BASE',
             width: snap.width ?? 0,
             height: snap.height ?? 0,
-            diagnostics: snap.diagnostics,
+            diagnostics: snap.diagnostics ?? {
+              rawBars: 0,
+              alignedButtons: 0,
+              cardDark: 0,
+              sellOrange: 0,
+              sellMatchedRows: 0,
+              tplCardScore: 0,
+              tplSellScore: 0,
+              rejectReason: '',
+            },
+            annotatedProbePngDataUrl,
             rawFramePngDataUrl: snap.rawFramePngDataUrl,
           };
         }
@@ -1950,6 +2027,9 @@ export function App() {
     bridge.getMonitors?.().then((m) => setMonitors(m));
     bridge.hasGeminiKey?.().then((ok) => setHasGeminiKey(Boolean(ok)));
     bridge.getCalibration?.().then((cal) => setCalibrationSummary(cal || {}));
+    bridge.getDiagInfo?.().then((info) => {
+      if (info?.version) setAppVersion(info.version);
+    }).catch(() => {});
 
     let paddleTimer: number | null = null;
     const pollPaddle = () => {
@@ -2396,11 +2476,16 @@ export function App() {
     }
     const cardPayload = activeCardToast
       ? (() => {
-          const exact = state.inventory.find(
-            (i) => i.droidId === activeCardToast.droidId && i.variant === activeCardToast.variant
-          );
-          const anyMatch = exact ?? state.inventory.find((i) => i.droidId === activeCardToast.droidId);
-          const verdict = anyMatch ? verdicts[anyMatch.uid] ?? null : null;
+          const verdict = evaluateScannedCardVerdict({
+            inventory: state.inventory,
+            verdicts,
+            cycleId: state.cycleId,
+            currentRebirth: state.currentRebirth,
+            options: state.advisorOptions,
+            droidId: activeCardToast.droidId,
+            variant: activeCardToast.variant,
+            isIconic: activeCardToast.isIconic,
+          });
           const timeline = getDroidNeedTimeline(
             activeCardToast.droidId,
             state.cycleId,
@@ -2418,6 +2503,7 @@ export function App() {
             variant: activeCardToast.variant,
             verdict,
             timeline,
+            isIconic: Boolean(activeCardToast.isIconic),
             friendMatches,
           };
         })()
@@ -2533,6 +2619,7 @@ export function App() {
           onClearInventory={handleClearInventoryWithUndo}
           onOpenTutorial={() => setShowTutorialModal(true)}
           onOpenTip={() => setShowTipModal(true)}
+          onOpenFeedback={() => setShowFeedbackModal(true)}
           friendProfiles={friendProfiles}
           friendSyncStatus={friendSyncStatus}
           friendSyncError={friendSyncError}
@@ -2553,6 +2640,13 @@ export function App() {
           />
         )}
         {showTipModal && <TipCreatorModal onClose={() => setShowTipModal(false)} />}
+        {showFeedbackModal && (
+          <FeedbackModal
+            appVersion={appVersion}
+            onClose={() => setShowFeedbackModal(false)}
+            onExportLogs={handleExportBugReport}
+          />
+        )}
       </div>
     );
   }
@@ -2667,6 +2761,7 @@ export function App() {
       {showTipModal && <TipCreatorModal onClose={() => setShowTipModal(false)} />}
       {showFeedbackModal && (
         <FeedbackModal
+          appVersion={appVersion}
           onClose={() => setShowFeedbackModal(false)}
           onExportLogs={handleExportBugReport}
         />

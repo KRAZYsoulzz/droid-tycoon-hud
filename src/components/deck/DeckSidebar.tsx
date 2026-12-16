@@ -6,6 +6,7 @@ import {
   Heart,
   HelpCircle,
   Layers,
+  MessageSquarePlus,
   Minimize2,
   Radar,
   Route,
@@ -36,6 +37,7 @@ interface DeckSidebarProps {
   onToggleMode: () => void;
   onOpenTutorial: () => void;
   onOpenTip: () => void;
+  onOpenFeedback?: () => void;
 }
 
 export const DeckSidebar: React.FC<DeckSidebarProps> = ({
@@ -55,6 +57,7 @@ export const DeckSidebar: React.FC<DeckSidebarProps> = ({
   onToggleMode,
   onOpenTutorial,
   onOpenTip,
+  onOpenFeedback,
 }) => {
   const rbPct = Math.min(100, Math.max(0, (state.currentRebirth / 50) * 100));
 
@@ -202,25 +205,25 @@ export const DeckSidebar: React.FC<DeckSidebarProps> = ({
           <div className="glass-tile rounded-xl px-2.5 py-1.5 min-w-0">
             <div className="text-[10px] font-medium text-slate-400">Credits</div>
             <div className="font-mono-tabular truncate text-[12px] font-bold text-amber-300">
-              {state.telemetry.creditsText || '0'}
+              {state.telemetry.creditsText || '—'}
             </div>
           </div>
           <div className="glass-tile-ice rounded-xl px-2.5 py-1.5 min-w-0">
             <div className="text-[10px] font-medium text-sky-100/85">Chips</div>
             <div className="font-mono-tabular truncate text-[12px] font-bold text-sky-200">
-              {state.telemetry.upgradeChipsText || '0'}
+              {state.telemetry.upgradeChipsText || '—'}
             </div>
           </div>
           <div className="glass-tile rounded-xl px-2.5 py-1.5 min-w-0">
             <div className="text-[10px] font-medium text-slate-400">Nova</div>
             <div className="font-mono-tabular truncate text-[12px] font-bold text-violet-300">
-              {state.telemetry.novaCrystalsText || '0'}
+              {state.telemetry.novaCrystalsText || '—'}
             </div>
           </div>
           <div className="glass-tile rounded-xl px-2.5 py-1.5 min-w-0">
             <div className="text-[10px] font-medium text-slate-400">Kyber</div>
             <div className="font-mono-tabular truncate text-[12px] font-bold text-emerald-300">
-              {state.telemetry.kyberCrystalsText || '0'}
+              {state.telemetry.kyberCrystalsText || '—'}
             </div>
           </div>
         </div>
@@ -258,19 +261,29 @@ export const DeckSidebar: React.FC<DeckSidebarProps> = ({
 
       {/* Bottom Utility Actions */}
       <div className="border-t border-white/[0.09] p-2.5 space-y-1">
-        <div className="grid grid-cols-2 gap-1.5">
+        <div className="grid grid-cols-3 gap-1">
           <button
             type="button"
             onClick={onOpenTutorial}
-            className="flex items-center justify-center gap-1.5 rounded-xl border border-white/[0.09] bg-white/[0.03] px-2 py-1.5 text-[11.5px] font-medium text-slate-300 transition-colors hover:bg-white/[0.08] hover:text-white whitespace-nowrap"
+            className="flex items-center justify-center gap-1 rounded-xl border border-white/[0.09] bg-white/[0.03] px-1.5 py-1.5 text-[11px] font-medium text-slate-300 transition-colors hover:bg-white/[0.08] hover:text-white whitespace-nowrap"
           >
             <HelpCircle className="h-3.5 w-3.5 shrink-0 text-sky-300" />
-            Tutorial
+            Guide
           </button>
+          {onOpenFeedback && (
+            <button
+              type="button"
+              onClick={onOpenFeedback}
+              className="flex items-center justify-center gap-1 rounded-xl border border-white/[0.09] bg-white/[0.03] px-1.5 py-1.5 text-[11px] font-medium text-slate-300 transition-colors hover:bg-white/[0.08] hover:text-white whitespace-nowrap"
+            >
+              <MessageSquarePlus className="h-3.5 w-3.5 shrink-0 text-sky-300" />
+              Feedback
+            </button>
+          )}
           <button
             type="button"
             onClick={onOpenTip}
-            className="flex items-center justify-center gap-1.5 rounded-xl border border-rose-300/25 bg-rose-500/10 px-2 py-1.5 text-[11.5px] font-semibold text-rose-200 transition-colors hover:bg-rose-500/20 hover:text-white whitespace-nowrap"
+            className="flex items-center justify-center gap-1 rounded-xl border border-rose-300/25 bg-rose-500/10 px-1.5 py-1.5 text-[11px] font-semibold text-rose-200 transition-colors hover:bg-rose-500/20 hover:text-white whitespace-nowrap"
           >
             <Heart className="h-3.5 w-3.5 shrink-0 fill-rose-400/40 text-rose-300" />
             Tip

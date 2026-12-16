@@ -960,23 +960,27 @@ export function resolveRawInputToAction(
 
   const cardActive =
     ctx.screenKind === 'droid_card' ||
-    ctx.prevScreenKind === 'droid_card' ||
+    (ctx.prevScreenKind === 'droid_card' && ev.ts - ctx.lastCardSeenAtMs < 650) ||
     ev.ts - ctx.lastCardSeenAtMs < 350;
 
-  const sellModalOpen = ctx.screenKind === 'sell_modal' || ctx.prevScreenKind === 'sell_modal';
-  // If user pressed F or clicked SELL on the card, and the card is now gone, treat right-side confirm clicks
-  // for up to 10 seconds as confirm_sell (and left-side / Esc as cancel_sell) even if sell_modal visuals flickered!
-  const armedPostCardWindow =
-    ctx.lastClickSellAtMs > 0 &&
-    ev.ts - ctx.lastClickSellAtMs >= 55 &&
-    ev.ts - ctx.lastClickSellAtMs < 10_000 &&
+  const sellModalOpen = ctx.screenKind === 'sell_modal';
+  const postSellClickDeltaMs = ctx.lastClickSellAtMs > 0 ? ev.ts - ctx.lastClickSellAtMs : -1;
+  // Allow a short 3.2s post-SELL-click confirm window if sell_modal hasn't finished OCR yet,
+  // while tightening blind Space/Enter (jump/chat) to 2.0s unless sell_modal is visibly open!
+  const armedPostCardMouseWindow =
+    postSellClickDeltaMs >= 55 &&
+    postSellClickDeltaMs < 3_200 &&
+    ctx.screenKind !== 'droid_card';
+  const armedPostCardKeyWindow =
+    postSellClickDeltaMs >= 55 &&
+    postSellClickDeltaMs < 2_000 &&
     ctx.screenKind !== 'droid_card';
 
-  if (sellModalOpen || armedPostCardWindow) {
-    if (ev.kind === 'key_enter') {
+  if (sellModalOpen || armedPostCardMouseWindow) {
+    if (ev.kind === 'key_enter' && (sellModalOpen || armedPostCardKeyWindow)) {
       return { action: 'confirm_sell', source: 'hook_enter', nx, ny };
     }
-    if (ev.kind === 'key_space') {
+    if (ev.kind === 'key_space' && (sellModalOpen || armedPostCardKeyWindow)) {
       return { action: 'confirm_sell', source: 'hook_space', nx, ny };
     }
     if (ev.kind === 'key_esc') {

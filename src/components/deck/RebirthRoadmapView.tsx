@@ -7,6 +7,7 @@ import {
   formatChipCost,
   getUpgradeChipsNeeded,
 } from '../../data';
+import { getFusionCoveredBaseIds } from '../../lib/sellAdvisor';
 import type { TrackerState } from '../../store/useTrackerStore';
 import type { CycleId, SuperRebirthGoal, UpcomingNeed, VariantId } from '../../types/game';
 import { VariantBadge } from '../Badges';
@@ -48,8 +49,8 @@ export const RebirthRoadmapView: React.FC<RebirthRoadmapViewProps> = ({
         const reqRank = VARIANT_RANK[req.tier] ?? 1;
         return state.inventory.some((i) => {
           if (i.droidId === req.droid && (VARIANT_RANK[i.variant] ?? 1) >= reqRank) return true;
-          const covers = GAME_DATA.fusionShortcuts[i.droidId];
-          return Boolean(covers?.includes(req.droid) && (VARIANT_RANK[i.variant] ?? 1) >= reqRank);
+          const covers = getFusionCoveredBaseIds(i.droidId);
+          return covers.includes(req.droid) && (VARIANT_RANK[i.variant] ?? 1) >= reqRank;
         });
       });
     }).length;
@@ -64,8 +65,8 @@ export const RebirthRoadmapView: React.FC<RebirthRoadmapViewProps> = ({
           const reqRank = VARIANT_RANK[req.tier] ?? 1;
           return state.inventory.some((i) => {
             if (i.droidId === req.droid && (VARIANT_RANK[i.variant] ?? 1) >= reqRank) return true;
-            const covers = GAME_DATA.fusionShortcuts[i.droidId];
-            return Boolean(covers?.includes(req.droid) && (VARIANT_RANK[i.variant] ?? 1) >= reqRank);
+            const covers = getFusionCoveredBaseIds(i.droidId);
+            return covers.includes(req.droid) && (VARIANT_RANK[i.variant] ?? 1) >= reqRank;
           });
         });
         if (allMet) return false;
@@ -183,8 +184,8 @@ export const RebirthRoadmapView: React.FC<RebirthRoadmapViewProps> = ({
               const reqRank = VARIANT_RANK[req.tier] ?? 1;
               return state.inventory.some((i) => {
                 if (i.droidId === req.droid && (VARIANT_RANK[i.variant] ?? 1) >= reqRank) return true;
-                const covers = GAME_DATA.fusionShortcuts[i.droidId];
-                return Boolean(covers?.includes(req.droid) && (VARIANT_RANK[i.variant] ?? 1) >= reqRank);
+                const covers = getFusionCoveredBaseIds(i.droidId);
+                return covers.includes(req.droid) && (VARIANT_RANK[i.variant] ?? 1) >= reqRank;
               });
             }).length;
 
@@ -220,7 +221,7 @@ export const RebirthRoadmapView: React.FC<RebirthRoadmapViewProps> = ({
                       .sort((a, b) => VARIANT_RANK[b.variant] - VARIANT_RANK[a.variant])[0];
                     const shortcutOwned = state.inventory.find(
                       (i) =>
-                        GAME_DATA.fusionShortcuts[i.droidId]?.includes(req.droid) &&
+                        getFusionCoveredBaseIds(i.droidId).includes(req.droid) &&
                         VARIANT_RANK[i.variant] >= reqRank
                     );
                     const met =

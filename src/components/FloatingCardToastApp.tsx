@@ -79,6 +79,7 @@ export const FloatingCardToastApp: React.FC = () => {
           verdict={(payload.card.verdict ?? null) as SellVerdict | null}
           timeline={payload.card.timeline as DroidNeedTimeline}
           friendMatches={payload.card.friendMatches as FriendDroidMatch[] | undefined}
+          isIconic={Boolean(payload.card.isIconic)}
           floating
         />
       )}

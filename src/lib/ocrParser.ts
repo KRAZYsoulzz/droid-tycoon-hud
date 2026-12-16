@@ -34,6 +34,8 @@ export interface ParsedDroidCard {
   variant: VariantId | null;
   kyberColor?: KyberColor;
   rarity: RarityId | null;
+  isIconic?: boolean;
+  unlistedIconic?: boolean;
   hasOwnerControls?: boolean;
   detectedLocation?: DroidLocation;
   workUsed?: number;
@@ -325,6 +327,7 @@ const VARIANT_OCR_ALIASES: Record<string, VariantId> = {
   ST3LLAR: 'STELLAR',
   DEFAUIT: 'BASE',
   DEFAUT: 'BASE',
+  DEFAYLT: 'BASE',
   OEFAULT: 'BASE',
   G0LD: 'GOLD',
   SGOUPOE: 'SCOURGE',
@@ -386,10 +389,12 @@ export function extractVariantFromLines(lines: string[], allowBareBase = true): 
     if (VARIANT_OCR_ALIASES[cleanRaw]) return VARIANT_OCR_ALIASES[cleanRaw];
 
     const compoundM = cleanRaw.match(
-      /^(SCOURGE|KYBER|STELLAR|GALACTIC|BESKAR|RAINBOW|DIAMOND|GOLD|DEFAULT)(?:COMMON|UNCOMMON|RARE|EPIC|EPN|EPIO|LEGEN|LEGENDARY|MYTH|MYTHIC|MVTHIC|ICON|ICONIC|ICONNC|ICONIG|ACOMG|NCONC)/
+      /^(SCOURGE|KYBER|STELLAR|GALACTIC|BESKAR|RAINBOW|DIAMOND|GOLD|DEFAULT|DEFAYLT)(?:COMMON|UNCOMMON|RARE|EPIC|EPN|EPIO|LEGEN|LEGENDARY|LEGEMDARY|MYTH|MYTHIC|MVTHIC|ICON|ICONIC|ICONNC|ICONIG|ACOMG|NCONC)/
     );
     if (compoundM) {
-      return compoundM[1] === 'DEFAULT' ? 'BASE' : (compoundM[1] as VariantId);
+      return compoundM[1] === 'DEFAULT' || compoundM[1] === 'DEFAYLT'
+        ? 'BASE'
+        : (compoundM[1] as VariantId);
     }
 
     const norm = normalizeVariantToken(cleanRaw);
@@ -489,6 +494,14 @@ export function extractRarityFromLines(lines: string[]): RarityId | null {
   for (const r of GAME_DATA.rarities) {
     if (upper.includes(r)) return r;
   }
+  if (/ICONNC|1CONIC|IC0NIC|ICONIG|DEFAULTICONIC|DEFAYLTICONIC/.test(upper)) return 'ICONIC';
+  if (/MVTHIC|MYTH1C|MYTNIC|NVTHIC/.test(upper)) return 'MYTHIC';
+  if (/LEGEMDARY|LEGENOARY|LEGEND4RY|LEGFNDARY/.test(upper)) return 'LEGENDARY';
+  if (/\bEP[I1]C\b|(?:DEFAULT|GOLD|DIAMOND|RAINBOW|BESKAR|GALACTIC|STELLAR|KYBER|SCOURGE)\s*EP[I1N0O]C?\b/.test(upper)) {
+    return 'EPIC';
+  }
+  if (/\bR4RE\b|\bRAR[E3]\b/.test(upper)) return 'RARE';
+  if (/\bC0MMON\b|\bCOMM0N\b/.test(upper)) return 'COMMON';
   return null;
 }
 
@@ -497,7 +510,46 @@ export function extractDroidTypeFromLines(lines: string[]): DroidTypeId | null {
   for (const t of GAME_DATA.types) {
     if (new RegExp(`\\b${t}\\b`).test(upper)) return t;
   }
+  if (/\bB[A4SG]{1,2}\s*TTL[E3]?\b|\bBGTTL[E3]?\b|\bBATTL[E3]?\b/.test(upper)) return 'BATTLE';
+  if (/\bASTR[O0E][MN][E3O][C0S]H?\b/.test(upper)) return 'ASTROMECH';
+  if (/\bW[O0]RK[E3O]R\b|\bWOR\s*K[O0E]R\b/.test(upper)) return 'WORKER';
+  if (/\bPR[O0]T[O0]C[O0]L\b/.test(upper)) return 'PROTOCOL';
   return null;
+}
+
+const KNOWN_UNLISTED_ICONICS: Array<{ id: string; re: RegExp }> = [
+  { id: 'B2EMO', re: /\bB2[-–—\s]?EMO\b/i },
+  { id: 'BD-1', re: /\bBD[-–—\s]?1\b/i },
+  { id: 'K-2SO', re: /\bK[-–—\s]?2S[O0]\b/i },
+  { id: 'L3-37', re: /\bL3[-–—\s]?37\b/i },
+  { id: 'IG-12', re: /\bIG[-–—\s]?12\b/i },
+  { id: 'SM-33', re: /\bSM[-–—\s]?33\b/i },
+  { id: 'HUYANG', re: /\bHUYANG\b/i },
+  { id: 'AP-5', re: /\bAP[-–—\s]?5\b/i },
+  { id: 'AZI-3', re: /\bAZI[-–—\s]?3\b/i },
+];
+
+function extractUnlistedIconicName(lines: string[]): string {
+  const joined = lines.join(' ');
+  for (const entry of KNOWN_UNLISTED_ICONICS) {
+    if (entry.re.test(joined)) return entry.id;
+  }
+  for (const raw of lines) {
+    const cleaned = raw
+      .toUpperCase()
+      .replace(/\b(?:DEFAULT|DEFAYLT|GOLD|DIAMOND|RAINBOW|BESKAR|GALACTIC|STELLAR|KYBER|SCOURGE|ICONIC|ICONNC|COMPANION|COMPANIDN|COMPANIDW|COMPAMION|WORKER|ASTROMECH|BATTLE|PROTOCOL|CUSTOMIZE|CUSTOMNZE|SWAP|WORK|WAORK|LOUNGE|RETURN|CLOSE|AA)\b/g, ' ')
+      .replace(/[^A-Z0-9-\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (
+      cleaned.length >= 3 &&
+      cleaned.length <= 16 &&
+      !/\d+\s*\/\s*[S50-9]|CRED|ORTICAT|RITICAT|CRITICAL|AMOUNT|CHANCE|SCANNER|PERK/.test(cleaned)
+    ) {
+      return cleaned;
+    }
+  }
+  return 'ICONIC DROID';
 }
 
 const SUFFIX_MULT: Record<string, number> = {
@@ -729,15 +781,19 @@ export function inferDroidAndVariantByStats(
       if (sellCrHit) score += 3;
       if (sellChHit) score += 2;
       if (ocrVariant && norm.variant === ocrVariant) score += 4;
+      const normMetaUpper = metaTextUpper
+        .replace(/HEALTT|HEALTN/g, 'HEALTH')
+        .replace(/ORAFTING/g, 'CRAFTING')
+        .replace(/ORTICAT|RITICAT/g, 'CRITICAL');
       const perkStr = (droid.perk?.[key] ?? droid.perk?.[norm.variant] ?? '').toUpperCase();
       if (perkStr) {
         const perkNums = [...perkStr.matchAll(/\d+(?:\.\d+)?/g)].map((m) => m[0]);
         const perkWords = perkStr.split(/\s+/).filter((w) => w.length >= 4);
         const numHit = perkNums.some((n) => {
           const escaped = n.replace('.', '\\.');
-          return new RegExp(`(?:^|[^0-9.])${escaped}(?:[^0-9.]|$)`).test(metaTextUpper);
+          return new RegExp(`(?:^|[^0-9.])${escaped}(?:[^0-9.]|$)`).test(normMetaUpper);
         });
-        const wordHit = perkWords.some((w) => metaTextUpper.includes(w));
+        const wordHit = perkWords.some((w) => normMetaUpper.includes(w));
         if (numHit && wordHit) score += 3;
         else if (wordHit) score += 1;
       }
@@ -759,11 +815,39 @@ export function inferDroidAndVariantByStats(
   return null;
 }
 
-function parseSlotFraction(lines: string[], keyword: string): [number, number] | null {
+function normalizeSlotDigits(token: string): number | null {
+  const cleaned = token
+    .toUpperCase()
+    .replace(/[IL|]/g, '1')
+    .replace(/[OQ]/g, '0')
+    .replace(/S/g, '5');
+  if (!/^\d{1,2}$/.test(cleaned)) return null;
+  return Number(cleaned);
+}
+
+function parseSlotFraction(lines: string[], kind: 'WORK' | 'LOUNGE'): [number, number] | null {
   const joined = lines.join(' ').toUpperCase();
-  const re = new RegExp(`${keyword}\\s*(\\d{1,2})\\s*[/\\\\]\\s*(\\d{1,2})`);
-  const m = joined.match(re);
-  if (m) return [Number(m[1]), Number(m[2])];
+  const kwPattern =
+    kind === 'WORK'
+      ? '(?:W[O0QA]{1,2}R[KR])'
+      : '(?:L[O0](?:U|LI)NG[E3])';
+  const re = new RegExp(`${kwPattern}\\s*([0-9IL|OQS]{1,2})\\s*[/\\\\]\\s*([0-9IL|OQS]{1,2})`, 'g');
+  for (const m of joined.matchAll(re)) {
+    const used = normalizeSlotDigits(m[1]);
+    const max = normalizeSlotDigits(m[2]);
+    // Both Work and Lounge slot capacities in Droid Tycoon are >= 4 and <= 60, and used <= max.
+    // This rejects SWAP 2/2 and right-clipped OCR like "LOUNGE 8/1" (from "8/11")!
+    if (
+      used !== null &&
+      max !== null &&
+      max >= 4 &&
+      max <= 60 &&
+      used >= 0 &&
+      used <= max
+    ) {
+      return [used, max];
+    }
+  }
   return null;
 }
 
@@ -793,16 +877,16 @@ function hasOwnedCardControls(actionsUpper: string, fullCardUpper: string): bool
     withoutPerkCrafting.includes('NEXT BLUEPRINT');
 
   const hasExplicitOwnerBtn =
-    /\bW[O0Q]RK\b/.test(actionsUpper) ||
-    /\bL[O0]UNGE\b/.test(actionsUpper) ||
-    /\bSW[A4]P\b/.test(actionsUpper) ||
-    /\bCUST[O0]M[I1]ZE\b/.test(actionsUpper) ||
-    /\bRETURN\b/.test(actionsUpper);
+    /\bW[O0QA]{1,2}R[KR](?=\b|\d)/.test(actionsUpper) ||
+    /\bL[O0](?:U|LI)NG[E3](?=\b|\d|S|I)/.test(actionsUpper) ||
+    /\bSW[A4]P(?=\b|\d)/.test(actionsUpper) ||
+    /\bCUST[O0]M[I1N]+Z[E3]\b/.test(actionsUpper) ||
+    /\bR[E3]TURN\b/.test(actionsUpper);
 
   const hasSellWithCardContext =
-    /\bS[E3]LL\b/.test(actionsUpper) &&
-    (/\bCL[O0]SE\b/.test(actionsUpper) ||
-      /\bFUSI[O0]N\b/.test(actionsUpper) ||
+    /\b[S5][E3]LL\b/.test(actionsUpper) &&
+    (/\bCL[O0]S[E3](?=\b|I)/.test(actionsUpper) ||
+      /\bFUS(?:I|H|1)[O0]N(?=\b|\d)/.test(actionsUpper) ||
       /\d{1,2}\s*[/\\]\s*\d{1,2}/.test(actionsUpper));
 
   if (hasCraftingOrWorldNoise && !hasExplicitOwnerBtn) return false;
@@ -872,19 +956,28 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
   const cardMetaUpper = cardMeta.join(' ').toUpperCase();
   const cardActionsUpper = cardActions.join(' ').toUpperCase();
   const upgradeCostUpper = upgradeCost.join(' ').toUpperCase();
+  const superAllUpper = [upgHeaderUpper, cardMetaUpper, cardActionsUpper, upgradeCostUpper].join(' ');
+  const hasSuperModalContext =
+    /REQUIREMENT|NOVA\s*CRYSTAL|\bGAIN\b|\bRESET\b|\b50\s*\/\s*50\b/.test(superAllUpper) ||
+    (superReqsInv.length > 0 && superGain.length > 0);
   const isSuperRebirthScreen =
-    (upgHeaderUpper.includes('SUPER') &&
+    hasSuperModalContext &&
+    ((upgHeaderUpper.includes('SUPER') &&
       (upgHeaderUpper.includes('REBIRTH') ||
         upgradeCostUpper.includes('SUPER REBIRTH') ||
         cardActionsUpper.includes('SUPER REBIRTH'))) ||
-    (cardMetaUpper.includes('REQUIREMENTS') &&
-      (cardActionsUpper.includes('SUPER REBIRTH') || cardActionsUpper.includes('NOVA')));
+      (cardMetaUpper.includes('REQUIREMENTS') &&
+        (cardActionsUpper.includes('SUPER REBIRTH') || cardActionsUpper.includes('NOVA'))));
 
   if (isSuperRebirthScreen) {
     const workshopJoined = superWorkshop.join(' ').toUpperCase();
     const workshopMatch =
-      workshopJoined.match(/RANK[:\s]*(\d{1,3})/) ?? workshopJoined.match(/\b(\d{1,3})\b/);
-    const superRebirthRank = workshopMatch ? Number(workshopMatch[1]) : null;
+      workshopJoined.match(/SUPER\s+REBIRTH\s*#?\s*([1-9]\d?)\b/) ??
+      workshopJoined.match(/RANK[:\s]*([1-9]\d?)\b/) ??
+      workshopJoined.match(/\b([1-9]\d?)\b/);
+    const parsedSr = workshopMatch ? Number(workshopMatch[1]) : null;
+    const superRebirthRank =
+      parsedSr !== null && parsedSr >= 1 && parsedSr <= 99 ? parsedSr : null;
 
     const reqLines = [...cardMeta, ...superReqsInv];
     const reqJoined = reqLines.join(' ').toUpperCase();
@@ -1057,7 +1150,7 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
       // Never accept 2-char IDs (IG, R3, R5, PZ, etc.) from noisy cardMeta fallback lines
       // (cowboy-hat CUSTOMIZE icon is routinely read as standalone "IG" in droid_card_meta).
       const safeMetaMatch = metaMatch && metaMatch.length >= 3 ? metaMatch : null;
-      const matchedName =
+      const rawMatchedName =
         matchDroidName(cleanCardName) ||
         matchDroidName(cleanCardNamePrefixed) ||
         matchDroidName(cleanCardNameRaw) ||
@@ -1070,11 +1163,45 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
         ...cardTierAdaptive,
         ...cardMeta.slice(0, 5),
       ];
-      const ocrHeaderVariant = extractVariantFromLines(cardHeaderLines, false);
+      // Also inspect cardActions with allowBareBase=false so horizontally merged rows like
+      // "DEFAULTICONIC AA SWAP 2/2" still yield explicit tier (BASE) and rarity (ICONIC)!
+      const explicitCardRarity = extractRarityFromLines([...cardHeaderLines, ...cardAllMeta, ...cardActions]);
+      const hasUnlistedIconicName = KNOWN_UNLISTED_ICONICS.some((e) =>
+        e.re.test([...cleanCardName, ...cardMeta].join(' '))
+      );
+
+      // Rarity cross-check: if the card header explicitly prints ICONIC (or a known unlisted Iconic like B2EMO),
+      // NEVER accept a fuzzy match onto a non-ICONIC droid (e.g. background "PITA" matching COMMON "PIT")!
+      let matchedName = rawMatchedName;
+      if (
+        matchedName &&
+        (explicitCardRarity === 'ICONIC' || hasUnlistedIconicName) &&
+        GAME_DATA.droids[matchedName]?.rarity !== 'ICONIC'
+      ) {
+        matchedName = null;
+      } else if (
+        matchedName &&
+        explicitCardRarity &&
+        GAME_DATA.droids[matchedName] &&
+        GAME_DATA.droids[matchedName].rarity !== explicitCardRarity
+      ) {
+        // Reject low-confidence fuzzy matches that contradict the explicit rarity printed on the card,
+        // while keeping exact/substring matches intact.
+        const exactUpper = [...cleanCardName, ...cleanCardNameRaw].join(' ').toUpperCase();
+        const normExact = exactUpper.replace(/[-_]+/g, ' ');
+        const normId = matchedName.replace(/[-_]+/g, ' ');
+        if (!exactUpper.includes(matchedName) && !normExact.includes(normId)) {
+          matchedName = null;
+        }
+      }
+
+      const ocrHeaderVariant =
+        extractVariantFromLines(cardHeaderLines, false) ??
+        extractVariantFromLines(cardActions, false);
       const ocrMetaVariant = extractVariantFromLines([...cardIncome, ...cardMeta], false);
       const ocrVariant = ocrHeaderVariant ?? ocrMetaVariant;
       const ocrRarity =
-        extractRarityFromLines(cardAllMeta) ??
+        explicitCardRarity ??
         (matchedName ? GAME_DATA.droids[matchedName]?.rarity ?? null : null);
       const ocrType =
         extractDroidTypeFromLines(cardAllMeta) ??
@@ -1083,50 +1210,26 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
       const sellCreditCandidates = extractSellCreditCandidates(cardActions, cardSellBtn);
       const sellChipCandidates = extractSellChipCandidates(cardActions, cardSellBtn);
 
-      const resolved = inferDroidAndVariantByStats(
-        matchedName,
-        ocrVariant,
-        ocrRarity,
-        ocrType,
-        incomeCandidates,
-        cardTextUpper,
-        sellCreditCandidates,
-        sellChipCandidates
-      );
+      const workFrac = parseSlotFraction([...cardActions, ...cardMeta], 'WORK');
+      const loungeFrac = parseSlotFraction([...cardActions, ...cardMeta], 'LOUNGE');
+      const detectedLocation: DroidLocation =
+        (/\bUNEQUIP\b/.test(actionsUpper) || /\bSW[A4]P\b/.test(actionsUpper)) &&
+        !/\b(?:WORK|WAORK|WOAK|W0RK|FUSION|FUSHON|LOUNGE|LOLINGE)\b/.test(cardTextUpper)
+          ? 'companion'
+          : 'work';
 
-      if (resolved) {
-        const sellVariant = inferVariantFromSellChips(resolved.droidId, cardActions, cardSellBtn);
-        const visualHint = scan.visualVariant ? normalizeVariantToken(scan.visualVariant) : null;
-        // Priority: explicit header tier text -> exact sell-button value -> stat-verified income match -> meta fallback -> visual color hint.
-        // Never let a noisy income OCR guess override a literal tier keyword printed on the card header.
-        const variant =
-          ocrHeaderVariant ??
-          (ocrMetaVariant === 'SCOURGE' ? 'SCOURGE' : null) ??
-          sellVariant ??
-          resolved.variant ??
-          ocrMetaVariant ??
-          visualHint;
-        const kyberColor =
-          resolved.kyberColor ??
-          (variant === 'KYBER' ? extractKyberColorFromLines(cardAllMeta) : undefined);
-        const rarity =
-          extractRarityFromLines(cardAllMeta) ?? GAME_DATA.droids[resolved.droidId]?.rarity ?? null;
-        const workFrac =
-          parseSlotFraction(cardActions, 'WORK') ||
-          parseSlotFraction([...cardActions, ...upgradeHeader], '');
-        const loungeFrac = parseSlotFraction(cardActions, 'LOUNGE');
-        const detectedLocation: DroidLocation =
-          (/\bUNEQUIP\b/.test(actionsUpper) || /\bSWAP\b/.test(actionsUpper)) &&
-          !/\b(?:WORK|WOAK|W0RK|FUSION|LOUNGE)\b/.test(cardTextUpper)
-            ? 'companion'
-            : 'work';
-
+      // Fast path for unlisted Iconic / Companion-class cards (e.g. B2EMO, BD-1, K-2SO):
+      // Recognize them cleanly as ICONIC (not in Rebirths) without polluting inventory or error logs!
+      if (!matchedName && (explicitCardRarity === 'ICONIC' || hasUnlistedIconicName)) {
+        const unlistedName = extractUnlistedIconicName([...cleanCardName, ...cardMeta]);
+        const iconicVariant = ocrVariant ?? 'BASE';
         modal = {
           kind: 'droid_card',
-          droidId: resolved.droidId,
-          variant,
-          ...(kyberColor ? { kyberColor } : {}),
-          rarity,
+          droidId: unlistedName,
+          variant: iconicVariant,
+          rarity: 'ICONIC',
+          isIconic: true,
+          unlistedIconic: true,
           hasOwnerControls: true,
           detectedLocation,
           workUsed: workFrac?.[0],
@@ -1134,17 +1237,60 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
           loungeUsed: loungeFrac?.[0],
           loungeMax: loungeFrac?.[1],
         };
-        if (variant === null) {
-          cardDiagnostic = `variant_unclear(droid=${resolved.droidId}, tier=[${cardTierRaw.join(' ')}], sell=[${cardSellBtn.join(' ')}], visual=${scan.visualVariant || 'none'})`;
-        }
-        rawSummary.push(`Droid Card: ${resolved.droidId} [${variant ?? 'TIER_UNCLEAR'}]`);
-      } else if (scan.screenKind === 'droid_card') {
-        const isCompanionNonRebirth = /\bB2-?EMO\b|DROID\s+PER[KR]|2X\s+S[EC][NR][AY]P\s+CREDITS/i.test(
-          [...cardName, ...cardMeta].join(' ')
+        rawSummary.push(`Iconic Card: ${unlistedName} [${iconicVariant}] (Not in Rebirths)`);
+      } else {
+        const resolved = inferDroidAndVariantByStats(
+          matchedName,
+          ocrVariant,
+          ocrRarity,
+          ocrType,
+          incomeCandidates,
+          cardTextUpper,
+          sellCreditCandidates,
+          sellChipCandidates
         );
-        if (isCompanionNonRebirth) {
-          rawSummary.push('Companion Card (non-Rebirth)');
-        } else {
+
+        if (resolved) {
+          const sellVariant = inferVariantFromSellChips(resolved.droidId, cardActions, cardSellBtn);
+          const visualHint = scan.visualVariant ? normalizeVariantToken(scan.visualVariant) : null;
+          const isIconicDroid =
+            GAME_DATA.droids[resolved.droidId]?.rarity === 'ICONIC' || explicitCardRarity === 'ICONIC';
+          // Priority: explicit header tier text -> exact sell-button value -> stat-verified income match -> meta fallback -> visual color hint -> Iconic BASE default.
+          const variant =
+            ocrHeaderVariant ??
+            (ocrMetaVariant === 'SCOURGE' ? 'SCOURGE' : null) ??
+            sellVariant ??
+            resolved.variant ??
+            ocrMetaVariant ??
+            visualHint ??
+            (isIconicDroid ? 'BASE' : null);
+          const kyberColor =
+            resolved.kyberColor ??
+            (variant === 'KYBER' ? extractKyberColorFromLines(cardAllMeta) : undefined);
+          const rarity =
+            explicitCardRarity ?? GAME_DATA.droids[resolved.droidId]?.rarity ?? null;
+
+          modal = {
+            kind: 'droid_card',
+            droidId: resolved.droidId,
+            variant,
+            ...(kyberColor ? { kyberColor } : {}),
+            rarity,
+            ...(isIconicDroid ? { isIconic: true } : {}),
+            hasOwnerControls: true,
+            detectedLocation,
+            workUsed: workFrac?.[0],
+            workMax: workFrac?.[1],
+            loungeUsed: loungeFrac?.[0],
+            loungeMax: loungeFrac?.[1],
+          };
+          if (variant === null) {
+            cardDiagnostic = `variant_unclear(droid=${resolved.droidId}, tier=[${cardTierRaw.join(' ')}], sell=[${cardSellBtn.join(' ')}], visual=${scan.visualVariant || 'none'})`;
+          }
+          rawSummary.push(
+            `Droid Card: ${resolved.droidId} [${variant ?? 'TIER_UNCLEAR'}]${isIconicDroid ? ' (ICONIC)' : ''}`
+          );
+        } else if (scan.screenKind === 'droid_card') {
           cardDiagnostic = `no_droid_name_match(name=[${cardName.join(' ')}], meta=[${cardAllMeta.slice(0, 4).join(' ')}], sell=[${cardSellBtn.join(' ')}])`;
         }
       }

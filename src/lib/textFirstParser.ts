@@ -44,14 +44,14 @@ export interface TextFirstBuildResult {
 }
 
 const OWNER_CONTROL_PATTERNS: Array<{ key: string; re: RegExp }> = [
-  { key: 'WORK', re: /\bW[O0Q]RK\b/i },
-  { key: 'SWAP', re: /\bSW[A4]P\b/i },
-  { key: 'FUSION', re: /\bFUSI[O0]N\b/i },
-  { key: 'LOUNGE', re: /\bL[O0]UNGE\b/i },
-  { key: 'CUSTOMIZE', re: /\bCUST[O0]M[I1]ZE\b/i },
+  { key: 'WORK', re: /\bW[O0QA]{1,2}R[KR](?=\b|\d)/i },
+  { key: 'SWAP', re: /\bSW[A4]P(?=\b|\d)/i },
+  { key: 'FUSION', re: /\bFUS(?:I|H|1)[O0]N(?=\b|\d)/i },
+  { key: 'LOUNGE', re: /\bL[O0](?:U|LI)NG[E3](?=\b|\d|S|I)/i },
+  { key: 'CUSTOMIZE', re: /\bCUST[O0]M[I1N]+Z[E3]\b/i },
   { key: 'SELL', re: /\b[S5][E3]LL\b/i },
   { key: 'RETURN', re: /\bR[E3]TURN\b/i },
-  { key: 'CLOSE', re: /\bCL[O0]SE\b/i },
+  { key: 'CLOSE', re: /\bCL[O0]S[E3](?=\b|I)/i },
 ];
 
 function normalizeBox(item: OcrTextBox, imgW: number, imgH: number): SpatialLine | null {
@@ -107,10 +107,13 @@ function normalizeBox(item: OcrTextBox, imgW: number, imgH: number): SpatialLine
 export function stripRightButtonTokens(line: string): string {
   return line
     .replace(
-      /(?<![A-Z0-9-])(?:(?:[CVXFEOBAY0Q]|L[12BT]|R[12BT]|ESC)\s+)?(?:W[O0Q]RK|SW[A4]P|C[O0]MPANI[O0]N|FUSI[O0]N|L[O0]UNGE|CUST[O0]M[I1]ZE|[S5][E3]LL|R[E3]TURN|CL[O0]SE)(?:\s+\d+\s*\/\s*\d+)?\b/gi,
+      /(?<![A-Z0-9-])(?:(?:[CVXFEOBAY0Q]|L[12BT]|R[12BT]|ESC)\s+)?(?:W[O0QA]{1,2}R[KR]|SW[A4]P|C[O0]MPANI[O0]N|FUS(?:I|H|1)[O0]N|L[O0](?:U|LI)NG[E3]S?I?|CUST[O0]M[I1N]+Z[E3]|[S5][E3]LL|R[E3]TURN|CL[O0]S[E3])(?:\s*[0-9A-Za-z]{1,3}\s*\/\s*[0-9A-Za-z]{1,3})?(?=\b|\s|$)/gi,
       ' '
     )
-    .replace(/\b(?:DROID\s+PERK|VISIT\s+SCANNER|COMPANIONS|SLOT\s*\d+|PICKAXE|KAXE)\b/gi, ' ')
+    .replace(
+      /\b(?:DROID\s+PERK|VISIT\s+SCAN+ER|VIALT\s+SCN+ER|COMPANIONS|[89SB]LOT\s*\d+|PICKAXE|KAXE|AXE|AKE)\b/gi,
+      ' '
+    )
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -155,13 +158,32 @@ export function parseTextFirstFrame(
   const fullUpper = allClean.join(' ').toUpperCase();
 
   // 1. SUPER REBIRTH MODAL
-  if (/\bSUPER\s+REBIRTH\b/.test(fullUpper)) {
+  // Require genuine Super Rebirth modal structure (at least 2 modal tokens alongside SUPER REBIRTH)
+  // so walking past the 3D world SUPER REBIRTH pedestal/sign in the base never false-triggers!
+  const superModalSignalCount = [
+    /\bREQUIREMENTS?\b/,
+    /\bNOVA\s*CRYSTAL/,
+    /\bGAIN\b/,
+    /\bCL[O0]S[E3]\b/,
+    /\bRESET\b/,
+    /\bRANK\s*(?:[1-4]\d|50)\b/,
+    /\b50\s*\/\s*50\b/,
+    /\bCONFIRM\b/,
+  ].filter((re) => re.test(fullUpper)).length;
+
+  if (/\bSUPER\s+REBIRTH\b/.test(fullUpper) && superModalSignalCount >= 2) {
     const rois: Record<string, string[]> = {
       upgrade_header: allClean.filter((s) => /SUPER|REBIRTH/i.test(s)),
       droid_card_meta: allClean,
       super_reqs_inv: allClean.filter((s) => /RANK\s*\d+/i.test(s)),
       super_gain: allClean.filter((s) => /GAIN|NOVA|CRYSTAL|x\d+/i.test(s)),
-      super_workshop: allClean.filter((s) => /^\d{1,3}$/.test(s.trim())),
+      super_workshop: lines
+        .filter(
+          (l) =>
+            (l.cy < 0.45 && l.cx > 0.22 && l.cx < 0.78 && /^\d{1,2}$/.test(l.cleanText.trim())) ||
+            /SUPER\s+REBIRTH\s*#?\s*\d{1,2}\b|\bRANK[:\s]+\d{1,2}\b/i.test(l.cleanText)
+        )
+        .map((l) => l.cleanText),
     };
     const scan: OcrScanOutput = {
       ok: true,
@@ -180,7 +202,7 @@ export function parseTextFirstFrame(
   }
 
   // 2. DROID SOLD CONFIRMATION TOAST ("DROID SOLD!" — works on KB+M & PS5/Xbox controller!)
-  if (/\bDR[O0][I1]D\s+[S5][O0]LD\b/.test(fullUpper)) {
+  if (/\bDR[O0][I1]D\s*[S5][O0]LD\b/.test(fullUpper)) {
     const rois: Record<string, string[]> = {
       sell_header: allClean,
     };
@@ -200,9 +222,9 @@ export function parseTextFirstFrame(
     };
   }
 
-  // 2b. SELL CONFIRMATION MODAL ("SELL DROID?" / "Are you sure you want to sell")
+  // 2b. SELL CONFIRMATION MODAL ("SELL DROID?" / "SELLDROID?" / "Are you sure you want to sell")
   if (
-    /\b[S5][E3]LL\s+DR[O0][I1]D\b/.test(fullUpper) ||
+    /\b[S5][E3]LL\s*DR[O0][I1]D\b/.test(fullUpper) ||
     /SURE\s+YOU\s+WANT\s+TO\s+SELL/.test(fullUpper) ||
     /WANT\s+TO\s+SELL\s+THIS/.test(fullUpper)
   ) {
@@ -256,9 +278,11 @@ export function parseTextFirstFrame(
     };
   }
 
-  // 3b. Ignore Workshop / Core Upgrades / Droidex menus so they never parse as a Droid Card
+  // 3b. Ignore Workshop / Core Upgrades / Shop / Droidex menus so they never parse as a Droid Card
   if (
-    /\b(CORE UPGRADES|CRAFTING SPEED|BLUEPRINT STORAGE|DROIDEX|HUYANG HOLOGRAM)\b/.test(fullUpper)
+    /(?:CORE\s*UP[GD]RADES|CRAFTING\s*SPEED|BLUEPRINT\s*(?:STORAGE|VENDOR|SCRAP)|UPGRADE\s*CHIP\s*(?:STATION|SCRAP)|TRAIT\s*AUTO\s*REROLLER|KYBER\s*AUTO\s*REROLLER|REBIRTH\s*DROID\s*ALERT|LOBBY\s*BOOSTS|FUSION\s*(?:SPEED|PACK)|ICONIC\s*DR[O0]ID[S9]|DROIDEX|HUYANG\s*HOLOGRAM)/.test(
+      fullUpper
+    )
   ) {
     const scan: OcrScanOutput = {
       ok: true,
@@ -309,8 +333,11 @@ export function parseTextFirstFrame(
   }
 
   // 5. OWNED DROID CARD (100% Text-First — immune to HDR, colorblind mode, aspect ratio, HUD scale!)
-  // Require at least 2 distinct owner controls (e.g. WORK + SELL, SWAP + CUSTOMIZE, LOUNGE + CLOSE, etc.)
+  // Require at least 2 distinct controls INCLUDING at least 1 true owner-only button
+  // (WORK, SWAP, LOUNGE, CUSTOMIZE, SELL, or RETURN — never just FUSION + CLOSE from a shop/menu!).
+  const hasTrueOwnerBtn = nonCloseControls.some((k) => k !== 'FUSION');
   const hasStrongCardAction =
+    hasTrueOwnerBtn &&
     matchedControls.length >= 2 &&
     (nonCloseControls.length >= 2 ||
       (nonCloseControls.length >= 1 && matchedControls.includes('CLOSE')));
@@ -345,8 +372,12 @@ export function parseTextFirstFrame(
 
       const stripped = stripRightButtonTokens(line.cleanText);
       if (!stripped || stripped.length < 2) continue;
-      // Skip pure tier/rarity lines as name candidates
-      if (/^(?:DEFAULT|GOLD|DIAMOND|RAINBOW|BESKAR|GALACTIC|STELLAR|KYBER|SCOURGE|COMMON|UNCOMMON|RARE|EPIC|LEGENDARY|MYTHIC|ICONIC|\s)+$/i.test(stripped)) {
+      // Skip pure or glued tier/rarity/type badge lines (e.g. "DEFAULTICONIC AA", "DEFAULT ICONIC COMPANIDW") as name candidates
+      if (
+        /^(?:DEFAULT|DEFAYLT|GOLD|DIAMOND|RAINBOW|BESKAR|GALACTIC|STELLAR|KYBER|SCOURGE|COMMON|UNCOMMON|RARE|EPIC|LEGENDARY|LEGEMDARY|MYTHIC|MVTHIC|ICONIC|ICONNC|COMPANION|COMPANIDN|COMPANIDW|COMPAMION|AA|A|\s)+$/i.test(
+          stripped
+        )
+      ) {
         continue;
       }
 
@@ -610,11 +641,11 @@ export function parseHudCropFromTextBoxes(
     }
   }
 
-  // Filter to numeric/metric boxes (exclude companion perks, timers, playtime rewards, levels, and multiplier badges like 169.7x)
+  // Filter to numeric/metric boxes (exclude companion perks, timers, weapon hotbar slots, pickaxe, usernames, and multiplier badges)
   const numericBoxes = lines
     .filter(
       (l) =>
-        !/upgrade|chips|crit|chance|amount|companion|slot|spawned|playtime|reward|mission|pickaxe|level|bars|rank|shield|health|ammo|krazydako/i.test(
+        !/upgrade|chips|crit|chance|amount|companion|[89sb]lot\s*\d|\blo[24t]\b|spawned|playtime|reward|mission|(?:pick)?a[xk]e|level|bars|rank|shield|health|ammo|krazy|soulz+|unlz+|serep|credis/i.test(
           l.cleanText
         ) &&
         !/^\s*\+\s*\d/.test(l.cleanText) &&
@@ -707,16 +738,12 @@ export function parseHudCropFromTextBoxes(
       return bScore - aScore;
     })[0];
 
-  let creditRightX = 0;
-  let creditMidY = 0.5;
-  if (creditCandidate) {
-    const val = creditCandidate.tokens[0] ?? creditCandidate.single;
-    if (val) {
-      hud.creditsText = val;
-      creditRightX = creditCandidate.line.nx1;
-      creditMidY = creditCandidate.line.cy;
-    }
-  }
+  if (!creditCandidate) return hud;
+  const creditVal = creditCandidate.tokens[0] ?? creditCandidate.single;
+  if (!creditVal) return hud;
+  const creditHasSuffix = /(?:Qi|Qa|T|B|M|K)$/i.test(creditVal);
+  const creditRightX = creditCandidate.line.nx1;
+  const creditMidY = creditCandidate.line.cy;
 
   // Remaining numeric boxes to the right of Credits (strictly within the top+bottom HUD metric band, never lower companion/level rows)
   const rightBoxes = numericBoxes
@@ -727,6 +754,14 @@ export function parseHudCropFromTextBoxes(
         b.line.cy <= creditMidY + 0.25
     )
     .sort((a, b) => a.line.cy - b.line.cy || a.line.nx0 - b.line.nx0);
+
+  // Structural HUD Anchor Rule:
+  // If the left Credits token lacks a K/M/B/T/Qa/Qi suffix (e.g. a stray single digit from a menu/badge),
+  // require at least 2 aligned right-hand currency boxes in the 2x2 HUD grid before accepting any telemetry!
+  if (!creditHasSuffix && rightBoxes.length < 2) {
+    return hud;
+  }
+  hud.creditsText = creditVal;
 
   if (rightBoxes.length === 0) return hud;
 

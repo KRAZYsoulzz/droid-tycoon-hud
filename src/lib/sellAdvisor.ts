@@ -54,6 +54,71 @@ const FUSION_COVERAGE: Map<string, string[]> = (() => {
   return map;
 })();
 
+export function getFusionCoveredBaseIds(droidId: string): string[] {
+  return FUSION_COVERAGE.get(droidId) ?? [];
+}
+
+export function isIconicDroidId(droidId: string, explicitFlag?: boolean): boolean {
+  if (explicitFlag) return true;
+  return GAME_DATA.droids[droidId]?.rarity === 'ICONIC';
+}
+
+export function evaluateScannedCardVerdict(params: {
+  inventory: OwnedDroid[];
+  verdicts: Record<string, SellVerdict>;
+  cycleId: CycleId;
+  currentRebirth: number;
+  options: AdvisorOptions;
+  droidId: string;
+  variant: VariantId;
+  isIconic?: boolean;
+}): SellVerdict | null {
+  const { inventory, verdicts, cycleId, currentRebirth, options, droidId, variant, isIconic } = params;
+
+  if (isIconicDroidId(droidId, isIconic)) {
+    return {
+      uid: '__iconic_scan__',
+      kind: 'PROTECTED',
+      headline: 'Iconic • Not in Rebirths',
+      detail: 'Iconic class — never needed for Rebirths or Fusions',
+      estimatedChips: 0,
+      estimatedCredits: 0,
+    };
+  }
+
+  const exactMatches = inventory.filter(
+    (d) => d.droidId === droidId && d.variant === variant
+  );
+  if (exactMatches.length > 0) {
+    const spareSell = exactMatches
+      .map((d) => verdicts[d.uid])
+      .find((v) => v?.kind === 'SAFE_TO_SELL');
+    if (spareSell && exactMatches.length > 1) {
+      return {
+        ...spareSell,
+        detail: `Extra duplicate (${exactMatches.length} owned) • ${spareSell.detail}`,
+      };
+    }
+    return verdicts[exactMatches[0].uid] ?? null;
+  }
+
+  const probeUid = '__live_scan_probe__';
+  const simInventory: OwnedDroid[] = [
+    ...inventory,
+    {
+      uid: probeUid,
+      droidId,
+      variant,
+      location: 'work',
+      addedAt: 0,
+      updatedAt: 0,
+      source: 'ocr-card',
+    },
+  ];
+  const simVerdicts = evaluateInventory(simInventory, cycleId, currentRebirth, options);
+  return simVerdicts[probeUid] ?? null;
+}
+
 function getRemainingSteps(
   cycle: RebirthCycle,
   currentRebirth: number,
@@ -656,8 +721,8 @@ export function evaluateInventory(
         verdicts[item.uid] = {
           uid: item.uid,
           kind: 'PROTECTED',
-          headline: 'Protected • Iconic',
-          detail: 'Iconic droids are protected by default',
+          headline: 'Iconic • Not in Rebirths',
+          detail: 'Iconic class — never needed for Rebirths or Fusions',
           estimatedChips: chips,
           estimatedCredits: credits,
         };

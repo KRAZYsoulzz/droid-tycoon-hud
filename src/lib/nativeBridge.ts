@@ -15,18 +15,150 @@ import type {
   DroidHudBridge,
   RawInputEvent,
   ScannerPushEvent,
+  VisionInspectionResult,
 } from '../types/global';
 
 interface NativeBoxesEvent {
-  kind: 'center' | 'hud' | 'hud_glare';
+  kind: 'center' | 'hud';
   texts: OcrTextBox[];
   imgW: number;
   imgH: number;
+  glareTexts?: OcrTextBox[];
+  glareImgW?: number;
+  glareImgH?: number;
   elapsedMs: number;
   frameHash: string;
   monitorLabel: string;
   isManual: boolean;
   stage: 'text_first' | 'deep' | 'hud';
+}
+
+interface NativeVisionInspectPayload {
+  ok: boolean;
+  error?: string;
+  monitorLabel?: string;
+  width?: number;
+  height?: number;
+  captureMs?: number;
+  ocrMs?: number;
+  visibility?: {
+    fortniteFound: boolean;
+    fortniteOnMonitor: boolean;
+    centerVisible: boolean;
+    hudVisible: boolean;
+  };
+  centerTexts?: OcrTextBox[];
+  centerW?: number;
+  centerH?: number;
+  hudTexts?: OcrTextBox[];
+  hudW?: number;
+  hudH?: number;
+  hudGlareTexts?: OcrTextBox[];
+  hudGlareW?: number;
+  hudGlareH?: number;
+  centerPreviewUrl?: string;
+  hudPreviewUrl?: string;
+}
+
+function scoreHudCompleteness(h: ParsedHudUpdate): number {
+  let score = 0;
+  if (h.creditsText) {
+    score += 2;
+    if (/[KMBTQA]$/i.test(h.creditsText)) score += 2;
+  }
+  if (h.upgradeChipsText) score += 1;
+  if (h.novaCrystalsText) score += 1;
+  if (h.kyberCrystalsText) score += 1;
+  if (typeof h.rebirthLevel === 'number') score += 2;
+  return score;
+}
+
+function combineHudPasses(
+  pass1Texts: OcrTextBox[],
+  w1: number,
+  h1: number,
+  pass2Texts?: OcrTextBox[],
+  w2?: number,
+  h2?: number
+): ParsedHudUpdate {
+  const p1 = parseHudCropFromTextBoxes(pass1Texts, w1, h1);
+  if (!pass2Texts || pass2Texts.length === 0) return p1;
+  const p2 = parseHudCropFromTextBoxes(pass2Texts, w2 || w1, h2 || h1);
+  return scoreHudCompleteness(p2) > scoreHudCompleteness(p1)
+    ? mergeHudUpdates(p2, p1)
+    : mergeHudUpdates(p1, p2);
+}
+
+async function renderAnnotatedVisionPreview(
+  previewDataUrl: string,
+  centerTexts: OcrTextBox[],
+  cw: number,
+  ch: number,
+  hudTexts: OcrTextBox[],
+  hw: number,
+  hh: number
+): Promise<string | undefined> {
+  if (!previewDataUrl || typeof document === 'undefined') return undefined;
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = img.naturalWidth || cw || 768;
+        canvas.height = img.naturalHeight || ch || 432;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(previewDataUrl);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const sx = canvas.width / Math.max(1, cw);
+        const sy = canvas.height / Math.max(1, ch);
+
+        ctx.lineWidth = 2;
+        ctx.font = 'bold 11px ui-monospace, SFMono-Regular, Consolas, monospace';
+
+        // Cyan boxes for full-frame / center detections
+        for (const tb of centerTexts) {
+          if (!tb.box || tb.box.length < 4) continue;
+          const xs = tb.box.map((p) => p[0] * sx);
+          const ys = tb.box.map((p) => p[1] * sy);
+          const x0 = Math.min(...xs);
+          const y0 = Math.min(...ys);
+          const w = Math.max(4, Math.max(...xs) - x0);
+          const h = Math.max(4, Math.max(...ys) - y0);
+          ctx.strokeStyle = 'rgba(56, 189, 248, 0.92)';
+          ctx.fillStyle = 'rgba(56, 189, 248, 0.12)';
+          ctx.fillRect(x0, y0, w, h);
+          ctx.strokeRect(x0, y0, w, h);
+        }
+
+        // Amber boxes mapped from bottom-left HUD crop (x: 0..0.40, y: 0.66..0.92)
+        const hudOffY = canvas.height * 0.66;
+        const hudScaleX = (canvas.width * 0.4) / Math.max(1, hw);
+        const hudScaleY = (canvas.height * 0.26) / Math.max(1, hh);
+        for (const tb of hudTexts) {
+          if (!tb.box || tb.box.length < 4) continue;
+          const xs = tb.box.map((p) => p[0] * hudScaleX);
+          const ys = tb.box.map((p) => hudOffY + p[1] * hudScaleY);
+          const x0 = Math.min(...xs);
+          const y0 = Math.min(...ys);
+          const w = Math.max(4, Math.max(...xs) - x0);
+          const h = Math.max(4, Math.max(...ys) - y0);
+          ctx.strokeStyle = 'rgba(251, 191, 36, 0.95)';
+          ctx.fillStyle = 'rgba(251, 191, 36, 0.14)';
+          ctx.fillRect(x0, y0, w, h);
+          ctx.strokeRect(x0, y0, w, h);
+        }
+
+        resolve(canvas.toDataURL('image/jpeg', 0.86));
+      } catch {
+        resolve(previewDataUrl);
+      }
+    };
+    img.onerror = () => resolve(previewDataUrl);
+    img.src = previewDataUrl;
+  });
 }
 
 function bytesToBase64(bytes: Uint8Array): string {
@@ -60,7 +192,6 @@ export function installTauriBridgeIfPresent(): void {
     }
   });
 
-  let lastHudPass1: { hash: string; hud: ParsedHudUpdate } | null = null;
   let lastCenterKind = 'hud';
   let prevCenterKind = 'hud';
   let lastCardSeenAtMs = 0;
@@ -114,15 +245,151 @@ export function installTauriBridgeIfPresent(): void {
     setCaptureProtection: (enabled) => invoke('window_set_capture_protection', { enabled }),
     minimize: () => invoke('window_minimize'),
     close: () => invoke('window_close'),
-    scanScreen: (monitorIndex = -1) => invoke('scanner_scan_screen', { monitorIndex }),
+    scanScreen: async (monitorIndex = -1) => {
+      const raw = await invoke<NativeVisionInspectPayload>('scanner_inspect_vision', {
+        monitorIndex,
+      });
+      if (!raw.ok) {
+        return {
+          ok: false,
+          error: raw.error || 'Native monitor capture failed',
+          screenKind: 'hud',
+          rois: {},
+        };
+      }
+      const cTexts = raw.centerTexts ?? [];
+      const cw = raw.centerW || 768;
+      const ch = raw.centerH || 432;
+      const parsedCenter = parseTextFirstFrame(cTexts, cw, ch, {
+        elapsedMs: raw.ocrMs ?? 0,
+        monitorLabel: raw.monitorLabel,
+      });
+      const hud = combineHudPasses(
+        raw.hudTexts ?? [],
+        raw.hudW || 840,
+        raw.hudH || 218,
+        raw.hudGlareTexts,
+        raw.hudGlareW,
+        raw.hudGlareH
+      );
+      const hudRois = hudUpdateToRois(hud);
+      return {
+        ...parsedCenter.scan,
+        elapsedMs: raw.ocrMs ?? parsedCenter.scan.elapsedMs ?? 0,
+        monitorLabel: raw.monitorLabel,
+        rois: {
+          ...(parsedCenter.scan.rois ?? {}),
+          ...hudRois,
+        },
+      };
+    },
     startStream: (opts) => {
       syncMonitorBounds(opts?.monitorIndex ?? -1);
+      if (typeof opts?.fps === 'number' && opts.fps > 0) {
+        void invoke('scanner_set_fps', { fps: opts.fps }).catch(() => {});
+      }
       return invoke('scanner_start_stream', {
         monitorIndex: opts?.monitorIndex ?? -1,
         inputTriggers: opts?.inputTriggers !== false,
       });
     },
     stopStream: () => invoke('scanner_stop_stream'),
+    setStreamFps: (fps) => invoke('scanner_set_fps', { fps }),
+    triggerHudRefresh: () => invoke('scanner_trigger_hud_refresh'),
+    markCardResolved: (frameHash) => invoke('scanner_mark_card_resolved', { frameHash }),
+    inspectVision: async (monitorIndex = -1): Promise<VisionInspectionResult> => {
+      const t0 = performance.now();
+      const raw = await invoke<NativeVisionInspectPayload>('scanner_inspect_vision', {
+        monitorIndex,
+      });
+      if (!raw.ok) {
+        return {
+          ok: false,
+          error: raw.error || 'Native monitor capture failed.',
+          ts: Date.now(),
+          width: raw.width || 0,
+          height: raw.height || 0,
+          elapsedMs: Math.round(performance.now() - t0),
+          screenKind: 'hud',
+          fullBoxCount: 0,
+          hudBoxCount: 0,
+          modalSummary: null,
+          hudSummary: null,
+          detectedWords: [],
+        };
+      }
+      const cTexts = raw.centerTexts ?? [];
+      const cw = raw.centerW || 768;
+      const ch = raw.centerH || 432;
+      const hTexts = raw.hudTexts ?? [];
+      const hw = raw.hudW || 840;
+      const hh = raw.hudH || 218;
+
+      const parsedCenter = parseTextFirstFrame(cTexts, cw, ch, {
+        elapsedMs: raw.ocrMs ?? 0,
+        monitorLabel: raw.monitorLabel,
+      });
+      const hud = combineHudPasses(
+        hTexts,
+        hw,
+        hh,
+        raw.hudGlareTexts,
+        raw.hudGlareW,
+        raw.hudGlareH
+      );
+
+      let modalSummary: string | null = null;
+      const m = parsedCenter.parsed.modal;
+      if (m) {
+        if (m.kind === 'droid_card') {
+          modalSummary = m.droidId
+            ? `${m.droidId} [${m.variant || 'BASE'}]${m.isIconic ? ' (ICONIC)' : ''}`
+            : `Droid Card (${parsedCenter.parsed.cardDiagnostic || 'unresolved'})`;
+        } else if (m.kind === 'rebirth_modal') {
+          modalSummary = `Rebirth Modal${typeof m.targetRank === 'number' ? ` (Rank ${m.targetRank})` : ''}`;
+        } else if (m.kind === 'super_rebirth_modal') {
+          modalSummary = `Super Rebirth Modal${typeof m.superRebirthRank === 'number' ? ` (#${m.superRebirthRank})` : ''}`;
+        } else {
+          modalSummary = m.kind;
+        }
+      } else if (raw.visibility && !raw.visibility.fortniteFound) {
+        modalSummary = 'Fortnite not open (Watcher auto-paused)';
+      } else if (raw.visibility && (!raw.visibility.centerVisible || !raw.visibility.hudVisible)) {
+        modalSummary = 'Fortnite partially covered on this monitor';
+      }
+
+      const hudParts: string[] = [];
+      if (hud.creditsText) hudParts.push(`Credits ${hud.creditsText}`);
+      if (hud.upgradeChipsText) hudParts.push(`Chips ${hud.upgradeChipsText}`);
+      if (hud.novaCrystalsText) hudParts.push(`Nova ${hud.novaCrystalsText}`);
+      if (typeof hud.rebirthLevel === 'number') hudParts.push(`RB ${hud.rebirthLevel}`);
+      if (hud.kyberCrystalsText) hudParts.push(`Kyber ${hud.kyberCrystalsText}`);
+
+      const annotatedPngDataUrl = await renderAnnotatedVisionPreview(
+        raw.centerPreviewUrl || '',
+        cTexts,
+        cw,
+        ch,
+        hTexts.length >= (raw.hudGlareTexts?.length ?? 0) ? hTexts : (raw.hudGlareTexts ?? hTexts),
+        hw,
+        hh
+      );
+
+      return {
+        ok: true,
+        ts: Date.now(),
+        width: raw.width || cw,
+        height: raw.height || ch,
+        elapsedMs: raw.ocrMs || Math.round(performance.now() - t0),
+        screenKind: parsedCenter.screenKind,
+        fullBoxCount: cTexts.length,
+        hudBoxCount: Math.max(hTexts.length, raw.hudGlareTexts?.length ?? 0),
+        modalSummary,
+        hudSummary: hudParts.length > 0 ? hudParts.join(' · ') : null,
+        detectedWords: cTexts.map((t) => t.text).slice(0, 40),
+        annotatedPngDataUrl,
+      };
+    },
     getPaddleStatus: () => invoke('scanner_paddle_status'),
     ocrPaddleRaw: (payload) => {
       const bytes =
@@ -214,28 +481,48 @@ export function installTauriBridgeIfPresent(): void {
             frameHash: msg.frameHash,
             monitorLabel: msg.monitorLabel,
           });
-          const nextKind = parsed.screenKind || 'hud';
-          if (nextKind === 'droid_card') {
+          const rawKind = parsed.screenKind || 'hud';
+          const modal = parsed.parsed.modal;
+          const isVerifiedOwnerCard =
+            rawKind === 'droid_card' &&
+            modal?.kind === 'droid_card' &&
+            modal.hasOwnerControls !== false &&
+            !modal.isIconic;
+          const effectiveKind =
+            rawKind === 'droid_card' && modal?.kind !== 'droid_card' ? 'hud' : rawKind;
+
+          if (isVerifiedOwnerCard) {
             lastCardSeenAtMs = Date.now();
           }
-          if (nextKind !== lastCenterKind || nextKind === 'droid_card') {
+          if (
+            modal?.kind === 'droid_card' &&
+            (Boolean(modal.droidId && modal.variant) || Boolean(modal.isIconic)) &&
+            msg.frameHash
+          ) {
+            void invoke('scanner_mark_card_resolved', { frameHash: msg.frameHash }).catch(() => {});
+          }
+
+          if (effectiveKind !== lastCenterKind || effectiveKind === 'droid_card') {
             cb({
               push: true,
               event: 'modal_transition',
               prevKind: lastCenterKind,
-              screenKind: nextKind,
+              screenKind: effectiveKind,
               frameHash: msg.frameHash,
-              confidence: nextKind === 'hud' ? 0.9 : 0.96,
+              confidence: effectiveKind === 'hud' ? 0.9 : 0.96,
               hudScale: 1,
               usedTemplate: false,
               ts: Date.now(),
             });
-            if (nextKind !== lastCenterKind) {
-              prevCenterKind = lastCenterKind;
-              lastCenterKind = nextKind;
-            }
+            prevCenterKind = lastCenterKind;
+            lastCenterKind = effectiveKind;
+          } else if (effectiveKind === 'hud') {
+            // Once settled in normal gameplay ('hud'), clear prevCenterKind so stale 'droid_card'
+            // never keeps input hooks armed during normal Fortnite movement/combat!
+            prevCenterKind = 'hud';
           }
-          if (nextKind !== 'hud' || msg.isManual) {
+
+          if (effectiveKind !== 'hud' || msg.isManual) {
             cb({
               push: true,
               event: 'ocr_result',
@@ -244,13 +531,15 @@ export function installTauriBridgeIfPresent(): void {
               ocrStage: msg.stage,
             });
           }
-        } else if (msg.kind === 'hud' || msg.kind === 'hud_glare') {
-          let hud = parseHudCropFromTextBoxes(msg.texts, msg.imgW, msg.imgH);
-          if (msg.kind === 'hud') {
-            lastHudPass1 = { hash: msg.frameHash, hud };
-          } else if (lastHudPass1 && lastHudPass1.hash === msg.frameHash) {
-            hud = mergeHudUpdates(lastHudPass1.hud, hud);
-          }
+        } else if (msg.kind === 'hud') {
+          const hud = combineHudPasses(
+            msg.texts,
+            msg.imgW,
+            msg.imgH,
+            msg.glareTexts,
+            msg.glareImgW,
+            msg.glareImgH
+          );
           const rois = hudUpdateToRois(hud);
           if (Object.keys(rois).length > 0) {
             cb({
@@ -324,6 +613,30 @@ export function installTauriBridgeIfPresent(): void {
     exportBugReport: (bundle) => invoke('diag_export_bundle', { bundle }),
     openLogsFolder: () => invoke('diag_open_logs_folder'),
     openExternal: (url) => invoke('app_open_external', { url }),
+    captureNativeDebugSnapshot: async (monitorIndex = -1) => {
+      const snap = await invoke<{
+        ok: boolean;
+        error?: string;
+        width?: number;
+        height?: number;
+        imageDataUrl?: string;
+      }>('scanner_capture_snapshot', { monitorIndex });
+      if (!snap.ok) {
+        return { ok: false, error: snap.error || 'Capture failed' };
+      }
+      return {
+        ok: true,
+        ts: Date.now(),
+        screenKind: lastCenterKind,
+        confidence: 0.95,
+        hudScale: 1,
+        usedTemplate: false,
+        visualVariant: 'BASE',
+        width: snap.width || activeMonitorBounds.w,
+        height: snap.height || activeMonitorBounds.h,
+        rawFramePngDataUrl: snap.imageDataUrl,
+      };
+    },
     checkForUpdates: () => invoke('updater_check'),
     installUpdate: () => invoke('updater_install'),
     onUpdaterStatus: (cb) => {

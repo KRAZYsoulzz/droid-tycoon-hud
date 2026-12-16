@@ -50,6 +50,18 @@ export const MiniHud: React.FC<MiniHudProps> = ({
     ]
   );
 
+  const goalRbLabel = useMemo(() => {
+    const scope = state.advisorOptions.lookaheadScope;
+    if (scope === 'all') return 'RB 50';
+    if (scope === 'next5') return `RB ${Math.min(50, state.currentRebirth + 5)}`;
+    if (scope === 'next10') return `RB ${Math.min(50, state.currentRebirth + 10)}`;
+    return `RB ${Math.max(state.currentRebirth + 1, Math.min(50, state.advisorOptions.targetRebirth))}`;
+  }, [
+    state.advisorOptions.lookaheadScope,
+    state.advisorOptions.targetRebirth,
+    state.currentRebirth,
+  ]);
+
   return (
     <div
       className="glass-shell-solid relative flex h-full w-full flex-col overflow-hidden rounded-[18px] border border-white/[0.15] text-slate-100"
@@ -124,12 +136,18 @@ export const MiniHud: React.FC<MiniHudProps> = ({
               const vStyle = VARIANT_STYLES[slot.requiredTier];
               const isReady = slot.status === 'MET';
               const isUpgrade = slot.status === 'UPGRADE_OWNED';
+              const fulfillTargetId =
+                isUpgrade && slot.fulfilledViaShortcut ? slot.fulfilledViaShortcut : slot.droid;
               return (
                 <button
                   key={slot.droid}
                   type="button"
-                  onClick={() => onFulfillRebirthReq(slot.droid, slot.requiredTier)}
-                  title={isReady ? 'Ready' : `Click to mark ${slot.droid} (${vStyle.label}) owned`}
+                  onDoubleClick={() => onFulfillRebirthReq(fulfillTargetId, slot.requiredTier)}
+                  title={
+                    isReady
+                      ? 'Double-click to unmark'
+                      : `Double-click to mark ${fulfillTargetId} (${vStyle.label}) owned`
+                  }
                   className={`flex w-full items-center justify-between gap-1.5 rounded-lg border px-2 py-1 text-left transition-colors ${
                     isReady
                       ? 'border-emerald-400/35 bg-emerald-500/10'
@@ -167,11 +185,11 @@ export const MiniHud: React.FC<MiniHudProps> = ({
       <div className="min-h-0 flex-1 overflow-y-auto px-2 py-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         <div className="mb-1 flex items-center justify-between text-[9.5px] font-bold uppercase tracking-wider text-slate-400">
           <span>Needed ({upcomingNeeds.length})</span>
-          <span>RB {state.advisorOptions.targetRebirth}</span>
+          <span>{goalRbLabel}</span>
         </div>
         {upcomingNeeds.length === 0 ? (
           <div className="py-4 text-center text-[11px] text-emerald-300/90">
-            All set for RB {state.advisorOptions.targetRebirth}!
+            All set through {goalRbLabel}!
           </div>
         ) : (
           <div className="space-y-1 pb-4">
@@ -207,8 +225,15 @@ export const MiniHud: React.FC<MiniHudProps> = ({
                   </div>
                   <button
                     type="button"
-                    onClick={() => onFulfillRebirthReq(need.droidId, need.nextRequiredVariant)}
-                    title={`Mark ${need.droidId} (${vStyle.label}) owned`}
+                    onClick={() =>
+                      onFulfillRebirthReq(
+                        isPrimaryFusion && need.bestOwnedDroidId
+                          ? need.bestOwnedDroidId
+                          : need.droidId,
+                        need.nextRequiredVariant
+                      )
+                    }
+                    title={`Mark ${isPrimaryFusion && need.bestOwnedDroidId ? need.bestOwnedDroidId : need.droidId} (${vStyle.label}) owned`}
                     className="shrink-0 rounded p-0.5 text-slate-400 hover:bg-white/[0.09] hover:text-white"
                   >
                     <Plus className="h-3 w-3" />

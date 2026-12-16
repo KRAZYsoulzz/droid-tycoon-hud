@@ -52,6 +52,18 @@ export const TopBarHud: React.FC<TopBarHudProps> = ({
     ]
   );
 
+  const goalRbLabel = useMemo(() => {
+    const scope = state.advisorOptions.lookaheadScope;
+    if (scope === 'all') return 'RB 50';
+    if (scope === 'next5') return `RB ${Math.min(50, state.currentRebirth + 5)}`;
+    if (scope === 'next10') return `RB ${Math.min(50, state.currentRebirth + 10)}`;
+    return `RB ${Math.max(state.currentRebirth + 1, Math.min(50, state.advisorOptions.targetRebirth))}`;
+  }, [
+    state.advisorOptions.lookaheadScope,
+    state.advisorOptions.targetRebirth,
+    state.currentRebirth,
+  ]);
+
   const handleWheelHorizontal = (e: React.WheelEvent<HTMLDivElement>) => {
     if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
       e.currentTarget.scrollLeft += e.deltaY;
@@ -111,12 +123,18 @@ export const TopBarHud: React.FC<TopBarHudProps> = ({
             const vStyle = VARIANT_STYLES[slot.requiredTier];
             const isReady = slot.status === 'MET';
             const isUpgrade = slot.status === 'UPGRADE_OWNED';
+            const fulfillTargetId =
+              isUpgrade && slot.fulfilledViaShortcut ? slot.fulfilledViaShortcut : slot.droid;
             return (
               <button
                 key={slot.droid}
                 type="button"
-                onClick={() => onFulfillRebirthReq(slot.droid, slot.requiredTier)}
-                title={isReady ? `${slot.droid} Ready` : `Mark ${slot.droid} (${vStyle.label}) owned`}
+                onDoubleClick={() => onFulfillRebirthReq(fulfillTargetId, slot.requiredTier)}
+                title={
+                  isReady
+                    ? `${slot.droid} Ready (double-click to unmark)`
+                    : `Double-click to mark ${fulfillTargetId} (${vStyle.label}) owned`
+                }
                 className={`flex h-full items-center gap-2 rounded-xl border px-3 py-1 text-left transition-colors ${
                   isReady
                     ? 'border-emerald-400/40 bg-emerald-500/12'
@@ -159,17 +177,23 @@ export const TopBarHud: React.FC<TopBarHudProps> = ({
         </span>
         {upcomingNeeds.length === 0 ? (
           <span className="flex items-center whitespace-nowrap text-[11px] font-semibold text-emerald-300">
-            All set for RB {state.advisorOptions.targetRebirth}!
+            All set through {goalRbLabel}!
           </span>
         ) : (
           upcomingNeeds.map((need) => {
             const vStyle = VARIANT_STYLES[need.nextRequiredVariant];
+            const targetId =
+              need.status === 'NEEDS_UPGRADE' &&
+              need.bestOwnedDroidId &&
+              need.bestOwnedDroidId !== need.droidId
+                ? need.bestOwnedDroidId
+                : need.droidId;
             return (
               <button
                 key={need.droidId}
                 type="button"
-                onClick={() => onFulfillRebirthReq(need.droidId, need.nextRequiredVariant)}
-                title={`Mark ${need.droidId} (${vStyle.label}) owned · RB ${need.firstNeededRb}`}
+                onDoubleClick={() => onFulfillRebirthReq(targetId, need.nextRequiredVariant)}
+                title={`Double-click to mark ${targetId} (${vStyle.label}) owned · RB ${need.firstNeededRb}`}
                 className="flex h-full shrink-0 flex-col justify-center rounded-xl border border-white/[0.08] bg-white/[0.03] px-2.5 py-1 text-left leading-tight transition-colors hover:bg-white/[0.08]"
               >
                 <div className="flex items-center gap-1.5 text-[11px] whitespace-nowrap">

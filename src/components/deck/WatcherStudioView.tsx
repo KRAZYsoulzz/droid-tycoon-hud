@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Bug, ChevronDown, Copy, Crosshair, Download, FileImage, FolderOpen, RefreshCw, ScanSearch, Sparkles, Trash2 } from 'lucide-react';
+import { Bug, Copy, Crosshair, Download, FileImage, FolderOpen, RefreshCw, ScanSearch, Trash2 } from 'lucide-react';
 import type { LastScanInfo } from '../../App';
 import { diagLogger, type DiagEntry, type LastOcrDebugSnapshot } from '../../lib/diagnostics';
 import type { TrackerState } from '../../store/useTrackerStore';
@@ -71,9 +71,6 @@ export const WatcherStudioView: React.FC<WatcherStudioViewProps> = ({
   monitors,
   lastScanInfo,
   streamMetrics,
-  calibrationSummary,
-  calibratingAnchor,
-  syncingHudLayout,
   updateStatus,
   lastCardOcrDebug,
   lastHudOcrDebug,
@@ -85,10 +82,6 @@ export const WatcherStudioView: React.FC<WatcherStudioViewProps> = ({
   bugReportNotice,
   onScanNow,
   onTestScreenshot,
-  onCalibrateAnchor,
-  onResetCalibration,
-  onAutoSyncHudLayout,
-  onResetHudLayout,
   onCheckUpdates,
   onInstallUpdate,
   onExportBugReport,
@@ -106,6 +99,7 @@ export const WatcherStudioView: React.FC<WatcherStudioViewProps> = ({
   }, []);
 
   const probeDiag = streamMetrics?.diagnostics;
+  const isDesktopApp = typeof window !== 'undefined' && Boolean(window.droidHud?.isElectron);
   return (
     <div className="grid grid-cols-12 gap-5 items-start">
       {/* Left 5 Columns: Engine Controls & Calibration */}
@@ -115,10 +109,10 @@ export const WatcherStudioView: React.FC<WatcherStudioViewProps> = ({
             <h2 className="font-display text-base font-bold text-white">Watcher</h2>
             <span
               className={`text-xs font-semibold ${
-                window.droidHud?.isElectron ? 'text-emerald-300' : 'text-sky-300'
+                isDesktopApp ? 'text-emerald-300' : 'text-sky-300'
               }`}
             >
-              {window.droidHud?.isElectron ? 'Ready' : 'Preview'}
+              {isDesktopApp ? 'Ready' : 'Preview'}
             </span>
           </div>
 
@@ -126,13 +120,27 @@ export const WatcherStudioView: React.FC<WatcherStudioViewProps> = ({
           {streamMetrics ? (
             <div className="glass-tile flex flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs">
               <span className="font-mono-tabular text-slate-300">
-                <strong className="text-white">{streamMetrics.engine || 'Native'}</strong> ·{' '}
-                {streamMetrics.width ?? 0}×{streamMetrics.height ?? 0} · {(streamMetrics.hudScale ?? 1).toFixed(2)}x
+                <strong className="text-white">{streamMetrics.engine || 'Rust Native'}</strong> ·{' '}
+                {streamMetrics.width ?? 0}×{streamMetrics.height ?? 0}
               </span>
-              <span className="font-mono-tabular font-semibold text-emerald-300">
-                {(streamMetrics.fps ?? 0).toFixed(0)} FPS · {(streamMetrics.captureMs ?? 0).toFixed(1)}ms ·{' '}
-                <span className="text-sky-200">{streamMetrics.screenKind}</span>
-              </span>
+              {streamMetrics.screenKind === 'paused_no_game' ? (
+                <span className="font-mono-tabular font-semibold text-amber-300">
+                  Auto-Paused · Waiting for Fortnite
+                </span>
+              ) : streamMetrics.screenKind === 'paused_covered' ? (
+                <span className="font-mono-tabular font-semibold text-amber-300">
+                  Auto-Paused · Covered on Display
+                </span>
+              ) : streamMetrics.screenKind === 'paused_other_display' ? (
+                <span className="font-mono-tabular font-semibold text-amber-300">
+                  Auto-Paused · Wrong Monitor
+                </span>
+              ) : (
+                <span className="font-mono-tabular font-semibold text-emerald-300">
+                  {(streamMetrics.fps ?? 0).toFixed(0)} FPS · {(streamMetrics.captureMs ?? 0).toFixed(1)}ms ·{' '}
+                  <span className="text-sky-200">{streamMetrics.screenKind}</span>
+                </span>
+              )}
             </div>
           ) : (
             lastScanInfo && (
@@ -150,7 +158,7 @@ export const WatcherStudioView: React.FC<WatcherStudioViewProps> = ({
           {/* Local OCR Engine Status */}
           <div className="glass-tile flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs">
             <span className="text-slate-400">OCR Engine</span>
-            {!window.droidHud?.isElectron ? (
+            {!isDesktopApp ? (
               <span className="font-mono-tabular font-semibold text-slate-300">
                 PaddleOCR ONNX (Desktop App)
               </span>
@@ -195,20 +203,6 @@ export const WatcherStudioView: React.FC<WatcherStudioViewProps> = ({
           {/* Core Selects */}
           <div className="space-y-3 border-t border-white/[0.08] pt-3.5 text-xs">
             <div className="flex items-center justify-between gap-3">
-              <span className="font-medium text-slate-300">Capture Engine</span>
-              <select
-                value={state.captureEngine}
-                onChange={(e) =>
-                  onSetScannerConfig({ captureEngine: e.target.value as 'wgc' | 'native' })
-                }
-                className="glass-input rounded-xl px-2.5 py-1.5 text-xs text-white outline-none"
-              >
-                <option value="wgc">WGC GPU Capture (DX12 Best)</option>
-                <option value="native">Windows Native (No Border)</option>
-              </select>
-            </div>
-
-            <div className="flex items-center justify-between gap-3">
               <span className="font-medium text-slate-300">Target Monitor</span>
               <select
                 value={state.selectedMonitor}
@@ -221,7 +215,6 @@ export const WatcherStudioView: React.FC<WatcherStudioViewProps> = ({
                   ? monitors
                   : [
                       { index: -1, label: 'Primary Display (Recommended)' },
-                      { index: -2, label: 'Follow HUD Window' },
                     ]
                 ).map((m) => (
                   <option key={m.index} value={m.index}>
@@ -234,7 +227,7 @@ export const WatcherStudioView: React.FC<WatcherStudioViewProps> = ({
             <div className="flex items-center justify-between gap-3">
               <span className="font-medium text-slate-300">Stream Rate</span>
               <select
-                value={state.streamFps}
+                value={state.streamFps === 60 ? 30 : state.streamFps}
                 onChange={(e) =>
                   onSetScannerConfig({
                     streamFps: Number(e.target.value) as 60 | 30 | 15 | 0,
@@ -242,9 +235,8 @@ export const WatcherStudioView: React.FC<WatcherStudioViewProps> = ({
                 }
                 className="glass-input rounded-xl px-2.5 py-1.5 text-xs text-white outline-none"
               >
-                <option value={60}>60 FPS Turbo (WGC)</option>
-                <option value={30}>30 FPS Live Push (Recommended)</option>
-                <option value={15}>15 FPS Eco Stream</option>
+                <option value={30}>30 FPS Fast Push</option>
+                <option value={15}>15 FPS Balanced (Recommended)</option>
                 <option value={0}>Manual Only (F9)</option>
               </select>
             </div>
@@ -372,89 +364,6 @@ export const WatcherStudioView: React.FC<WatcherStudioViewProps> = ({
             </div>
           )}
         </section>
-
-        {/* Legacy WinRT Fallback Calibration */}
-        <details className="glass-panel rounded-2xl p-4 text-xs group">
-          <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-slate-400 hover:text-slate-100">
-            <span className="font-display text-xs font-bold uppercase tracking-wider">
-              Legacy WinRT Fallback Tools
-            </span>
-            <ChevronDown className="h-3.5 w-3.5 transition-transform group-open:rotate-180" />
-          </summary>
-          <div className="mt-3 space-y-3 border-t border-white/[0.08] pt-3">
-            <p className="text-[11px] text-slate-400">
-              Only used if PaddleOCR ONNX is unavailable and the app falls back to Windows WinRT OCR.
-            </p>
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="font-semibold text-slate-200">WinRT HUD Positions</span>
-                {state.hudLayout && onResetHudLayout && (
-                  <button
-                    type="button"
-                    onClick={onResetHudLayout}
-                    className="text-[11px] font-semibold text-slate-400 hover:text-rose-300"
-                  >
-                    Reset
-                  </button>
-                )}
-              </div>
-              <button
-                type="button"
-                disabled={Boolean(syncingHudLayout)}
-                onClick={onAutoSyncHudLayout}
-                className="glass-tile w-full inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-1.5 text-[11px] font-semibold text-slate-200 transition-all hover:border-sky-300/45 hover:text-sky-200 disabled:opacity-50"
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                {syncingHudLayout ? 'Scanning WinRT HUD…' : 'Sync WinRT HUD Positions'}
-              </button>
-              {state.hudLayout && (
-                <div className="glass-tile-emerald font-mono-tabular rounded-xl px-2.5 py-1.5 text-[11px] text-emerald-200">
-                  {state.hudLayout.summary}
-                </div>
-              )}
-            </div>
-
-            <div className="space-y-2 border-t border-white/[0.08] pt-2.5">
-              <div className="flex items-center justify-between">
-                <span className="font-semibold text-slate-200">WinRT Modal Anchors</span>
-                {Object.keys(calibrationSummary).length > 0 && (
-                  <button
-                    type="button"
-                    onClick={onResetCalibration}
-                    className="text-[11px] font-semibold text-slate-400 hover:text-rose-300"
-                  >
-                    Reset
-                  </button>
-                )}
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  disabled={Boolean(calibratingAnchor)}
-                  onClick={() => onCalibrateAnchor('droid_card')}
-                  className="glass-tile rounded-xl px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 hover:border-sky-300/45 hover:text-sky-200 disabled:opacity-50"
-                >
-                  {calibratingAnchor === 'droid_card' ? 'Sampling…' : 'Calibrate Card'}
-                </button>
-                <button
-                  type="button"
-                  disabled={Boolean(calibratingAnchor)}
-                  onClick={() => onCalibrateAnchor('sell_modal')}
-                  className="glass-tile rounded-xl px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 hover:border-sky-300/45 hover:text-sky-200 disabled:opacity-50"
-                >
-                  {calibratingAnchor === 'sell_modal' ? 'Sampling…' : 'Calibrate Sell'}
-                </button>
-              </div>
-              {Object.keys(calibrationSummary).length > 0 && (
-                <div className="glass-tile-emerald font-mono-tabular rounded-xl px-2.5 py-1.5 text-[11px] text-emerald-200">
-                  {Object.entries(calibrationSummary)
-                    .map(([res, anchors]) => `${res}: ${anchors.join(', ')}`)
-                    .join(' · ')}
-                </div>
-              )}
-            </div>
-          </div>
-        </details>
 
         {/* Diagnostics & Bug Reporting */}
         <section className="glass-panel rounded-2xl p-4 text-xs space-y-3">

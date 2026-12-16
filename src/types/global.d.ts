@@ -221,6 +221,10 @@ export interface DroidHudBridge {
     error?: string;
   }>;
   retryCardDeep?: () => Promise<{ ok: boolean }>;
+  setStreamFps?: (fps: number) => Promise<{ ok: boolean; fps?: number }>;
+  triggerHudRefresh?: () => Promise<{ ok: boolean }>;
+  markCardResolved?: (frameHash: string) => Promise<{ ok: boolean }>;
+  inspectVision?: (monitorIndex?: number) => Promise<VisionInspectionResult>;
   saveTemplate?: (template: SerializedTemplate) => Promise<{ ok: boolean; calibration?: CalibrationSummary; error?: string }>;
   startInputHooks?: () => Promise<{ ok: boolean; hooks?: boolean }>;
   stopInputHooks?: () => Promise<{ ok: boolean; hooks?: boolean }>;
@@ -309,6 +313,7 @@ export interface CardToastPayload {
     variant: string;
     verdict: unknown;
     timeline: unknown;
+    isIconic?: boolean;
     friendMatches?: Array<{
       shareCode: string;
       name: string;

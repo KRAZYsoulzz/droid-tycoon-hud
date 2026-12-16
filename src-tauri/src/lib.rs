@@ -20,7 +20,7 @@ use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut, ShortcutState};
 use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_updater::UpdaterExt;
-use watcher::WatcherController;
+use watcher::{capture_debug_snapshot, inspect_vision_snapshot, WatcherController};
 use window_mgr::{
     apply_rounded_corners_for_size, close_buddy_window, hide_card_toast, init_main_window,
     init_toast_window, mark_buddy_ready, mark_toast_ready, open_buddy_window, resize_buddy_window,
@@ -259,6 +259,39 @@ fn scanner_scan_screen(app_state: State<'_, AppState>, monitor_index: i32) -> Va
 fn scanner_retry_card_deep(app_state: State<'_, AppState>) -> Value {
     app_state.watcher.trigger_deep_retry();
     json!({ "ok": true })
+}
+
+#[tauri::command]
+fn scanner_set_fps(app_state: State<'_, AppState>, fps: u32) -> Value {
+    let clamped = fps.clamp(5, 30);
+    app_state.watcher.set_target_fps(clamped);
+    json!({ "ok": true, "fps": clamped })
+}
+
+#[tauri::command]
+fn scanner_trigger_hud_refresh(app_state: State<'_, AppState>) -> Value {
+    app_state.watcher.trigger_hud_refresh();
+    json!({ "ok": true })
+}
+
+#[tauri::command]
+fn scanner_mark_card_resolved(app_state: State<'_, AppState>, frame_hash: String) -> Value {
+    app_state.watcher.mark_card_resolved(frame_hash);
+    json!({ "ok": true })
+}
+
+#[tauri::command]
+async fn scanner_capture_snapshot(monitor_index: i32) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || capture_debug_snapshot(monitor_index))
+        .await
+        .map_err(|e| format!("Snapshot worker failed: {e}"))
+}
+
+#[tauri::command]
+async fn scanner_inspect_vision(monitor_index: i32) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || inspect_vision_snapshot(monitor_index))
+        .await
+        .map_err(|e| format!("Vision inspector worker failed: {e}"))
 }
 
 #[tauri::command]
@@ -740,6 +773,11 @@ pub fn run() {
             scanner_stop_stream,
             scanner_scan_screen,
             scanner_retry_card_deep,
+            scanner_set_fps,
+            scanner_trigger_hud_refresh,
+            scanner_mark_card_resolved,
+            scanner_capture_snapshot,
+            scanner_inspect_vision,
             scanner_start_input_hooks,
             scanner_stop_input_hooks,
             scanner_paddle_status,

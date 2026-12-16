@@ -227,5 +227,28 @@ describe('friendSync helpers', () => {
         viaShortcutFor: shortcutTarget,
       },
     ]);
+
+    // Full fusion recipe coverage: LOW-MO covers LOADLIFTER when a friend needs LOADLIFTER
+    profiles['DT-BOB222'].upcomingNeeds.push({
+      droidId: 'LOADLIFTER',
+      nextRequiredVariant: 'GALACTIC',
+      maxRequiredVariant: 'GALACTIC',
+      firstNeededRb: 33,
+      forFusionOf: [],
+      bestOwnedVariant: null,
+      status: 'MISSING',
+    });
+    expect(findFriendsNeedingDroid('LOW-MO', 'BESKAR', friends, profiles)).toEqual([
+      {
+        shareCode: 'DT-BOB222',
+        name: 'Bob',
+        firstNeededRb: 33,
+        requiredTier: 'GALACTIC',
+        viaShortcutFor: 'LOADLIFTER',
+      },
+    ]);
+
+    // Iconic droids never trigger friend rebirth alerts
+    expect(findFriendsNeedingDroid('BB-8', 'BASE', friends, profiles)).toEqual([]);
   });
 });

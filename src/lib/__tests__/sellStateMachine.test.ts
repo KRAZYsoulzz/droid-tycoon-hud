@@ -185,4 +185,65 @@ describe('sellStateMachine', () => {
     r = onDroidCardResolved(st, { droidId: 'R5', variant: 'KYBER' }, 2400);
     expect(r.action.type).toBe('none');
   });
+
+  it('blocks late in-flight sell_modal OCR (+74ms) from re-arming or double-deleting while allowing back-to-back sells of new cards', () => {
+    let st = createInitialSellMachineState();
+
+    // 1. Exact MONO-WLKR [BESKAR] sequence from live diagnostic.log:
+    st = onDroidCardResolved(st, { droidId: 'MONO-WLKR', variant: 'BESKAR' }, 848_300).next;
+    st = onInputSignal(st, { action: 'click_sell', source: 'hook_mouse_sell', screenKind: 'droid_card' }, 848_900).next;
+    let r = onInputSignal(st, { action: 'confirm_sell', source: 'hook_mouse_confirm', screenKind: 'hud' }, 849_278);
+    st = r.next;
+    expect(r.action).toEqual({
+      type: 'commit_sell',
+      droidId: 'MONO-WLKR',
+      variant: 'BESKAR',
+      source: 'hook_mouse_confirm',
+    });
+
+    // 2. 74ms later, late in-flight sell_modal OCR arrives -> MUST NOT re-arm pendingSell!
+    r = onModalTransition(st, 'sell_modal', 849_352);
+    st = r.next;
+    expect(r.action.type).toBe('none');
+    expect(st.pendingSell).toBeNull();
+
+    // 3. 1,436ms later, modal exits to hud -> MUST NOT arm completedSellAwaitingCard!
+    r = onModalTransition(st, 'hud', 850_714);
+    st = r.next;
+    expect(r.action.type).toBe('none');
+    expect(st.completedSellAwaitingCard).toBeNull();
+
+    // 4. Opening a brand-new card 900ms after sale STILL allows immediate back-to-back speed-selling!
+    st = onDroidCardResolved(st, { droidId: 'MOUSE', variant: 'GOLD' }, 850_180).next;
+    st = onInputSignal(st, { action: 'click_sell', source: 'hook_key_f', screenKind: 'droid_card' }, 850_250).next;
+    r = onInputSignal(st, { action: 'confirm_sell', source: 'hook_space', screenKind: 'sell_modal' }, 850_400);
+    expect(r.action).toEqual({
+      type: 'commit_sell',
+      droidId: 'MOUSE',
+      variant: 'GOLD',
+      source: 'hook_space',
+    });
+  });
+
+  it('disarms activeCard automatically in normal gameplay >1.8s after leaving a card so F + Space jump never phantom-sells', () => {
+    let st = createInitialSellMachineState();
+    st = onDroidCardResolved(st, { droidId: 'LOADLIFTER', variant: 'KYBER' }, 10_000).next;
+    st = onModalTransition(st, 'hud', 10_500).next;
+
+    // 3 seconds later in normal Fortnite gameplay (no second 'hud' transition needed):
+    const click = onInputSignal(
+      st,
+      { action: 'click_sell', source: 'hook_key_f', screenKind: 'hud' },
+      13_600
+    );
+    expect(click.action.type).toBe('none');
+    expect(click.next.pendingSell).toBeNull();
+
+    const jump = onInputSignal(
+      click.next,
+      { action: 'confirm_sell', source: 'hook_space', screenKind: 'hud' },
+      13_800
+    );
+    expect(jump.action.type).toBe('none');
+  });
 });

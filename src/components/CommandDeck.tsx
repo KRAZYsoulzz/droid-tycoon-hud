@@ -123,6 +123,7 @@ interface CommandDeckProps {
   onClearInventory: () => void;
   onOpenTutorial: () => void;
   onOpenTip: () => void;
+  onOpenFeedback?: () => void;
   friendProfiles: Record<string, FriendProfileSnapshot>;
   friendSyncStatus: 'idle' | 'syncing' | 'synced' | 'error';
   friendSyncError: string | null;
@@ -206,6 +207,7 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
   onClearInventory,
   onOpenTutorial,
   onOpenTip,
+  onOpenFeedback,
   friendProfiles,
   friendSyncStatus,
   friendSyncError,
@@ -303,6 +305,7 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
         onToggleMode={onToggleMode}
         onOpenTutorial={onOpenTutorial}
         onOpenTip={onOpenTip}
+        onOpenFeedback={onOpenFeedback}
       />
 
       {/* Right Main Viewport */}
@@ -344,7 +347,9 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
               <span>
                 {state.autoScanEnabled
                   ? streamMetrics
-                    ? `Live · ${streamMetrics.fps.toFixed(0)} fps`
+                    ? streamMetrics.screenKind.startsWith('paused_')
+                      ? 'Auto-Paused'
+                      : `Live · ${streamMetrics.fps.toFixed(0)} fps`
                     : 'Live'
                   : 'Paused'}
               </span>

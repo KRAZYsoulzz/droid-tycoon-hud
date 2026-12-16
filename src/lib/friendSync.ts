@@ -1,5 +1,6 @@
 import { createClient, type RealtimeChannel, type SupabaseClient } from '@supabase/supabase-js';
 import { GAME_DATA, VARIANT_RANK } from '../data';
+import { getFusionCoveredBaseIds } from './sellAdvisor';
 import type {
   CycleId,
   FriendDroidMatch,
@@ -302,8 +303,9 @@ export function findFriendsNeedingDroid(
   friendProfiles: Record<string, FriendProfileSnapshot>
 ): FriendDroidMatch[] {
   if (friendLinks.length === 0) return [];
+  if (GAME_DATA.droids[droidId]?.rarity === 'ICONIC') return [];
   const offeredRank = variant ? (VARIANT_RANK[variant] ?? 1) : 1;
-  const covers = GAME_DATA.fusionShortcuts[droidId] ?? [];
+  const covers = getFusionCoveredBaseIds(droidId);
   const matches: FriendDroidMatch[] = [];
 
   for (const link of friendLinks) {

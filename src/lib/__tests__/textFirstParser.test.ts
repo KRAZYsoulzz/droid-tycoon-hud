@@ -602,4 +602,72 @@ describe('Text-First PaddleOCR ONNX Parser & PS5 Controller Triggers', () => {
     expect(migrated.inventory?.[0].uid).toBe('real-1');
     expect(migrated.telemetry?.creditsText).toBe('2.4M');
   });
+
+  it('rejects 3D world SUPER REBIRTH pedestals, Workshop menus, and unanchored HUD hotbar noise while catching spaceless SELLDROID?', () => {
+    const mkBox = (text: string, x0: number, y0: number, x1: number, y1: number): OcrTextBox => ({
+      text,
+      mean: 0.94,
+      box: [
+        [x0, y0],
+        [x1, y0],
+        [x1, y1],
+        [x0, y1],
+      ],
+    });
+
+    // 1. Walking past the 3D SUPER REBIRTH base sign (with player level 244 visible) -> must stay 'hud'
+    const baseSign = parseTextFirstFrame(
+      [
+        mkBox('SUPER REBIRTH', 410, 210, 560, 245),
+        mkBox('244', 90, 490, 125, 515),
+      ],
+      960,
+      540
+    );
+    expect(baseSign.screenKind).toBe('hud');
+    expect(baseSign.parsed.modal).toBeNull();
+
+    // 2. Workshop / Core Upgrades menu (with misspelled ":COREUPGRADES" + "FUSION SPEED" + "CLOSE INCLUDEDIN") -> must stay 'hud'
+    const workshopMenu = parseTextFirstFrame(
+      [
+        mkBox('WORKSHOP', 120, 70, 280, 110),
+        mkBox(':COREUPGRADES', 140, 130, 310, 160),
+        mkBox('FEATURED FUSION SPEED TRAIT AUTO REROLLER', 350, 180, 780, 215),
+        mkBox('ICONIC DROIDS BLUEPRINT VENDOR UPGRADE CHIP STATION', 180, 260, 760, 295),
+        mkBox('CLOSE INCLUDEDIN', 580, 430, 760, 465),
+      ],
+      960,
+      540
+    );
+    expect(workshopMenu.screenKind).toBe('hud');
+    expect(workshopMenu.parsed.modal).toBeNull();
+
+    // 3. Spaceless "SELLDROID?" -> must hit 'sell_modal', never 'droid_card'
+    const spacelessSell = parseTextFirstFrame(
+      [
+        mkBox('SELLDROID?', 360, 160, 590, 205),
+        mkBox('CLOSE', 240, 360, 390, 405),
+        mkBox('SELL', 520, 360, 680, 405),
+      ],
+      960,
+      540
+    );
+    expect(spacelessSell.screenKind).toBe('sell_modal');
+    expect(spacelessSell.parsed.modal?.kind).toBe('sell_modal');
+
+    // 4. HUD crop containing only weapon hotbar / pickaxe / username OCR noise ("8lot 1 8lo4 2", "1 AKE", "NRAZV_SOUNLZ2", lone "5")
+    const noisyHud = parseHudCropFromTextBoxes(
+      [
+        mkBox('30.1x AKE', 40, 20, 180, 50),
+        mkBox('8lot 1 8lo4 2', 60, 70, 260, 100),
+        mkBox('NRAZV_SOUNLZ2', 50, 120, 280, 150),
+        mkBox('5', 420, 90, 445, 115),
+      ],
+      840,
+      220
+    );
+    expect(noisyHud.creditsText).toBeUndefined();
+    expect(noisyHud.kyberCrystalsText).toBeUndefined();
+    expect(noisyHud.novaCrystalsText).toBeUndefined();
+  });
 });

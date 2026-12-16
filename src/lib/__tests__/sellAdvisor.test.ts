@@ -3,6 +3,7 @@ import { GAME_DATA, formatChipCost, getUpgradeChipsNeeded } from '../../data';
 import {
   DEFAULT_ADVISOR_OPTIONS,
   evaluateInventory,
+  evaluateScannedCardVerdict,
   getDroidNeedTimeline,
   getNextRebirthProgress,
   getUpcomingNeeds,
@@ -336,5 +337,62 @@ describe('sellAdvisor', () => {
       ['R5', 65],
       ['LUG-G', 14000],
     ]);
+  });
+
+  it('evaluates live-scanned card verdicts accurately for Iconics (B2EMO/BB-8), spare duplicates, and un-added lower-tier copies', () => {
+    const inv = [mkDroid('j09_kyb', 'J09-4MN', 'KYBER')];
+    const verdicts = evaluateInventory(inv, 'RBC1', 45, DEFAULT_ADVISOR_OPTIONS);
+
+    // 1. Unlisted Iconic B2EMO & listed Iconic BB-8 -> "Iconic • Not in Rebirths"
+    const b2emoVerdict = evaluateScannedCardVerdict({
+      inventory: inv,
+      verdicts,
+      cycleId: 'RBC1',
+      currentRebirth: 45,
+      options: DEFAULT_ADVISOR_OPTIONS,
+      droidId: 'B2EMO',
+      variant: 'BASE',
+      isIconic: true,
+    });
+    expect(b2emoVerdict?.kind).toBe('PROTECTED');
+    expect(b2emoVerdict?.headline).toBe('Iconic • Not in Rebirths');
+
+    const bb8Verdict = evaluateScannedCardVerdict({
+      inventory: inv,
+      verdicts,
+      cycleId: 'RBC1',
+      currentRebirth: 45,
+      options: { ...DEFAULT_ADVISOR_OPTIONS, protectIconics: false },
+      droidId: 'BB-8',
+      variant: 'BASE',
+    });
+    expect(bb8Verdict?.headline).toBe('Iconic • Not in Rebirths');
+
+    // 2. Scanning an un-added BASE J09-4MN while already owning J09-4MN KYBER at RB 45 -> SAFE_TO_SELL!
+    const lowerDupScan = evaluateScannedCardVerdict({
+      inventory: inv,
+      verdicts,
+      cycleId: 'RBC1',
+      currentRebirth: 45,
+      options: DEFAULT_ADVISOR_OPTIONS,
+      droidId: 'J09-4MN',
+      variant: 'BASE',
+    });
+    expect(lowerDupScan?.kind).toBe('SAFE_TO_SELL');
+
+    // 3. Owning two identical J09-4MN KYBER copies at RB 45 -> surfaces SAFE_TO_SELL for the spare copy!
+    const twoKyber = [mkDroid('k1', 'J09-4MN', 'KYBER'), mkDroid('k2', 'J09-4MN', 'KYBER')];
+    const twoVerdicts = evaluateInventory(twoKyber, 'RBC1', 45, DEFAULT_ADVISOR_OPTIONS);
+    const dupScan = evaluateScannedCardVerdict({
+      inventory: twoKyber,
+      verdicts: twoVerdicts,
+      cycleId: 'RBC1',
+      currentRebirth: 45,
+      options: DEFAULT_ADVISOR_OPTIONS,
+      droidId: 'J09-4MN',
+      variant: 'KYBER',
+    });
+    expect(dupScan?.kind).toBe('SAFE_TO_SELL');
+    expect(dupScan?.detail).toContain('Extra duplicate');
   });
 });
