@@ -231,10 +231,11 @@ export function App() {
     return () => clearTimeout(timer);
   }, [bugReportNotice]);
 
-  // Auto-dismiss undo notice after 14 seconds
+  // Auto-dismiss undo notice (4.5s for normal actions, 8s for bulk clear)
   useEffect(() => {
     if (!undoNotice) return;
-    const timer = setTimeout(() => setUndoNotice(null), 14_000);
+    const ms = undoNotice.kind === 'removed_bulk' ? 8_000 : 4_500;
+    const timer = setTimeout(() => setUndoNotice(null), ms);
     return () => clearTimeout(timer);
   }, [undoNotice]);
 
@@ -2127,7 +2128,7 @@ export function App() {
   // Auto-dismiss transient floating flash pills (auto-log / auto-sell / upgrade / rebirth ready)
   useEffect(() => {
     if (!flashToast) return;
-    const ms = flashToast.kind === 'rebirth_ready' ? 4500 : 2200;
+    const ms = flashToast.kind === 'rebirth_ready' ? 3200 : 1400;
     const timer = setTimeout(() => setFlashToast((cur) => (cur?.id === flashToast.id ? null : cur)), ms);
     return () => clearTimeout(timer);
   }, [flashToast]);
