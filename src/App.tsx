@@ -163,7 +163,7 @@ export function App() {
   const lastRebirthKeyRef = useRef<string | null>(null);
   const lastSuperKeyRef = useRef<string | null>(null);
   const pendingHudRbRef = useRef<{ value: number; count: number; ts: number; lastHash?: string } | null>(null);
-  const pendingModalRbRef = useRef<{ value: number; count: number } | null>(null);
+  const pendingModalRbRef = useRef<{ value: number; count: number; ts: number } | null>(null);
   const rbPeakCreditsRef = useRef<{ rb: number; peak: number } | null>(null);
   const pendingCurrencyRef = useRef<
     Partial<
@@ -291,11 +291,16 @@ export function App() {
     });
   }, []);
 
+  // Clear pending OCR rebirth streaks whenever RB changes manually or from Rebirth screen
+  useEffect(() => {
+    pendingHudRbRef.current = null;
+    pendingModalRbRef.current = null;
+  }, [state.currentRebirth]);
+
   const findBestSellMatch = useCallback(
     (droidId: string, variant: VariantId | null): OwnedDroid | undefined => {
       if (variant) {
-        const exact = state.inventory.find((i) => i.droidId === droidId && i.variant === variant);
-        if (exact) return exact;
+        return state.inventory.find((i) => i.droidId === droidId && i.variant === variant);
       }
       const sameDroid = state.inventory.filter((i) => i.droidId === droidId);
       if (sameDroid.length <= 1) return sameDroid[0];
@@ -937,16 +942,22 @@ export function App() {
         if (pendingHudRbRef.current && nowRbTs - pendingHudRbRef.current.ts > 15_000) {
           pendingHudRbRef.current = null;
         }
-        if (typeof parsed.hud.rebirthLevel !== 'number') {
+        if (typeof parsed.hud.rebirthLevel !== 'number' || !parsed.hud.kyberCrystalsText) {
           // Keep pendingHudRbRef across brief HUD OCR misses / Pass-1 before Pass-2 glare merge
         } else {
           const detectedRb = parsed.hud.rebirthLevel;
           if (isManual) {
-            pendingHudRbRef.current = { value: detectedRb, count: 1, ts: nowRbTs };
-            if (detectedRb !== state.currentRebirth) {
-              rbPeakCreditsRef.current =
-                liveCreditsVal !== null ? { rb: detectedRb, peak: liveCreditsVal } : null;
-              setCurrentRebirth(detectedRb);
+            const allowManualHudJump =
+              state.currentRebirth === 0 ||
+              detectedRb === state.currentRebirth ||
+              detectedRb === state.currentRebirth + 1;
+            if (allowManualHudJump) {
+              pendingHudRbRef.current = { value: detectedRb, count: 1, ts: nowRbTs };
+              if (detectedRb !== state.currentRebirth) {
+                rbPeakCreditsRef.current =
+                  liveCreditsVal !== null ? { rb: detectedRb, peak: liveCreditsVal } : null;
+                setCurrentRebirth(detectedRb);
+              }
             }
           } else if (detectedRb === state.currentRebirth) {
             // Reset any pending glitch streak whenever the live HUD agrees with current RB.
@@ -1108,6 +1119,10 @@ export function App() {
         }
       }
 
+      if (parsed.modal?.kind !== 'rebirth_modal') {
+        pendingModalRbRef.current = null;
+      }
+
       // Modal handling
       if (parsed.modal?.kind === 'super_rebirth_modal') {
         lastCardKeyRef.current = null;
@@ -1144,8 +1159,14 @@ export function App() {
         if (state.autoSyncRebirthScreen) {
           if (rb.cycleId) setCycleId(rb.cycleId);
           if (typeof rb.targetRank === 'number' && rb.targetRank >= 1) {
+            const nowModalTs = Date.now();
+            if (pendingModalRbRef.current && nowModalTs - pendingModalRbRef.current.ts > 8_000) {
+              pendingModalRbRef.current = null;
+            }
             const modalRb = rb.targetRank - 1;
             const isForwardStep = modalRb === state.currentRebirth + 1;
+            const hasFullRebirthContext =
+              rb.cycleId !== null || rb.slotStates.length > 0 || rb.creditsMet !== null;
             if (isManual || modalRb === state.currentRebirth) {
               pendingModalRbRef.current = null;
               if (modalRb !== state.currentRebirth) setCurrentRebirth(modalRb);
@@ -1153,25 +1174,29 @@ export function App() {
               // Require 2 agreeing frames on +1 so a single clipped Rank digit never jumps early.
               if (pendingModalRbRef.current?.value === modalRb) {
                 pendingModalRbRef.current.count += 1;
+                pendingModalRbRef.current.ts = nowModalTs;
                 if (pendingModalRbRef.current.count >= 2) {
                   pendingModalRbRef.current = null;
                   setCurrentRebirth(modalRb);
                 }
               } else {
-                pendingModalRbRef.current = { value: modalRb, count: 1 };
+                pendingModalRbRef.current = { value: modalRb, count: 1, ts: nowModalTs };
               }
-            } else {
-              // Non-+1 jumps (especially downward drops like 11 -> 1 from clipped "12" -> "2")
-              // require 4 consecutive agreeing Rebirth-screen frames before overwriting RB.
+            } else if (hasFullRebirthContext) {
+              // Non-+1 jumps (especially downward resets like 17 -> 2) require full Rebirth modal
+              // context and 4 consecutive agreeing frames within 8s so stray text never causes jumps.
               if (pendingModalRbRef.current?.value === modalRb) {
                 pendingModalRbRef.current.count += 1;
+                pendingModalRbRef.current.ts = nowModalTs;
                 if (pendingModalRbRef.current.count >= 4) {
                   pendingModalRbRef.current = null;
                   setCurrentRebirth(modalRb);
                 }
               } else {
-                pendingModalRbRef.current = { value: modalRb, count: 1 };
+                pendingModalRbRef.current = { value: modalRb, count: 1, ts: nowModalTs };
               }
+            } else {
+              pendingModalRbRef.current = null;
             }
           }
         }

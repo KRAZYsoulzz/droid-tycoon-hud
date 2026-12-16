@@ -202,8 +202,8 @@ export function onInputSignal(
     ) {
       return { next: state, action: { type: 'none' } };
     }
-    // Prevent double-committing the same sale within 650ms
-    if (now - state.lastCommittedSaleAt < 650) {
+    // Prevent double-committing the same sale within 1,200ms
+    if (now - state.lastCommittedSaleAt < 1_200) {
       return { next: { ...state, pendingSell: null }, action: { type: 'none' } };
     }
     const targetDroidId = state.pendingSell?.droidId ?? recentCard?.droidId ?? null;
@@ -292,9 +292,12 @@ export function onModalTransition(
   }
 
   if (nextKind === 'droid_sold') {
-    if (now - state.lastCommittedSaleAt < 650) {
+    // A DROID SOLD! toast lingers ~1–2.5s after a confirmed click/key sale; ignore it AND never
+    // arm completedSellAwaitingCard within 3.5s of an already-committed sale so the next card opened
+    // (e.g. a Kyber copy of the same droid) cannot be double-deleted!
+    if (now - state.lastCommittedSaleAt < 3_500) {
       return {
-        next: { ...state, currentScreenKind: 'droid_sold', pendingSell: null },
+        next: { ...state, currentScreenKind: 'droid_sold', pendingSell: null, completedSellAwaitingCard: null },
         action: { type: 'none' },
       };
     }
@@ -338,7 +341,7 @@ export function onModalTransition(
     nextKind !== 'droid_card'
   ) {
     const pending = state.pendingSell;
-    if (now - state.lastSellCancelledAt < 500 || now - state.lastCommittedSaleAt < 650) {
+    if (now - state.lastSellCancelledAt < 500 || now - state.lastCommittedSaleAt < 1_200) {
       return {
         next: { ...state, currentScreenKind: nextKind, pendingSell: null },
         action: { type: 'none' },
