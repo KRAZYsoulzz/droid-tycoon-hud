@@ -7,6 +7,7 @@ import type {
   DiagLevel,
   LiveProbeSnapshot,
 } from '../lib/diagnostics';
+import type { FriendLink, FriendProfileSnapshot } from './game';
 
 export interface MonitorOption {
   index: number;
@@ -278,6 +279,21 @@ export interface DroidHudBridge {
   resizeCardToast?: (height: number, monitorIndex?: number) => Promise<number>;
   hideCardToast?: () => Promise<boolean>;
   onCardToastData?: (cb: (payload: CardToastPayload) => void) => () => void;
+  openBuddyWindow?: (payload: BuddyWindowPayload) => Promise<boolean>;
+  updateBuddyData?: (payload: BuddyWindowPayload) => Promise<boolean>;
+  closeBuddyWindow?: () => Promise<boolean>;
+  resizeBuddyWindow?: (width: number, height: number, finalize?: boolean) => Promise<boolean>;
+  markBuddyReady?: () => Promise<BuddyWindowPayload | null>;
+  onBuddyData?: (cb: (payload: BuddyWindowPayload) => void) => () => void;
+  onBuddyWindowClosed?: (cb: () => void) => () => void;
+}
+
+export interface BuddyWindowPayload {
+  friends: FriendLink[];
+  friendProfiles: Record<string, FriendProfileSnapshot>;
+  shareCode: string;
+  syncStatus: 'idle' | 'syncing' | 'synced' | 'error';
+  syncError: string | null;
 }
 
 export interface CardToastFlash {

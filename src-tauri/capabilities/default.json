@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Default capabilities for Droid Tycoon HUD",
-  "windows": ["main", "toast"],
+  "windows": ["main", "toast", "buddy"],
   "permissions": [
     "core:default",
     "core:window:allow-start-dragging",

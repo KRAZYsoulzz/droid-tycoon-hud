@@ -47,6 +47,8 @@ pub struct WindowManagerState {
     pub last_toast_monitor: i32,
     pub pending_toast_payload: Option<Value>,
     pub toast_ready: bool,
+    pub pending_buddy_payload: Option<Value>,
+    pub buddy_ready: bool,
 }
 
 impl Default for WindowManagerState {
@@ -59,6 +61,8 @@ impl Default for WindowManagerState {
             last_toast_monitor: -1,
             pending_toast_payload: None,
             toast_ready: false,
+            pending_buddy_payload: None,
+            buddy_ready: false,
         }
     }
 }
@@ -650,4 +654,219 @@ pub fn hide_card_toast(app: &AppHandle, state: &Mutex<WindowManagerState>) -> bo
         let _ = win.emit("toast:data", json!({ "card": null, "flash": null }));
     }
     true
+}
+
+fn compute_buddy_bounds(app: &AppHandle, scale: f64) -> (i32, i32, i32, i32) {
+    let saved = read_json_file(&bounds_file());
+    let safe_scale = scale.max(1.0);
+    let raw_w = saved_i32(&saved, "buddyWidth").unwrap_or(320).clamp(250, 720);
+    let raw_h = saved_i32(&saved, "buddyHeight").unwrap_or(460).clamp(220, 1200);
+    let w_phys = ((raw_w as f64) * safe_scale).round() as i32;
+    let h_phys = ((raw_h as f64) * safe_scale).round() as i32;
+    let min_w = (250.0 * safe_scale).round() as i32;
+    let min_h = (220.0 * safe_scale).round() as i32;
+    let pad12 = (12.0 * safe_scale).round() as i32;
+    let pad16 = (16.0 * safe_scale).round() as i32;
+
+    if let (Some(sx), Some(sy)) = (saved_i32(&saved, "buddyX"), saved_i32(&saved, "buddyY")) {
+        let sx_p = ((sx as f64) * safe_scale).round() as i32;
+        let sy_p = ((sy as f64) * safe_scale).round() as i32;
+        let mon = find_monitor_for_point(sx_p + 40, sy_p + 40);
+        let cw = w_phys.clamp(min_w, (mon.work_width - pad16).max(min_w));
+        let ch = h_phys.clamp(min_h, (mon.work_height - pad16).max(min_h));
+        let cx = sx_p.clamp(mon.work_x, (mon.work_x + mon.work_width - cw).max(mon.work_x));
+        let cy = sy_p.clamp(mon.work_y, (mon.work_y + mon.work_height - ch).max(mon.work_y));
+        return (cx, cy, cw, ch);
+    }
+
+    let (anchor_x, anchor_y, anchor_w, mon) = if let Some(main_win) = app.get_webview_window("main") {
+        let pos = main_win.outer_position().unwrap_or(PhysicalPosition::new(0, 0));
+        let sz = main_win.outer_size().unwrap_or(PhysicalSize::new(412, 700));
+        let m = find_monitor_for_point(pos.x + 20, pos.y + 20);
+        (pos.x, pos.y, sz.width as i32, m)
+    } else {
+        let m = resolve_monitor(-1);
+        (m.work_x + m.work_width - 440, m.work_y + 24, 412, m)
+    };
+
+    let cw = w_phys.clamp(min_w, (mon.work_width - pad16).max(min_w));
+    let ch = h_phys.clamp(min_h, (mon.work_height - pad16).max(min_h));
+    let left_candidate = anchor_x - cw - pad12;
+    let preferred_x = if left_candidate >= mon.work_x + 8 {
+        left_candidate
+    } else {
+        anchor_x + anchor_w + pad12
+    };
+    let cx = preferred_x.clamp(mon.work_x + 8, (mon.work_x + mon.work_width - cw - 8).max(mon.work_x + 8));
+    let cy = anchor_y.clamp(mon.work_y + 8, (mon.work_y + mon.work_height - ch - 8).max(mon.work_y + 8));
+    (cx, cy, cw, ch)
+}
+
+pub fn save_buddy_bounds(app: &AppHandle) {
+    let Some(win) = app.get_webview_window("buddy") else {
+        return;
+    };
+    if !win.is_visible().unwrap_or(false) {
+        return;
+    }
+    let scale = win.scale_factor().unwrap_or(1.0).max(1.0);
+    if let (Ok(pos), Ok(sz)) = (win.outer_position(), win.outer_size()) {
+        if sz.width >= 200 && sz.height >= 180 {
+            let dip_x = (pos.x as f64 / scale).round() as i32;
+            let dip_y = (pos.y as f64 / scale).round() as i32;
+            let dip_w = (sz.width as f64 / scale).round() as i32;
+            let dip_h = (sz.height as f64 / scale).round() as i32;
+            patch_bounds(json!({
+                "buddyX": dip_x,
+                "buddyY": dip_y,
+                "buddyWidth": dip_w,
+                "buddyHeight": dip_h,
+            }));
+        }
+    }
+}
+
+pub fn init_buddy_window(app: &AppHandle, _state: &Mutex<WindowManagerState>) -> Option<WebviewWindow> {
+    if let Some(existing) = app.get_webview_window("buddy") {
+        return Some(existing);
+    }
+    let win = WebviewWindowBuilder::new(app, "buddy", WebviewUrl::App("index.html?window=buddy".into()))
+        .title("Droid Tycoon — Buddy")
+        .decorations(false)
+        .transparent(false)
+        .always_on_top(true)
+        .resizable(true)
+        .maximizable(false)
+        .minimizable(false)
+        .skip_taskbar(true)
+        .shadow(false)
+        .focused(false)
+        .visible(false)
+        .background_color(Color(9, 13, 20, 255))
+        .min_inner_size(250.0, 220.0)
+        .inner_size(320.0, 460.0)
+        .build()
+        .ok()?;
+
+    let scale = win.scale_factor().unwrap_or(1.0);
+    let (x, y, w, h) = compute_buddy_bounds(app, scale);
+    set_window_topmost(&win, true);
+    let _ = win.set_size(PhysicalSize::new(w as u32, h as u32));
+    let _ = win.set_position(PhysicalPosition::new(x, y));
+    apply_rounded_corners_for_size(&win, w, h, 18);
+
+    let buddy_for_ev = win.clone();
+    let app_for_ev = app.clone();
+    win.on_window_event(move |ev| match ev {
+        tauri::WindowEvent::Resized(sz) => {
+            if sz.width > 0 && sz.height > 0 {
+                apply_rounded_corners_for_size(&buddy_for_ev, sz.width as i32, sz.height as i32, 18);
+            }
+        }
+        tauri::WindowEvent::CloseRequested { api, .. } => {
+            api.prevent_close();
+            save_buddy_bounds(&app_for_ev);
+            hide_window_direct(&buddy_for_ev);
+            let _ = app_for_ev.emit("hud:buddy-window-closed", ());
+        }
+        _ => {}
+    });
+    Some(win)
+}
+
+pub fn open_buddy_window(app: &AppHandle, state: &Mutex<WindowManagerState>, payload: Value) -> bool {
+    {
+        let mut st = state.lock().unwrap();
+        st.pending_buddy_payload = Some(payload.clone());
+    }
+    let Some(win) = init_buddy_window(app, state) else {
+        return false;
+    };
+    let was_vis = win.is_visible().unwrap_or(false);
+    if !was_vis {
+        let scale = win.scale_factor().unwrap_or(1.0);
+        let (x, y, w, h) = compute_buddy_bounds(app, scale);
+        apply_rounded_corners(&win, true, 18);
+        let _ = win.set_size(PhysicalSize::new(w as u32, h as u32));
+        let _ = win.set_position(PhysicalPosition::new(x, y));
+        let _ = win.show();
+        set_window_topmost(&win, true);
+        apply_rounded_corners_for_size(&win, w, h, 18);
+    }
+    let _ = win.emit("buddy:data", payload);
+    let _ = win.set_focus();
+    true
+}
+
+pub fn update_buddy_window(app: &AppHandle, state: &Mutex<WindowManagerState>, payload: Value) -> bool {
+    state.lock().unwrap().pending_buddy_payload = Some(payload.clone());
+    if let Some(win) = app.get_webview_window("buddy") {
+        let _ = win.emit("buddy:data", payload);
+    }
+    true
+}
+
+pub fn close_buddy_window(app: &AppHandle) -> bool {
+    save_buddy_bounds(app);
+    if let Some(win) = app.get_webview_window("buddy") {
+        hide_window_direct(&win);
+    }
+    let _ = app.emit("hud:buddy-window-closed", ());
+    true
+}
+
+pub fn resize_buddy_window(
+    app: &AppHandle,
+    width_dip: f64,
+    height_dip: f64,
+    finalize: bool,
+) -> bool {
+    let Some(win) = app.get_webview_window("buddy") else {
+        return false;
+    };
+    let scale = win.scale_factor().unwrap_or(1.0).max(1.0);
+    let cur_pos = win.outer_position().unwrap_or(PhysicalPosition::new(0, 0));
+    let mon = find_monitor_for_point(cur_pos.x + 20, cur_pos.y + 20);
+    let pad16 = (16.0 * scale).round() as i32;
+    let min_w = (250.0 * scale).round() as i32;
+    let min_h = (220.0 * scale).round() as i32;
+    let max_w = ((720.0 * scale).round() as i32).min((mon.work_width - pad16).max(min_w));
+    let max_h = (mon.work_height - pad16).max(min_h);
+    let w = ((width_dip * scale).round() as i32).clamp(min_w, max_w.max(min_w));
+    let h = ((height_dip * scale).round() as i32).clamp(min_h, max_h.max(min_h));
+    let x = cur_pos.x.clamp(mon.work_x, (mon.work_x + mon.work_width - w).max(mon.work_x));
+    let y = cur_pos.y.clamp(mon.work_y, (mon.work_y + mon.work_height - h).max(mon.work_y));
+
+    if finalize {
+        apply_rounded_corners(&win, true, 18);
+    }
+    let _ = win.set_size(PhysicalSize::new(w as u32, h as u32));
+    let _ = win.set_position(PhysicalPosition::new(x, y));
+    if finalize {
+        let dip_x = (x as f64 / scale).round() as i32;
+        let dip_y = (y as f64 / scale).round() as i32;
+        let dip_w = (w as f64 / scale).round() as i32;
+        let dip_h = (h as f64 / scale).round() as i32;
+        patch_bounds(json!({
+            "buddyX": dip_x,
+            "buddyY": dip_y,
+            "buddyWidth": dip_w,
+            "buddyHeight": dip_h,
+        }));
+        apply_rounded_corners_for_size(&win, w, h, 18);
+    }
+    true
+}
+
+pub fn mark_buddy_ready(app: &AppHandle, state: &Mutex<WindowManagerState>) -> Option<Value> {
+    let mut st = state.lock().unwrap();
+    st.buddy_ready = true;
+    let payload = st.pending_buddy_payload.clone();
+    drop(st);
+    if let Some(win) = app.get_webview_window("buddy") {
+        if win.is_visible().unwrap_or(false) {
+            set_window_topmost(&win, true);
+        }
+    }
+    payload
 }

@@ -16,6 +16,9 @@ let toastWindow = null;
 let toastWindowReady = false;
 let pendingToastPayload = null;
 let lastToastHeight = 140;
+let buddyWindow = null;
+let buddyWindowReady = false;
+let pendingBuddyPayload = null;
 let isClickThrough = false;
 let currentMode = 'hud'; // 'hud' | 'deck'
 
@@ -570,6 +573,121 @@ function ensureToastWindow(monitorIndex = -1) {
   return toastWindow;
 }
 
+function resolveBuddyBounds() {
+  const saved = readJsonSafe(BOUNDS_FILE, {});
+  const w = Math.max(250, Math.min(720, Math.round(Number(saved?.buddyWidth) || 320)));
+  const h = Math.max(220, Math.min(1200, Math.round(Number(saved?.buddyHeight) || 460)));
+
+  if (typeof saved?.buddyX === 'number' && typeof saved?.buddyY === 'number') {
+    const disp = screen.getDisplayMatching({ x: saved.buddyX + 20, y: saved.buddyY + 20, width: w, height: h });
+    const wa = disp.workArea;
+    const cw = Math.min(w, Math.max(250, wa.width - 16));
+    const ch = Math.min(h, Math.max(220, wa.height - 16));
+    const cx = Math.max(wa.x, Math.min(wa.x + wa.width - cw, Math.round(saved.buddyX)));
+    const cy = Math.max(wa.y, Math.min(wa.y + wa.height - ch, Math.round(saved.buddyY)));
+    return { x: cx, y: cy, width: cw, height: ch };
+  }
+
+  const mainBounds =
+    mainWindow && !mainWindow.isDestroyed()
+      ? mainWindow.getBounds()
+      : { x: screen.getPrimaryDisplay().workArea.x + 800, y: 80, width: 412, height: 700 };
+  const wa = screen.getDisplayMatching(mainBounds).workArea;
+  const cw = Math.min(w, Math.max(250, wa.width - 16));
+  const ch = Math.min(h, Math.max(220, wa.height - 16));
+  const leftCandidate = mainBounds.x - cw - 12;
+  const preferredX = leftCandidate >= wa.x + 8 ? leftCandidate : mainBounds.x + mainBounds.width + 12;
+  const cx = Math.max(wa.x + 8, Math.min(wa.x + wa.width - cw - 8, preferredX));
+  const cy = Math.max(wa.y + 8, Math.min(wa.y + wa.height - ch - 8, mainBounds.y));
+  return { x: cx, y: cy, width: cw, height: ch };
+}
+
+function ensureBuddyWindow() {
+  if (buddyWindow && !buddyWindow.isDestroyed()) return buddyWindow;
+  buddyWindowReady = false;
+  const bounds = resolveBuddyBounds();
+  const iconPath = path.join(__dirname, '..', 'build', 'icon.png');
+  buddyWindow = new BrowserWindow({
+    x: bounds.x,
+    y: bounds.y,
+    width: bounds.width,
+    height: bounds.height,
+    minWidth: 250,
+    minHeight: 220,
+    ...(fs.existsSync(iconPath) ? { icon: iconPath } : {}),
+    title: 'Droid Tycoon — Buddy',
+    frame: false,
+    thickFrame: false,
+    transparent: false,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    resizable: false,
+    maximizable: false,
+    minimizable: false,
+    roundedCorners: true,
+    hasShadow: false,
+    autoHideMenuBar: true,
+    show: false,
+    backgroundColor: '#090d14',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      backgroundThrottling: false,
+    },
+  });
+  buddyWindow.on('page-title-updated', (e) => e.preventDefault());
+  buddyWindow.setAlwaysOnTop(true, 'screen-saver');
+  buddyWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  buddyWindow.webContents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown' || input.isAutoRepeat) return;
+    const upper = String(input.key || '').toUpperCase();
+    if (upper === 'F8' || upper === 'F9' || upper === 'F10') {
+      event.preventDefault();
+      triggerHotkey(upper);
+    }
+  });
+  buddyWindow.webContents.once('did-finish-load', () => {
+    buddyWindowReady = true;
+    void applyNativeRoundedCorners(buddyWindow, false, 18);
+    if (pendingBuddyPayload && buddyWindow && !buddyWindow.isDestroyed()) {
+      buddyWindow.webContents.send('buddy:data', pendingBuddyPayload);
+    }
+  });
+  buddyWindow.on('moved', () => {
+    if (!buddyWindow || buddyWindow.isDestroyed() || !buddyWindow.isVisible()) return;
+    const [bx, by] = buddyWindow.getPosition();
+    scheduleBoundsPatch({ buddyX: bx, buddyY: by });
+  });
+  buddyWindow.on('close', (e) => {
+    if (isAppQuitting) return;
+    e.preventDefault();
+    if (buddyWindow && !buddyWindow.isDestroyed()) {
+      const b = buddyWindow.getBounds();
+      scheduleBoundsPatch({ buddyX: b.x, buddyY: b.y, buddyWidth: b.width, buddyHeight: b.height });
+      buddyWindow.hide();
+    }
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('hud:buddy-window-closed');
+    }
+  });
+  buddyWindow.on('closed', () => {
+    buddyWindow = null;
+    buddyWindowReady = false;
+  });
+
+  const devUrl = process.env.VITE_DEV_SERVER_URL;
+  if (devUrl) {
+    const sep = devUrl.includes('?') ? '&' : '?';
+    buddyWindow.loadURL(`${devUrl}${sep}window=buddy`);
+  } else {
+    buddyWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'), {
+      query: { window: 'buddy' },
+    });
+  }
+  return buddyWindow;
+}
+
 function createWindow() {
   const savedBounds = readJsonSafe(BOUNDS_FILE, null);
   const { x, y, width, height } = resolveInitialWindowBounds(savedBounds);
@@ -643,6 +761,14 @@ function createWindow() {
     } else {
       scheduleBoundsPatch({ deckWidth: ww, deckHeight: wh });
     }
+  });
+
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+    isAppQuitting = true;
+    if (buddyWindow && !buddyWindow.isDestroyed()) buddyWindow.destroy();
+    if (toastWindow && !toastWindow.isDestroyed()) toastWindow.destroy();
+    app.quit();
   });
 }
 
@@ -773,6 +899,9 @@ ipcMain.handle('window:set-capture-protection', (_, enabled) => {
   if (!mainWindow) return false;
   try {
     mainWindow.setContentProtection(Boolean(enabled));
+    if (buddyWindow && !buddyWindow.isDestroyed()) {
+      buddyWindow.setContentProtection(Boolean(enabled));
+    }
     return Boolean(enabled);
   } catch {
     return false;
@@ -793,7 +922,10 @@ ipcMain.handle('app:open-external', async (_, rawUrl) => {
 });
 
 ipcMain.handle('window:minimize', () => mainWindow?.minimize());
-ipcMain.handle('window:close', () => app.quit());
+ipcMain.handle('window:close', () => {
+  isAppQuitting = true;
+  app.quit();
+});
 
 ipcMain.handle('window:resize-hud', (_, width, height, finalize = false) => {
   if (!mainWindow || mainWindow.isDestroyed() || currentMode === 'deck') return false;
@@ -866,6 +998,67 @@ ipcMain.handle('toast:hide', () => {
     toastWindow.hide();
   }
   return true;
+});
+
+ipcMain.handle('buddy:open', (_, payload) => {
+  pendingBuddyPayload = payload || null;
+  const win = ensureBuddyWindow();
+  if (!win || win.isDestroyed()) return false;
+  if (!win.isVisible()) {
+    const b = resolveBuddyBounds();
+    win.setBounds(b, false);
+    win.show();
+    win.setAlwaysOnTop(true, 'screen-saver');
+    void applyNativeRoundedCorners(win, false, 18);
+  }
+  if (buddyWindowReady && pendingBuddyPayload) {
+    win.webContents.send('buddy:data', pendingBuddyPayload);
+  }
+  win.focus();
+  return true;
+});
+
+ipcMain.handle('buddy:update', (_, payload) => {
+  pendingBuddyPayload = payload || null;
+  if (buddyWindow && !buddyWindow.isDestroyed() && buddyWindowReady && pendingBuddyPayload) {
+    buddyWindow.webContents.send('buddy:data', pendingBuddyPayload);
+  }
+  return true;
+});
+
+ipcMain.handle('buddy:close', () => {
+  if (buddyWindow && !buddyWindow.isDestroyed()) {
+    const b = buddyWindow.getBounds();
+    scheduleBoundsPatch({ buddyX: b.x, buddyY: b.y, buddyWidth: b.width, buddyHeight: b.height });
+    if (buddyWindow.isVisible()) buddyWindow.hide();
+  }
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('hud:buddy-window-closed');
+  }
+  return true;
+});
+
+ipcMain.handle('buddy:resize', (_, width, height, finalize = false) => {
+  if (!buddyWindow || buddyWindow.isDestroyed()) return false;
+  const cur = buddyWindow.getBounds();
+  const wa = screen.getDisplayMatching(cur).workArea;
+  const maxW = Math.min(720, wa.width - 16);
+  const maxH = Math.max(220, wa.height - 16);
+  const nextW = Math.max(250, Math.min(maxW, Math.round(Number(width) || cur.width)));
+  const nextH = Math.max(220, Math.min(maxH, Math.round(Number(height) || cur.height)));
+  const nextX = Math.max(wa.x, Math.min(wa.x + wa.width - nextW, cur.x));
+  const nextY = Math.max(wa.y, Math.min(wa.y + wa.height - nextH, cur.y));
+  buddyWindow.setBounds({ x: nextX, y: nextY, width: nextW, height: nextH }, false);
+  if (finalize) {
+    scheduleBoundsPatch({ buddyX: nextX, buddyY: nextY, buddyWidth: nextW, buddyHeight: nextH });
+    void applyNativeRoundedCorners(buddyWindow, false, 18);
+  }
+  return true;
+});
+
+ipcMain.handle('buddy:ready', () => {
+  buddyWindowReady = true;
+  return pendingBuddyPayload;
 });
 
 ipcMain.handle('scanner:scan-screen', async (_, monitorIndex = -1, forceCardCheck = false, includeCardImage = false, skipHudOcr = false) => {
@@ -1669,6 +1862,10 @@ if (gotSingleInstanceLock) {
     }
   });
 }
+
+app.on('before-quit', () => {
+  isAppQuitting = true;
+});
 
 app.on('will-quit', () => {
   isAppQuitting = true;

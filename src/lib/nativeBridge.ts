@@ -344,6 +344,40 @@ export function installTauriBridgeIfPresent(): void {
         unsub?.();
       };
     },
+    openBuddyWindow: (payload) => invoke('buddy_open', { payload }),
+    updateBuddyData: (payload) => invoke('buddy_update', { payload }),
+    closeBuddyWindow: () => invoke('buddy_close'),
+    resizeBuddyWindow: (width, height, finalize = false) =>
+      invoke('buddy_resize', { width, height, finalize }),
+    markBuddyReady: () => invoke('buddy_mark_ready'),
+    onBuddyData: (cb) => {
+      let unsub: (() => void) | null = null;
+      let disposed = false;
+      void listen<Parameters<typeof cb>[0]>('buddy:data', (ev) => {
+        if (!disposed) cb(ev.payload);
+      }).then((u) => {
+        if (disposed) u();
+        else unsub = u;
+      });
+      return () => {
+        disposed = true;
+        unsub?.();
+      };
+    },
+    onBuddyWindowClosed: (cb) => {
+      let unsub: (() => void) | null = null;
+      let disposed = false;
+      void listen('hud:buddy-window-closed', () => {
+        if (!disposed) cb();
+      }).then((u) => {
+        if (disposed) u();
+        else unsub = u;
+      });
+      return () => {
+        disposed = true;
+        unsub?.();
+      };
+    },
   };
 
   window.droidHud = bridge;

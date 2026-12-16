@@ -129,6 +129,9 @@ interface CommandDeckProps {
   onAddFriend: (code: string, nickname?: string) => boolean;
   onRemoveFriend: (code: string) => void;
   onRefreshFriends: () => void;
+  buddyWindowOpen?: boolean;
+  onOpenBuddyWindow?: () => void;
+  onCloseBuddyWindow?: () => void;
 }
 
 const ALL_DROIDS = Object.values(GAME_DATA.droids);
@@ -209,6 +212,9 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
   onAddFriend,
   onRemoveFriend,
   onRefreshFriends,
+  buddyWindowOpen,
+  onOpenBuddyWindow,
+  onCloseBuddyWindow,
 }) => {
   const [showCycleFinder, setShowCycleFinder] = useState(false);
 
@@ -477,6 +483,9 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
                 onAddFriend={onAddFriend}
                 onRemoveFriend={onRemoveFriend}
                 onRefreshFriends={onRefreshFriends}
+                buddyWindowOpen={buddyWindowOpen}
+                onOpenBuddyWindow={onOpenBuddyWindow}
+                onCloseBuddyWindow={onCloseBuddyWindow}
               />
             )}
 

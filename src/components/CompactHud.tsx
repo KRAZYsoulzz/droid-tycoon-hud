@@ -2,9 +2,8 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   ArrowUp,
   Check,
-  ChevronDown,
-  ChevronRight,
   Copy,
+  ExternalLink,
   Heart,
   HelpCircle,
   Lock,
@@ -82,6 +81,9 @@ interface CompactHudProps {
   friendProfiles: Record<string, FriendProfileSnapshot>;
   onAddFriend: (code: string, nickname?: string) => boolean;
   onRemoveFriend: (code: string) => void;
+  buddyWindowOpen?: boolean;
+  onOpenBuddyWindow?: () => void;
+  onCloseBuddyWindow?: () => void;
 }
 
 type FilterTab = 'sell' | 'all' | 'keep' | 'needed' | 'friends';
@@ -123,6 +125,9 @@ export const CompactHud: React.FC<CompactHudProps> = ({
   friendProfiles,
   onAddFriend,
   onRemoveFriend,
+  buddyWindowOpen = false,
+  onOpenBuddyWindow,
+  onCloseBuddyWindow,
 }) => {
   const [tab, setTab] = useState<FilterTab>('needed');
   const [quickQuery, setQuickQuery] = useState('');
@@ -131,8 +136,6 @@ export const CompactHud: React.FC<CompactHudProps> = ({
   const [friendNickInput, setFriendNickInput] = useState('');
   const [copiedShareCode, setCopiedShareCode] = useState(false);
   const [slotHint, setSlotHint] = useState(false);
-  const [myNeedExpanded, setMyNeedExpanded] = useState(true);
-  const [inlineBuddyExpanded, setInlineBuddyExpanded] = useState(true);
   const slotHintTimerRef = useRef<number | null>(null);
 
   const handleSlotHint = () => {
@@ -358,13 +361,13 @@ export const CompactHud: React.FC<CompactHudProps> = ({
       style={isElectron ? undefined : { opacity: state.overlayOpacity }}
     >
       {/* Top Frosted Glass Header + 4-Tile Telemetry */}
-      <div className="relative shrink-0 px-3.5 pt-2.5 pb-2">
+      <div className="relative shrink-0 px-3 pt-2.5 pb-2">
         {/* Drag Bar */}
-        <header className="app-drag flex h-10 items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0 shrink-0">
-            <BrandMark size={24} />
+        <header className="app-drag flex h-10 items-center justify-between gap-1.5">
+          <div className="flex items-center gap-1.5 min-w-0 shrink-0">
+            <BrandMark size={22} />
             <div className="min-w-0 leading-tight">
-              <div className="font-display whitespace-nowrap text-[14px] font-bold text-white">
+              <div className="font-display whitespace-nowrap text-[13.5px] font-bold text-white">
                 Droid Tycoon
               </div>
               <div className="text-[10px] font-medium text-slate-400 whitespace-nowrap">
@@ -373,7 +376,7 @@ export const CompactHud: React.FC<CompactHudProps> = ({
             </div>
           </div>
 
-          <div className="app-no-drag flex items-center gap-0.5 shrink-0">
+          <div className="app-no-drag flex items-center gap-0 shrink-0">
             <button
               type="button"
               onClick={onToggleAutoScan}
@@ -384,7 +387,7 @@ export const CompactHud: React.FC<CompactHudProps> = ({
                     : `Watcher Active${lastScanInfo ? ` · ${lastScanInfo.elapsedMs}ms` : ''}`
                   : 'Watcher Paused — click to start'
               }
-              className={`mr-0.5 inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap transition-colors ${
+              className={`mr-0.5 inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10.5px] font-semibold whitespace-nowrap transition-colors ${
                 state.autoScanEnabled
                   ? 'border-white/[0.16] bg-white/[0.08] text-slate-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.2)] hover:bg-white/[0.14]'
                   : 'border-white/[0.09] bg-white/[0.03] text-slate-400 hover:text-slate-200'
@@ -758,11 +761,28 @@ export const CompactHud: React.FC<CompactHudProps> = ({
               })}
             </div>
 
-            {/* Sell Guard Protection Scope */}
-            <div className="flex items-center justify-between gap-2 pt-0.5 text-[11px]">
-              <span className="text-[10.5px] font-medium text-slate-400">
-                Sell Guard
-              </span>
+            {/* Sell Guard Protection Scope + Quick Buddy Pop-Out */}
+            <div className="flex items-center justify-between gap-1.5 pt-0.5 text-[11px]">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="text-[10.5px] font-medium text-slate-400 whitespace-nowrap">
+                  Sell Guard
+                </span>
+                {onOpenBuddyWindow && state.friendSync.friends.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => (buddyWindowOpen ? onCloseBuddyWindow?.() : onOpenBuddyWindow())}
+                    title={buddyWindowOpen ? 'Hide separate Buddy window' : 'Pop out resizable Buddy window'}
+                    className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[9.5px] font-semibold whitespace-nowrap transition-colors ${
+                      buddyWindowOpen
+                        ? 'border-emerald-300/35 bg-emerald-400/15 text-emerald-100 hover:bg-emerald-400/25'
+                        : 'border-sky-300/30 bg-sky-400/15 text-sky-100 hover:bg-sky-400/25'
+                    }`}
+                  >
+                    <ExternalLink className="h-2.5 w-2.5" />
+                    Buddy
+                  </button>
+                )}
+              </div>
 
               <div className="flex items-center gap-1 shrink-0">
                 <button
@@ -855,7 +875,7 @@ export const CompactHud: React.FC<CompactHudProps> = ({
         {tab === 'friends' ? (
           <div className="space-y-2.5 py-2">
             {/* Compact Share Code Bar */}
-            <div className="glass-tile flex items-center justify-between gap-2 rounded-xl px-2.5 py-1.5">
+            <div className="glass-tile flex items-center justify-between gap-1.5 rounded-xl px-2.5 py-1.5">
               <div className="min-w-0">
                 <div className="text-[9.5px] font-semibold uppercase tracking-wider text-slate-400">
                   My Code (Read-Only)
@@ -864,18 +884,35 @@ export const CompactHud: React.FC<CompactHudProps> = ({
                   {state.friendSync.shareCode}
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  void navigator.clipboard?.writeText?.(state.friendSync.shareCode);
-                  setCopiedShareCode(true);
-                  setTimeout(() => setCopiedShareCode(false), 1500);
-                }}
-                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-sky-300/30 bg-sky-400/15 px-2 py-1 text-[10px] font-semibold text-sky-100 hover:bg-sky-400/25"
-              >
-                {copiedShareCode ? <Check className="h-3 w-3 text-emerald-300" /> : <Copy className="h-3 w-3" />}
-                {copiedShareCode ? 'Copied' : 'Copy'}
-              </button>
+              <div className="flex shrink-0 items-center gap-1">
+                {onOpenBuddyWindow && (
+                  <button
+                    type="button"
+                    onClick={() => (buddyWindowOpen ? onCloseBuddyWindow?.() : onOpenBuddyWindow())}
+                    title={buddyWindowOpen ? 'Hide Buddy Window' : 'Open resizable Buddy popup window'}
+                    className={`inline-flex shrink-0 items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-semibold transition-colors ${
+                      buddyWindowOpen
+                        ? 'border-emerald-300/35 bg-emerald-400/15 text-emerald-100 hover:bg-emerald-400/25'
+                        : 'border-white/[0.15] bg-white/[0.07] text-slate-100 hover:bg-white/[0.14]'
+                    }`}
+                  >
+                    <ExternalLink className="h-3 w-3" />
+                    {buddyWindowOpen ? 'Shown' : 'Pop Out'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText?.(state.friendSync.shareCode);
+                    setCopiedShareCode(true);
+                    setTimeout(() => setCopiedShareCode(false), 1500);
+                  }}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-sky-300/30 bg-sky-400/15 px-2 py-1 text-[10px] font-semibold text-sky-100 hover:bg-sky-400/25"
+                >
+                  {copiedShareCode ? <Check className="h-3 w-3 text-emerald-300" /> : <Copy className="h-3 w-3" />}
+                  {copiedShareCode ? 'Copied' : 'Copy'}
+                </button>
+              </div>
             </div>
 
             {/* Quick Link Friend Form */}
@@ -924,29 +961,10 @@ export const CompactHud: React.FC<CompactHudProps> = ({
             )}
           </div>
         ) : tab === 'needed' ? (
-          <div className="py-0.5">
-            {state.friendSync.friends.length > 0 && (
-              <div className="flex items-center justify-between py-1">
-                <button
-                  type="button"
-                  onClick={() => setMyNeedExpanded((v) => !v)}
-                  className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400 hover:text-white"
-                >
-                  {myNeedExpanded ? (
-                    <ChevronDown className="h-3 w-3" />
-                  ) : (
-                    <ChevronRight className="h-3 w-3" />
-                  )}
-                  Your Need ({missingNeedCount})
-                </button>
-              </div>
-            )}
-            {myNeedExpanded && (
-              <div className="divide-y divide-white/[0.08]">
-                {upcomingNeeds
-                  .filter((n) => n.status !== 'READY')
-                  .slice(0, 35)
-                  .map((need) => {
+          upcomingNeeds
+            .filter((n) => n.status !== 'READY')
+            .slice(0, 35)
+            .map((need) => {
               const meta = GAME_DATA.droids[need.droidId];
               const isUpgradeNeed = need.status === 'NEEDS_UPGRADE' && Boolean(need.bestOwnedVariant);
               const primaryDroidId =
@@ -1074,40 +1092,7 @@ export const CompactHud: React.FC<CompactHudProps> = ({
                   )}
                 </div>
               );
-            })}
-              </div>
-            )}
-            {state.friendSync.friends.length > 0 && (
-              <div className="mt-2 border-t border-white/[0.12] pt-2 pb-1 space-y-2">
-                <div className="flex items-center justify-between">
-                  <button
-                    type="button"
-                    onClick={() => setInlineBuddyExpanded((v) => !v)}
-                    className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-sky-300 hover:text-sky-200"
-                  >
-                    {inlineBuddyExpanded ? (
-                      <ChevronDown className="h-3 w-3" />
-                    ) : (
-                      <ChevronRight className="h-3 w-3" />
-                    )}
-                    Buddy ({state.friendSync.friends.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setTab('friends')}
-                    className="text-[10px] font-semibold text-slate-400 hover:text-white"
-                  >
-                    Manage
-                  </button>
-                </div>
-                {inlineBuddyExpanded && (
-                  <div className="space-y-2">
-                    {state.friendSync.friends.map((link) => renderFriendCard(link, false))}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
+            })
         ) : filteredInventory.length === 0 ? (
           <div className="flex h-36 flex-col items-center justify-center px-5 text-center">
             <p className="font-display text-xs font-bold text-slate-300">No droids tracked yet</p>

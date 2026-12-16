@@ -21,8 +21,9 @@ use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut, ShortcutSt
 use tauri_plugin_opener::OpenerExt;
 use watcher::WatcherController;
 use window_mgr::{
-    apply_rounded_corners_for_size, hide_card_toast, init_main_window, init_toast_window,
-    mark_toast_ready, resize_card_toast, resize_hud, set_mode, set_window_capture_protection,
+    apply_rounded_corners_for_size, close_buddy_window, hide_card_toast, init_main_window,
+    init_toast_window, mark_buddy_ready, mark_toast_ready, open_buddy_window, resize_buddy_window,
+    resize_card_toast, resize_hud, save_buddy_bounds, set_mode, set_window_capture_protection,
     set_window_click_through, set_window_opacity, set_window_topmost, show_card_toast, HudMode,
     WindowManagerState,
 };
@@ -108,6 +109,9 @@ fn window_set_opacity(app: AppHandle, opacity: f64) -> f64 {
 
 #[tauri::command]
 fn window_set_capture_protection(app: AppHandle, enabled: bool) -> bool {
+    if let Some(buddy) = app.get_webview_window("buddy") {
+        let _ = set_window_capture_protection(&buddy, enabled);
+    }
     if let Some(win) = app.get_webview_window("main") {
         return set_window_capture_protection(&win, enabled);
     }
@@ -123,6 +127,7 @@ fn window_minimize(app: AppHandle) {
 
 #[tauri::command]
 fn window_close(app: AppHandle, app_state: State<'_, AppState>) {
+    save_buddy_bounds(&app);
     app_state.watcher.stop();
     input_hooks::stop_input_hooks();
     app.exit(0);
@@ -156,6 +161,31 @@ fn toast_resize(
 #[tauri::command]
 fn toast_hide(app: AppHandle, app_state: State<'_, AppState>) -> bool {
     hide_card_toast(&app, &app_state.win_mgr)
+}
+
+#[tauri::command]
+async fn buddy_open(app: AppHandle, app_state: State<'_, AppState>, payload: Value) -> Result<bool, String> {
+    Ok(open_buddy_window(&app, &app_state.win_mgr, payload))
+}
+
+#[tauri::command]
+fn buddy_update(app: AppHandle, app_state: State<'_, AppState>, payload: Value) -> bool {
+    crate::window_mgr::update_buddy_window(&app, &app_state.win_mgr, payload)
+}
+
+#[tauri::command]
+fn buddy_close(app: AppHandle) -> bool {
+    close_buddy_window(&app)
+}
+
+#[tauri::command]
+fn buddy_resize(app: AppHandle, width: f64, height: f64, finalize: Option<bool>) -> bool {
+    resize_buddy_window(&app, width, height, finalize.unwrap_or(false))
+}
+
+#[tauri::command]
+fn buddy_mark_ready(app: AppHandle, app_state: State<'_, AppState>) -> Option<Value> {
+    mark_buddy_ready(&app, &app_state.win_mgr)
 }
 
 #[tauri::command]
@@ -470,6 +500,7 @@ pub fn run() {
                         }
                     }
                     tauri::WindowEvent::CloseRequested { .. } => {
+                        save_buddy_bounds(&app_for_ev);
                         let st_handle = app_for_ev.state::<AppState>();
                         st_handle.watcher.stop();
                         input_hooks::stop_input_hooks();
@@ -479,9 +510,10 @@ pub fn run() {
                 });
             }
 
-            // Pre-create hidden floating toast window during setup so WebView2 never deadlocks on Windows
-            let toast_state = &handle.state::<AppState>().win_mgr;
-            let _ = init_toast_window(&handle, toast_state);
+            // Pre-create hidden floating toast window during setup so scanning never blocks on WebView2;
+            // Buddy window is created lazily from async `buddy_open` cleanly after startup.
+            let win_mgr_state = &handle.state::<AppState>().win_mgr;
+            let _ = init_toast_window(&handle, win_mgr_state);
 
             // Register global hotkeys F8/F9/F10 and keep WH_KEYBOARD_LL hook active as a conflict-proof backup
             input_hooks::start_input_hooks(handle.clone());
@@ -540,6 +572,11 @@ pub fn run() {
             toast_ready,
             toast_resize,
             toast_hide,
+            buddy_open,
+            buddy_update,
+            buddy_close,
+            buddy_resize,
+            buddy_mark_ready,
             scanner_monitors,
             scanner_start_stream,
             scanner_stop_stream,
