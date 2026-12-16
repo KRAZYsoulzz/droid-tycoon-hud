@@ -31,6 +31,7 @@ import type {
 import type { LastOcrDebugSnapshot } from '../lib/diagnostics';
 import { ActionAlertBanner } from './ActionAlertBanner';
 import { CycleFinderModal } from './deck/CycleFinderModal';
+import { WindowResizeHandles } from './WindowResizeHandles';
 import { DeckSidebar, type DeckTab } from './deck/DeckSidebar';
 import { DroidexView } from './deck/DroidexView';
 import { FriendsView } from './deck/FriendsView';
@@ -283,7 +284,7 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
   const activeTitle = TAB_TITLES[activeTab];
 
   return (
-    <div className="glass-shell flex h-full w-full overflow-hidden rounded-[18px] border border-white/[0.14] text-slate-100">
+    <div className="glass-shell relative flex h-full w-full overflow-hidden rounded-[18px] border border-white/[0.14] text-slate-100">
       {/* Left Navigation Rail */}
       <DeckSidebar
         state={state}
@@ -536,6 +537,16 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
             if (typeof rb === 'number') onChangeRebirth(rb);
           }}
           onClose={() => setShowCycleFinder(false)}
+        />
+      )}
+      {typeof window !== 'undefined' && Boolean(window.droidHud?.isElectron) && (
+        <WindowResizeHandles
+          minWidth={780}
+          maxWidth={3840}
+          minHeight={520}
+          maxHeight={2160}
+          label="Full Deck"
+          onResize={(w, h, finalize, x, y) => void window.droidHud?.resizeHud?.(w, h, finalize, x, y)}
         />
       )}
     </div>

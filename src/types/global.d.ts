@@ -159,7 +159,7 @@ export interface DroidHudBridge {
   setCaptureProtection?: (enabled: boolean) => Promise<boolean>;
   minimize: () => Promise<void>;
   close: () => Promise<void>;
-  resizeHud?: (width: number, height: number, finalize?: boolean) => Promise<boolean>;
+  resizeHud?: (width: number, height: number, finalize?: boolean, x?: number, y?: number) => Promise<boolean>;
   scanScreen: (monitorIndex?: number, forceCardCheck?: boolean, includeCardImage?: boolean, skipHudOcr?: boolean) => Promise<OcrScanOutput>;
   startStream?: (opts: {
     monitorIndex: number;
@@ -282,7 +282,7 @@ export interface DroidHudBridge {
   openBuddyWindow?: (payload: BuddyWindowPayload) => Promise<boolean>;
   updateBuddyData?: (payload: BuddyWindowPayload) => Promise<boolean>;
   closeBuddyWindow?: () => Promise<boolean>;
-  resizeBuddyWindow?: (width: number, height: number, finalize?: boolean) => Promise<boolean>;
+  resizeBuddyWindow?: (width: number, height: number, finalize?: boolean, x?: number, y?: number) => Promise<boolean>;
   markBuddyReady?: () => Promise<BuddyWindowPayload | null>;
   onBuddyData?: (cb: (payload: BuddyWindowPayload) => void) => () => void;
   onBuddyWindowClosed?: (cb: () => void) => () => void;

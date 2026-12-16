@@ -4,6 +4,7 @@ import { VARIANT_STYLES, formatChipCost } from '../data';
 import { getNextRebirthProgress, getUpcomingNeeds } from '../lib/sellAdvisor';
 import type { TrackerState } from '../store/useTrackerStore';
 import type { VariantId } from '../types/game';
+import { WindowResizeHandles } from './WindowResizeHandles';
 
 interface TopBarHudProps {
   state: TrackerState;
@@ -228,6 +229,16 @@ export const TopBarHud: React.FC<TopBarHudProps> = ({
           <X className="h-3.5 w-3.5" />
         </button>
       </div>
+      {isElectron && (
+        <WindowResizeHandles
+          minWidth={560}
+          maxWidth={3840}
+          minHeight={52}
+          maxHeight={220}
+          label="Top Bar"
+          onResize={(w, h, finalize, x, y) => void window.droidHud?.resizeHud?.(w, h, finalize, x, y)}
+        />
+      )}
     </div>
   );
 };

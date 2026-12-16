@@ -927,28 +927,35 @@ ipcMain.handle('window:close', () => {
   app.quit();
 });
 
-ipcMain.handle('window:resize-hud', (_, width, height, finalize = false) => {
-  if (!mainWindow || mainWindow.isDestroyed() || currentMode === 'deck') return false;
+ipcMain.handle('window:resize-hud', (_, width, height, finalize = false, targetX, targetY) => {
+  if (!mainWindow || mainWindow.isDestroyed()) return false;
   const cur = mainWindow.getBounds();
   const wa = screen.getDisplayMatching(cur).workArea;
+  const isDeck = currentMode === 'deck';
   const isMini = currentMode === 'mini';
   const isBar = currentMode === 'bar';
-  const minW = isBar ? 600 : isMini ? 200 : 280;
-  const maxW = isBar ? wa.width - 16 : Math.min(isMini ? 480 : 680, wa.width - 16);
-  const minH = isBar ? 52 : isMini ? 220 : 360;
-  const maxH = isBar ? 140 : Math.max(minH, wa.height - 16);
+  const minW = isDeck ? 780 : isBar ? 560 : isMini ? 200 : 280;
+  const maxW = isDeck || isBar ? wa.width - 16 : Math.min(isMini ? 520 : 720, wa.width - 16);
+  const minH = isDeck ? 520 : isBar ? 52 : isMini ? 220 : 360;
+  const maxH = isBar ? 220 : Math.max(minH, wa.height - 16);
   const nextW = Math.max(minW, Math.min(maxW, Math.round(Number(width) || cur.width)));
   const nextH = Math.max(minH, Math.min(maxH, Math.round(Number(height) || cur.height)));
-  const nextX = Math.max(wa.x, Math.min(wa.x + wa.width - nextW, cur.x));
-  const nextY = Math.max(wa.y, Math.min(wa.y + wa.height - nextH, cur.y));
+  const prefX = typeof targetX === 'number' && Number.isFinite(targetX) ? Math.round(targetX) : cur.x;
+  const prefY = typeof targetY === 'number' && Number.isFinite(targetY) ? Math.round(targetY) : cur.y;
+  const nextX = Math.max(wa.x, Math.min(wa.x + wa.width - nextW, prefX));
+  const nextY = Math.max(wa.y, Math.min(wa.y + wa.height - nextH, prefY));
   mainWindow.setBounds({ x: nextX, y: nextY, width: nextW, height: nextH }, false);
   if (finalize) {
-    const sizeKey = isBar
-      ? { barWidth: nextW, barHeight: nextH }
-      : isMini
-      ? { miniWidth: nextW, miniHeight: nextH }
-      : { hudWidth: nextW, hudHeight: nextH };
-    scheduleBoundsPatch({ ...sizeKey, x: nextX, y: nextY });
+    if (isDeck) {
+      scheduleBoundsPatch({ deckWidth: nextW, deckHeight: nextH, deckX: nextX, deckY: nextY });
+    } else if (isBar) {
+      scheduleBoundsPatch({ barWidth: nextW, barHeight: nextH, barX: nextX, barY: nextY });
+    } else {
+      const sizeKey = isMini
+        ? { miniWidth: nextW, miniHeight: nextH }
+        : { hudWidth: nextW, hudHeight: nextH };
+      scheduleBoundsPatch({ ...sizeKey, x: nextX, y: nextY });
+    }
     void applyNativeRoundedCorners(mainWindow, false, 18);
   }
   return true;
@@ -1038,7 +1045,7 @@ ipcMain.handle('buddy:close', () => {
   return true;
 });
 
-ipcMain.handle('buddy:resize', (_, width, height, finalize = false) => {
+ipcMain.handle('buddy:resize', (_, width, height, finalize = false, targetX, targetY) => {
   if (!buddyWindow || buddyWindow.isDestroyed()) return false;
   const cur = buddyWindow.getBounds();
   const wa = screen.getDisplayMatching(cur).workArea;
@@ -1046,8 +1053,10 @@ ipcMain.handle('buddy:resize', (_, width, height, finalize = false) => {
   const maxH = Math.max(220, wa.height - 16);
   const nextW = Math.max(250, Math.min(maxW, Math.round(Number(width) || cur.width)));
   const nextH = Math.max(220, Math.min(maxH, Math.round(Number(height) || cur.height)));
-  const nextX = Math.max(wa.x, Math.min(wa.x + wa.width - nextW, cur.x));
-  const nextY = Math.max(wa.y, Math.min(wa.y + wa.height - nextH, cur.y));
+  const prefX = typeof targetX === 'number' && Number.isFinite(targetX) ? Math.round(targetX) : cur.x;
+  const prefY = typeof targetY === 'number' && Number.isFinite(targetY) ? Math.round(targetY) : cur.y;
+  const nextX = Math.max(wa.x, Math.min(wa.x + wa.width - nextW, prefX));
+  const nextY = Math.max(wa.y, Math.min(wa.y + wa.height - nextH, prefY));
   buddyWindow.setBounds({ x: nextX, y: nextY, width: nextW, height: nextH }, false);
   if (finalize) {
     scheduleBoundsPatch({ buddyX: nextX, buddyY: nextY, buddyWidth: nextW, buddyHeight: nextH });
