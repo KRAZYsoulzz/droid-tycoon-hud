@@ -102,7 +102,7 @@ export const FloatingBuddyApp: React.FC = () => {
                 setTimeout(() => setCopiedCode(false), 1500);
               }}
               title={`Copy your Share Code (${payload.shareCode})`}
-              className="inline-flex items-center gap-1 rounded-lg border border-white/[0.12] bg-white/[0.05] px-2 py-0.5 font-mono-tabular text-[10px] font-semibold text-sky-200 hover:bg-white/[0.1]"
+              className="app-no-drag inline-flex items-center gap-1 rounded-lg border border-white/[0.12] bg-white/[0.05] px-2 py-0.5 font-mono-tabular text-[10px] font-semibold text-sky-200 hover:bg-white/[0.1]"
             >
               {copiedCode ? <Check className="h-2.5 w-2.5 text-emerald-300" /> : <Copy className="h-2.5 w-2.5" />}
               <span>{copiedCode ? 'Copied' : payload.shareCode}</span>
@@ -114,7 +114,7 @@ export const FloatingBuddyApp: React.FC = () => {
             onClick={() => void window.droidHud?.closeBuddyWindow?.()}
             title="Close Buddy Window"
             aria-label="Close Buddy Window"
-            className="rounded-lg p-1 text-slate-400 transition-colors hover:bg-rose-500/20 hover:text-rose-200"
+            className="app-no-drag rounded-lg p-1 text-slate-400 transition-colors hover:bg-rose-500/20 hover:text-rose-200"
           >
             <X className="h-3.5 w-3.5" />
           </button>
