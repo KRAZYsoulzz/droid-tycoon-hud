@@ -176,11 +176,6 @@ export const CompactHud: React.FC<CompactHudProps> = ({
     return state.inventory;
   }, [tab, state.inventory, safeToSellItems, verdicts]);
 
-  const latestDroid = useMemo(() => {
-    if (state.inventory.length === 0) return null;
-    return [...state.inventory].sort((a, b) => b.updatedAt - a.updatedAt)[0];
-  }, [state.inventory]);
-
   const quickMatches = useMemo(() => {
     const q = quickQuery.trim().toUpperCase();
     if (!q) return [];
@@ -201,9 +196,6 @@ export const CompactHud: React.FC<CompactHudProps> = ({
     onAddDroid(match.id, quickVariant);
     setQuickQuery('');
   };
-
-  const latestVerdict = latestDroid ? verdicts[latestDroid.uid] : null;
-  const latestIsSell = latestVerdict?.kind === 'SAFE_TO_SELL';
 
   const activeCardVerdict = useMemo(() => {
     if (!activeCardToast) return null;
@@ -507,24 +499,8 @@ export const CompactHud: React.FC<CompactHudProps> = ({
         />
       )}
 
-      {/* Compact Advisor Bar + Next Rebirth Cards & Inline Stepper */}
+      {/* Next Rebirth Cards & Inline Stepper */}
       <section className="px-3.5 pt-2 pb-2 space-y-2">
-        {!undoNotice && latestDroid && latestVerdict && (
-          <div
-            className={`flex min-w-0 items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 ${
-              latestIsSell ? 'glass-tile-emerald' : 'glass-tile'
-            }`}
-          >
-            <div className="flex items-center gap-1.5 min-w-0">
-              <span className="font-display truncate text-[11.5px] font-bold text-white">
-                {latestDroid.droidId}
-              </span>
-              <VariantBadge variant={latestDroid.variant} />
-            </div>
-            <VerdictBadge verdict={latestVerdict} />
-          </div>
-        )}
-
         {/* Next Rebirth Requirement Cards */}
         {nextRb.step && (
           <div className="space-y-2">
