@@ -298,6 +298,10 @@ function ensureScannerWorker() {
 
       // Unsolicited push-stream event from Thread 1 / Thread 2 -> forward straight to renderer!
       if (parsed && parsed.push === true) {
+        if (parsed.event === 'hotkey' && typeof parsed.key === 'string') {
+          triggerHotkey(parsed.key);
+          continue;
+        }
         if (mainWindow && !mainWindow.isDestroyed()) {
           mainWindow.webContents.send('scanner:event', parsed);
         }
@@ -388,6 +392,7 @@ function prewarmScannerWorker() {
       if (res && res.ok !== false && mainWindow && !mainWindow.isDestroyed()) {
         void applyNativeRoundedCorners(mainWindow, false);
       }
+      void sendScannerCommand({ cmd: 'start_input_hooks', rawToStdout: false }, 4000).catch(() => {});
     });
   } catch {
     // ignore pre-warm failures on non-Windows dev environments
@@ -603,6 +608,14 @@ function createWindow() {
   mainWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   mainWindow.once('ready-to-show', () => applyNativeRoundedCorners(mainWindow));
   mainWindow.webContents.once('did-finish-load', () => applyNativeRoundedCorners(mainWindow));
+  mainWindow.webContents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown' || input.isAutoRepeat) return;
+    const upper = String(input.key || '').toUpperCase();
+    if (upper === 'F8' || upper === 'F9' || upper === 'F10') {
+      event.preventDefault();
+      triggerHotkey(upper);
+    }
+  });
 
   const devUrl = process.env.VITE_DEV_SERVER_URL;
   if (devUrl) {
@@ -633,23 +646,36 @@ function createWindow() {
   });
 }
 
-function registerShortcuts() {
-  globalShortcut.register('F8', () => {
-    if (!mainWindow) return;
+const lastHotkeyAt = { F8: 0, F9: 0, F10: 0 };
+
+function triggerHotkey(which) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (which !== 'F8' && which !== 'F9' && which !== 'F10') return;
+  const now = Date.now();
+  if (now - (lastHotkeyAt[which] || 0) < 220) return;
+  lastHotkeyAt[which] = now;
+
+  if (which === 'F8') {
     isClickThrough = !isClickThrough;
     mainWindow.setIgnoreMouseEvents(isClickThrough, { forward: true });
     mainWindow.webContents.send('hud:click-through-changed', isClickThrough);
-  });
-
-  globalShortcut.register('F9', () => {
-    if (!mainWindow) return;
+  } else if (which === 'F9') {
     mainWindow.webContents.send('hud:trigger-scan');
-  });
-
-  globalShortcut.register('F10', () => {
-    if (!mainWindow) return;
+  } else if (which === 'F10') {
     mainWindow.webContents.send('hud:toggle-mode');
-  });
+  }
+}
+
+function registerShortcuts() {
+  for (const key of ['F8', 'F9', 'F10']) {
+    const ok = globalShortcut.register(key, () => triggerHotkey(key));
+    if (!ok) {
+      appendDiagLog('warn', 'hotkey', `globalShortcut.register(${key}) failed; WH_KEYBOARD_LL backup active`);
+    }
+  }
+  if (!globalShortcut.isRegistered('F10')) {
+    globalShortcut.register('Alt+F10', () => triggerHotkey('F10'));
+  }
 }
 
 ipcMain.handle('state:load', () => readJsonSafe(STATE_FILE, null));

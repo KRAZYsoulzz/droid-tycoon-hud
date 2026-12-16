@@ -10,7 +10,7 @@ use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, DispatchMessageW, GetMessageW, PostThreadMessageW, SetWindowsHookExW,
     TranslateMessage, UnhookWindowsHookEx, HHOOK, KBDLLHOOKSTRUCT, MSG, MSLLHOOKSTRUCT,
-    WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_LBUTTONDOWN, WM_QUIT,
+    WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_LBUTTONDOWN, WM_QUIT, WM_SYSKEYDOWN,
 };
 
 #[derive(Debug, Clone, Serialize)]
@@ -25,6 +25,7 @@ pub struct RawInputEventPayload {
 
 static HOOK_APP: OnceLock<AppHandle> = OnceLock::new();
 static HOOK_RUNNING: AtomicBool = AtomicBool::new(false);
+static GAME_HOOKS_ACTIVE: AtomicBool = AtomicBool::new(false);
 static HOOK_THREAD_ID: AtomicU32 = AtomicU32::new(0);
 static LAST_MOUSE_X: AtomicU32 = AtomicU32::new(0);
 static LAST_MOUSE_Y: AtomicU32 = AtomicU32::new(0);
@@ -37,7 +38,7 @@ fn now_ms() -> u64 {
 }
 
 fn emit_raw_input(kind: &'static str, x: i32, y: i32) {
-    if !HOOK_RUNNING.load(Ordering::Relaxed) {
+    if !HOOK_RUNNING.load(Ordering::Relaxed) || !GAME_HOOKS_ACTIVE.load(Ordering::Relaxed) {
         return;
     }
     if let Some(app) = HOOK_APP.get() {
@@ -59,7 +60,7 @@ fn emit_raw_input(kind: &'static str, x: i32, y: i32) {
 
 #[cfg(windows)]
 unsafe extern "system" fn mouse_hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    if code >= 0 && wparam.0 as u32 == WM_LBUTTONDOWN {
+    if code >= 0 && wparam.0 as u32 == WM_LBUTTONDOWN && GAME_HOOKS_ACTIVE.load(Ordering::Relaxed) {
         let info = &*(lparam.0 as *const MSLLHOOKSTRUCT);
         let x = info.pt.x;
         let y = info.pt.y;
@@ -72,23 +73,48 @@ unsafe extern "system" fn mouse_hook_proc(code: i32, wparam: WPARAM, lparam: LPA
 
 #[cfg(windows)]
 unsafe extern "system" fn keyboard_hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    if code >= 0 && wparam.0 as u32 == WM_KEYDOWN {
+    let msg = wparam.0 as u32;
+    if code >= 0 && (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) {
         let info = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
-        let kind = match info.vkCode {
-            0x45 => Some("key_e"),      // E
-            0x46 => Some("key_f"),      // F
-            0x0D => Some("key_enter"),  // Enter
-            0x20 => Some("key_space"),  // Space
-            0x1B => Some("key_esc"),    // Esc
-            _ => None,
-        };
-        if let Some(k) = kind {
-            let x = LAST_MOUSE_X.load(Ordering::Relaxed) as i32;
-            let y = LAST_MOUSE_Y.load(Ordering::Relaxed) as i32;
-            emit_raw_input(k, x, y);
+        match info.vkCode {
+            0x77 => {
+                if let Some(app) = HOOK_APP.get() {
+                    crate::trigger_hotkey(app, "F8");
+                }
+            }
+            0x78 => {
+                if let Some(app) = HOOK_APP.get() {
+                    crate::trigger_hotkey(app, "F9");
+                }
+            }
+            0x79 => {
+                if let Some(app) = HOOK_APP.get() {
+                    crate::trigger_hotkey(app, "F10");
+                }
+            }
+            _ if GAME_HOOKS_ACTIVE.load(Ordering::Relaxed) => {
+                let kind = match info.vkCode {
+                    0x45 => Some("key_e"),      // E
+                    0x46 => Some("key_f"),      // F
+                    0x0D => Some("key_enter"),  // Enter
+                    0x20 => Some("key_space"),  // Space
+                    0x1B => Some("key_esc"),    // Esc
+                    _ => None,
+                };
+                if let Some(k) = kind {
+                    let x = LAST_MOUSE_X.load(Ordering::Relaxed) as i32;
+                    let y = LAST_MOUSE_Y.load(Ordering::Relaxed) as i32;
+                    emit_raw_input(k, x, y);
+                }
+            }
+            _ => {}
         }
     }
     CallNextHookEx(HHOOK::default(), code, wparam, lparam)
+}
+
+pub fn set_game_hooks_active(active: bool) {
+    GAME_HOOKS_ACTIVE.store(active, Ordering::SeqCst);
 }
 
 pub fn start_input_hooks(app: AppHandle) -> bool {

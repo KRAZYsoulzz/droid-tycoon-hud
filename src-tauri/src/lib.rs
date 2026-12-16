@@ -182,9 +182,8 @@ fn scanner_start_stream(
     input_triggers: bool,
 ) -> Value {
     let mon = resolve_monitor(monitor_index);
-    if input_triggers {
-        input_hooks::start_input_hooks(app.clone());
-    }
+    input_hooks::start_input_hooks(app.clone());
+    input_hooks::set_game_hooks_active(input_triggers);
     app_state.watcher.start(app, monitor_index);
     json!({
         "ok": true,
@@ -198,7 +197,7 @@ fn scanner_start_stream(
 #[tauri::command]
 fn scanner_stop_stream(app_state: State<'_, AppState>) -> Value {
     app_state.watcher.stop();
-    input_hooks::stop_input_hooks();
+    input_hooks::set_game_hooks_active(false);
     json!({ "ok": true })
 }
 
@@ -224,13 +223,14 @@ fn scanner_retry_card_deep(app_state: State<'_, AppState>) -> Value {
 #[tauri::command]
 fn scanner_start_input_hooks(app: AppHandle) -> Value {
     let ok = input_hooks::start_input_hooks(app);
+    input_hooks::set_game_hooks_active(true);
     json!({ "ok": ok, "hooks": ok })
 }
 
 #[tauri::command]
 fn scanner_stop_input_hooks() -> Value {
-    let ok = input_hooks::stop_input_hooks();
-    json!({ "ok": ok, "hooks": false })
+    input_hooks::set_game_hooks_active(false);
+    json!({ "ok": true, "hooks": false })
 }
 
 #[tauri::command]
@@ -345,6 +345,60 @@ fn app_open_external(app: AppHandle, url: String) -> Value {
     }
 }
 
+static LAST_F8_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static LAST_F9_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static LAST_F10_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub(crate) fn trigger_hotkey(app: &AppHandle, key: &str) {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let slot = match key {
+        "F8" => &LAST_F8_MS,
+        "F9" => &LAST_F9_MS,
+        "F10" => &LAST_F10_MS,
+        _ => return,
+    };
+    let prev = slot.load(std::sync::atomic::Ordering::Relaxed);
+    if now.saturating_sub(prev) < 220 {
+        return;
+    }
+    if slot
+        .compare_exchange(
+            prev,
+            now,
+            std::sync::atomic::Ordering::SeqCst,
+            std::sync::atomic::Ordering::Relaxed,
+        )
+        .is_err()
+    {
+        return;
+    }
+
+    match key {
+        "F8" => {
+            let st_handle = app.state::<AppState>();
+            let next = {
+                let mut st = st_handle.win_mgr.lock().unwrap();
+                st.click_through = !st.click_through;
+                st.click_through
+            };
+            if let Some(win) = app.get_webview_window("main") {
+                set_window_click_through(&win, next);
+            }
+            let _ = app.emit("hud:click-through-changed", next);
+        }
+        "F9" => {
+            let _ = app.emit("hud:trigger-scan", ());
+        }
+        "F10" => {
+            let _ = app.emit("hud:toggle-mode", ());
+        }
+        _ => {}
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -367,20 +421,11 @@ pub fn run() {
                     let f9 = Shortcut::new(None, Code::F9);
                     let f10 = Shortcut::new(None, Code::F10);
                     if shortcut == &f8 {
-                        let st_handle = app.state::<AppState>();
-                        let next = {
-                            let mut st = st_handle.win_mgr.lock().unwrap();
-                            st.click_through = !st.click_through;
-                            st.click_through
-                        };
-                        if let Some(win) = app.get_webview_window("main") {
-                            set_window_click_through(&win, next);
-                        }
-                        let _ = app.emit("hud:click-through-changed", next);
+                        trigger_hotkey(app, "F8");
                     } else if shortcut == &f9 {
-                        let _ = app.emit("hud:trigger-scan", ());
+                        trigger_hotkey(app, "F9");
                     } else if shortcut == &f10 {
-                        let _ = app.emit("hud:toggle-mode", ());
+                        trigger_hotkey(app, "F10");
                     }
                 })
                 .build(),
@@ -438,11 +483,23 @@ pub fn run() {
             let toast_state = &handle.state::<AppState>().win_mgr;
             let _ = init_toast_window(&handle, toast_state);
 
-            // Register global hotkeys F8 (Click-Through), F9 (Scan Now), F10 (Mode Cycle)
+            // Register global hotkeys F8/F9/F10 and keep WH_KEYBOARD_LL hook active as a conflict-proof backup
+            input_hooks::start_input_hooks(handle.clone());
             let gs = app.global_shortcut();
-            let _ = gs.register(Shortcut::new(None, Code::F8));
-            let _ = gs.register(Shortcut::new(None, Code::F9));
-            let _ = gs.register(Shortcut::new(None, Code::F10));
+            for (label, sc) in [
+                ("F8", Shortcut::new(None, Code::F8)),
+                ("F9", Shortcut::new(None, Code::F9)),
+                ("F10", Shortcut::new(None, Code::F10)),
+            ] {
+                if let Err(err) = gs.register(sc) {
+                    append_diag_log(
+                        "warn",
+                        "hotkey",
+                        &format!("OS global_shortcut.register({label}) failed; WH_KEYBOARD_LL backup active: {err}"),
+                        None,
+                    );
+                }
+            }
 
             // Warm up native Rust PaddleOCR PP-OCRv4 ONNX engine on a background thread
             let models_dir = resolve_models_dir(&handle);

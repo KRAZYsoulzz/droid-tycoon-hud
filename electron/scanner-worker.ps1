@@ -1461,6 +1461,7 @@ public static class NativeInputHook {
     private const int WH_KEYBOARD_LL = 13;
     private const int WH_MOUSE_LL = 14;
     private const int WM_KEYDOWN = 0x0100;
+    private const int WM_SYSKEYDOWN = 0x0104;
     private const int WM_LBUTTONDOWN = 0x0201;
     private const uint WM_QUIT = 0x0012;
 
@@ -1516,10 +1517,13 @@ public static class NativeInputHook {
     }
 
     private static IntPtr KeyHookCallback(int nCode, IntPtr wParam, IntPtr lParam) {
-        if (nCode >= 0 && wParam == (IntPtr)WM_KEYDOWN) {
+        if (nCode >= 0 && (wParam == (IntPtr)WM_KEYDOWN || wParam == (IntPtr)WM_SYSKEYDOWN)) {
             int vk = Marshal.ReadInt32(lParam, 0);
             string kind = null;
-            if (vk == 0x45) kind = "key_e";
+            if (vk == 0x77) kind = "hotkey_f8";
+            else if (vk == 0x78) kind = "hotkey_f9";
+            else if (vk == 0x79) kind = "hotkey_f10";
+            else if (vk == 0x45) kind = "key_e";
             else if (vk == 0x46) kind = "key_f";
             else if (vk == 0x0D) kind = "key_enter";
             else if (vk == 0x20) kind = "key_space";
@@ -1574,6 +1578,11 @@ public static class NativeInputHook {
                 _itemReady.WaitOne(120);
                 RawInputItem item;
                 while (_queue.TryDequeue(out item)) {
+                    if (item.Kind == "hotkey_f8" || item.Kind == "hotkey_f9" || item.Kind == "hotkey_f10") {
+                        string hk = item.Kind == "hotkey_f8" ? "F8" : (item.Kind == "hotkey_f9" ? "F9" : "F10");
+                        NativeStreamWatcher.EmitLine("{\"push\":true,\"event\":\"hotkey\",\"key\":\"" + hk + "\"}");
+                        continue;
+                    }
                     if (_emitRawToStdout) {
                         string json = string.Format(
                             CultureInfo.InvariantCulture,
