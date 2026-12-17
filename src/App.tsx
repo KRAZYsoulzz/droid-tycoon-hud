@@ -172,7 +172,7 @@ export function App() {
   const recentCardVariantRef = useRef<{ droidId: string; variant: VariantId; ts: number } | null>(null);
   const lastRebirthKeyRef = useRef<string | null>(null);
   const lastSuperKeyRef = useRef<string | null>(null);
-  const pendingHudRbRef = useRef<{ value: number; count: number; ts: number; lastHash?: string } | null>(null);
+  const pendingHudRbRef = useRef<{ value: number; count: number; ts: number; lastAt: number } | null>(null);
   const pendingModalRbRef = useRef<{ value: number; count: number; ts: number } | null>(null);
   const rbPeakCreditsRef = useRef<{ rb: number; peak: number } | null>(null);
   const pendingCurrencyRef = useRef<
@@ -978,14 +978,18 @@ export function App() {
           pendingHudRbRef.current = null;
         }
         if (typeof parsed.hud.rebirthLevel !== 'number' || !parsed.hud.kyberCrystalsText) {
-          // Keep pendingHudRbRef across brief HUD OCR misses / Pass-1 before Pass-2 glare merge
+          // Keep pendingHudRbRef across brief HUD OCR misses
         } else {
           const detectedRb = parsed.hud.rebirthLevel;
-          if (isManual && state.currentRebirth === 0) {
-            pendingHudRbRef.current = { value: detectedRb, count: 1, ts: nowRbTs };
+          if (isManual && (state.currentRebirth === 0 || detectedRb > state.currentRebirth)) {
+            pendingHudRbRef.current = null;
             rbPeakCreditsRef.current =
               liveCreditsVal !== null ? { rb: detectedRb, peak: liveCreditsVal } : null;
             setCurrentRebirth(detectedRb);
+            pushDetection({
+              type: 'hud',
+              summary: `HUD Rebirth Sync: RB ${detectedRb}`,
+            });
           } else if (detectedRb === state.currentRebirth) {
             // Reset any pending glitch streak whenever the live HUD agrees with current RB.
             pendingHudRbRef.current = null;
@@ -1006,9 +1010,11 @@ export function App() {
             if (requiredFrames === null) {
               pendingHudRbRef.current = null;
             } else if (pendingHudRbRef.current?.value === detectedRb) {
-              if (!res.frameHash || pendingHudRbRef.current.lastHash !== res.frameHash) {
+              // Gate only rapid duplicate events (<400ms), NOT periodic heartbeat HUD scans when
+              // standing still where the quantized background grid hash hasn't changed!
+              if (nowRbTs - pendingHudRbRef.current.lastAt >= 400) {
                 pendingHudRbRef.current.count += 1;
-                pendingHudRbRef.current.lastHash = res.frameHash;
+                pendingHudRbRef.current.lastAt = nowRbTs;
               }
               pendingHudRbRef.current.ts = nowRbTs;
               if (pendingHudRbRef.current.count >= requiredFrames) {
@@ -1026,7 +1032,7 @@ export function App() {
                 value: detectedRb,
                 count: 1,
                 ts: nowRbTs,
-                lastHash: res.frameHash,
+                lastAt: nowRbTs,
               };
             }
           }
@@ -1150,7 +1156,9 @@ export function App() {
         }
       }
 
-      if (parsed.modal?.kind !== 'rebirth_modal') {
+      // Keep pendingModalRbRef across brief HUD frames within its 8s window so fast open->rebirth->close
+      // visits still accumulate confirmation instead of resetting on every exit!
+      if (parsed.modal?.kind && parsed.modal.kind !== 'rebirth_modal') {
         pendingModalRbRef.current = null;
       }
 

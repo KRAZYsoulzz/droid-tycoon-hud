@@ -1019,7 +1019,10 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
   // 0b. Check Rebirth Modal
   if (!modal) {
     const rbHeaderUpper = rebirthHeader.join(' ').toUpperCase();
-    const rbPathUpper = rebirthPath.join(' ').toUpperCase();
+    const rbPathUpper = rebirthPath
+      .join(' ')
+      .toUpperCase()
+      .replace(/\bP[A4]TH\s+([ILT1-6])\b/g, (_, p: string) => `PATH ${p.replace(/[ILT]/g, '1')}`);
     if (rbHeaderUpper.includes('REBIRTH') || /\bPATH\s*[1-6]\b/.test(rbPathUpper)) {
       const pathMatch = rbPathUpper.match(/PATH\s*([1-6])/);
       const cycleId = pathMatch ? (`RBC${pathMatch[1]}` as CycleId) : null;

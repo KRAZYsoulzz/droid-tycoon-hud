@@ -306,15 +306,19 @@ export function parseTextFirstFrame(
 
   if (
     /\bREBIRTH\b/.test(fullUpper) &&
-    (/\bPATH\s*\d+\b/.test(fullUpper) ||
-      /\bRANK\s*\d+\b/.test(fullUpper) ||
+    (/\bP[A4]TH\s*[1-6ILT]\b/.test(fullUpper) ||
+      /\bRANK\s*[A-Z0-9]{1,3}\b/.test(fullUpper) ||
       /YOUR\s+CREDITS\s+WILL/.test(fullUpper)) &&
     nonCloseControls.length < 2
   ) {
     const rois: Record<string, string[]> = {
       rebirth_header: allClean.filter((s) => /REBIRTH/i.test(s)),
-      rebirth_rank: lines.filter((l) => l.cy < 0.28 && /RANK\s*\d+/i.test(l.cleanText)).map((l) => l.cleanText),
-      rebirth_path: lines.filter((l) => l.cy < 0.28 && /PATH\s*\d+/i.test(l.cleanText)).map((l) => l.cleanText),
+      rebirth_rank: lines
+        .filter((l) => l.cy < 0.35 && /\bRANK\s*[A-Z0-9]{1,3}\b/i.test(l.cleanText))
+        .map((l) => l.cleanText),
+      rebirth_path: lines
+        .filter((l) => l.cy < 0.35 && /\bP[A4]TH\s*[1-6ILT]\b/i.test(l.cleanText))
+        .map((l) => l.cleanText),
     };
     const scan: OcrScanOutput = {
       ok: true,
@@ -498,8 +502,17 @@ export function getHudRebirthRequiredFrames(
   // First-time catch-up from RB 0 (real RB 0 hides the green RB icon in Fortnite,
   // so seeing a steady digit 1..50 means the player is already past RB 0).
   if (currentRebirth === 0) return 4;
-  // Lock live HUD auto-sync strictly to +1 steps only (initial catch-up allowed only from RB 0).
-  if (detectedRb !== currentRebirth + 1) return null;
+  // Ignore downward reads from live HUD (glare/clipped digits); allow +1 steps normally and
+  // small forward catch-up (+2..+3) after 4-5 steady scans so fast multi-rebirths never get stuck.
+  if (detectedRb < currentRebirth || detectedRb > currentRebirth + 3) return null;
+  const creditsDropped =
+    peakCreditsAtCurrentRb !== null &&
+    peakCreditsAtCurrentRb >= 1_000_000 &&
+    creditsValue !== null &&
+    creditsValue < peakCreditsAtCurrentRb * 0.5;
+  if (detectedRb > currentRebirth + 1) {
+    return creditsDropped ? 4 : 5;
+  }
   // Cross-check Credits drop when progressing +1 from a >= 1M balance:
   // confirm quickly (3 frames) when Credits dropped after a real rebirth;
   // if Credits look unchanged (e.g. fast passive recovery or missed Credits read),

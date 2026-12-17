@@ -450,9 +450,30 @@ describe('Text-First PaddleOCR ONNX Parser & PS5 Controller Triggers', () => {
     expect(getHudRebirthRequiredFrames(40, 41, 10e12, 543e12)).toBe(3);
     // +1 while Credits are still near pre-rebirth peak requires 5 steady frames (blocks glare, never gets stuck forever)
     expect(getHudRebirthRequiredFrames(40, 41, 543e12, 543e12)).toBe(5);
+    // Forward +2/+3 catch-up (missed RB or fast double-rebirth) unlocks after steady confirmation
+    expect(getHudRebirthRequiredFrames(11, 13, 50_000, 29e12)).toBe(4);
+    expect(getHudRebirthRequiredFrames(11, 13, 29e12, 29e12)).toBe(5);
+    expect(getHudRebirthRequiredFrames(11, 14, 1e6)).toBe(5);
     // Initial catch-up from RB 0 still works after 4 steady frames
     expect(getHudRebirthRequiredFrames(0, 5, 50_000)).toBe(4);
     expect(getHudRebirthRequiredFrames(0, 20, 10.85e12)).toBe(4);
+
+    // Rebirth modal tolerates OCR letter-digit swaps like "RANK I2" / "PATH I"
+    const ocrSwapRebirth = parseTextFirstFrame(
+      [
+        box(40, 25, 180, 55, 'REBIRTH'),
+        box(190, 25, 310, 55, 'RANK I2'),
+        box(480, 25, 600, 55, 'PATH I'),
+      ],
+      640,
+      360
+    );
+    expect(ocrSwapRebirth.screenKind).toBe('rebirth_modal');
+    expect(ocrSwapRebirth.parsed.modal).toMatchObject({
+      kind: 'rebirth_modal',
+      targetRank: 12,
+      cycleId: 'RBC1',
+    });
   });
 
   it('isolates white and neon-green HUD pixels from low-contrast sand/walls and merges partial HUD passes', () => {
