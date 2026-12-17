@@ -213,7 +213,7 @@ function matchDroidNameUncached(lines: string[], joined: string): string | null 
     const exact = DROID_STRIPPED_MAP.get(clean);
     if (exact) return exact;
 
-    if (!/[%/+]/.test(upperTrim)) {
+    if (!/[%+]/.test(upperTrim) && !/\/\s*[S5]\b/.test(upperTrim)) {
       const missionInner = upperTrim
         .replace(/^MISSION\s+/, '')
         .replace(/\s+(?:IN\s+PROGRESS|SWAP|COMPANION|COMPLETE).*$/, '')
@@ -225,7 +225,7 @@ function matchDroidNameUncached(lines: string[], joined: string): string | null 
         }
       }
       const badgeTitleMatch = upperTrim.match(
-        /^([A-Z0-9-]{2})\s+(?:AA|A|SWAP(?:\s+\d+\/\d+)?|COMPANION(?:\s+\d+\/\d+)?|\d+\/\d+)$/
+        /^([A-Z0-9-]{2})(?:\s+(?:AA|A|[A-Z]?[S5]W[A4]P(?:\s*\d+\/\d+)?|COMPANION(?:\s*\d+\/\d+)?|W[O0]RK(?:\s*\d+\/\d+)?|L[O0]UNGE(?:\s*\d+\/\d+)?|FUSI[O0]N(?:\s*\d+\/\d+)?|RT|LT|L[12]|R[12]|\d+\/\d+))+$/
       );
       if (badgeTitleMatch) {
         const bClean = stripAlphaNum(badgeTitleMatch[1]);
@@ -312,10 +312,21 @@ const VARIANT_KEYWORDS: Array<[string, VariantId]> = [
 const VARIANT_OCR_ALIASES: Record<string, VariantId> = {
   KVBER: 'KYBER',
   KYBR: 'KYBER',
+  KVBR: 'KYBER',
   KIBER: 'KYBER',
   KYBFR: 'KYBER',
   KY8ER: 'KYBER',
+  KV8ER: 'KYBER',
   KVBFR: 'KYBER',
+  KYBEP: 'KYBER',
+  KVBEP: 'KYBER',
+  KIBEP: 'KYBER',
+  KYB3R: 'KYBER',
+  KVB3R: 'KYBER',
+  KY83R: 'KYBER',
+  KYB8R: 'KYBER',
+  RYBER: 'KYBER',
+  XYBER: 'KYBER',
   RAIN8OW: 'RAINBOW',
   RA1NBOW: 'RAINBOW',
   D1AMOND: 'DIAMOND',
@@ -357,10 +368,10 @@ function normalizeVariantOcrToken(word: string): string {
 
 export function extractKyberColorFromLines(lines: string[]): KyberColor | undefined {
   const upper = lines.join(' ').toUpperCase();
-  if (/\bGREEN\b/.test(upper)) return 'GREEN';
-  if (/\bBLUE\b/.test(upper)) return 'BLUE';
-  if (/\bPURPLE\b/.test(upper)) return 'PURPLE';
-  if (/\bYELLOW\b/.test(upper)) return 'YELLOW';
+  if (/(?:\bGREEN\b|\bGR[E3]{2}N\b|\bGREEM\b|GREENKYBER)/i.test(upper)) return 'GREEN';
+  if (/(?:\bBLUE\b|\bBLVE\b|\bB[1L]UE\b|BLUEKYBER)/i.test(upper)) return 'BLUE';
+  if (/(?:\bPURPLE\b|\bPURP[1L]E\b|\bPURPIE\b|\bPYRPLE\b|PURPLEKYBER)/i.test(upper)) return 'PURPLE';
+  if (/(?:\bYELLOW\b|\bYELL[O0]W\b|\bYE[1L]{2}[O0]W\b|YELLOWKYBER)/i.test(upper)) return 'YELLOW';
   return undefined;
 }
 
@@ -389,11 +400,13 @@ export function extractVariantFromLines(lines: string[], allowBareBase = true): 
     if (VARIANT_OCR_ALIASES[cleanRaw]) return VARIANT_OCR_ALIASES[cleanRaw];
 
     const compoundM = cleanRaw.match(
-      /^(SCOURGE|KYBER|STELLAR|GALACTIC|BESKAR|RAINBOW|DIAMOND|GOLD|DEFAULT|DEFAYLT)(?:COMMON|UNCOMMON|RARE|EPIC|EPN|EPIO|LEGEN|LEGENDARY|LEGEMDARY|MYTH|MYTHIC|MVTHIC|ICON|ICONIC|ICONNC|ICONIG|ACOMG|NCONC)/
+      /^(?:PURPLE|GREEN|BLUE|YELLOW)?(SCOURGE|KYBER|KVBER|STELLAR|GALACTIC|BESKAR|RAINBOW|DIAMOND|GOLD|DEFAULT|DEFAYLT)(?:COMMON|UNCOMMON|RARE|EPIC|EPN|EPIO|LEGEN|LEGENDARY|LEGEMDARY|MYTH|MYTHIC|MVTHIC|ICON|ICONIC|ICONNC|ICONIG|ACOMG|NCONC)/
     );
     if (compoundM) {
       return compoundM[1] === 'DEFAULT' || compoundM[1] === 'DEFAYLT'
         ? 'BASE'
+        : compoundM[1] === 'KVBER'
+        ? 'KYBER'
         : (compoundM[1] as VariantId);
     }
 
@@ -1195,9 +1208,13 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
         }
       }
 
+      // Colored Kyber cards print e.g. "PURPLE KYBER LEGENDARY"; if "KYBER" itself is clipped/glitched,
+      // an explicit Kyber crystal color word in the card header still identifies KYBER cleanly.
+      const headerKyberColor = extractKyberColorFromLines(cardHeaderLines);
       const ocrHeaderVariant =
         extractVariantFromLines(cardHeaderLines, false) ??
-        extractVariantFromLines(cardActions, false);
+        extractVariantFromLines(cardActions, false) ??
+        (headerKyberColor ? 'KYBER' : null);
       const ocrMetaVariant = extractVariantFromLines([...cardIncome, ...cardMeta], false);
       const ocrVariant = ocrHeaderVariant ?? ocrMetaVariant;
       const ocrRarity =

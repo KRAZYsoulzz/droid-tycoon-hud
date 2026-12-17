@@ -522,7 +522,7 @@ export function installTauriBridgeIfPresent(): void {
             prevCenterKind = 'hud';
           }
 
-          if (effectiveKind !== 'hud' || msg.isManual) {
+          if (effectiveKind !== 'hud' || rawKind === 'droid_card' || msg.isManual) {
             cb({
               push: true,
               event: 'ocr_result',

@@ -961,6 +961,44 @@ describe('ocrParser', () => {
       rarity: 'MYTHIC',
     });
   });
+
+  it('logs 2-char Purple Kyber R7 cards even when ASWAP/SWAP merges onto the title or KYBER clips to PURPLE LEGENDARY', () => {
+    // 1. Clean R7 + PURPLE KYBER LEGENDARY (even with unrecorded Purple Kyber income ~896K/s)
+    const purpleKyberR7 = parseScannerFrame({
+      ok: true,
+      screenKind: 'droid_card',
+      rois: {
+        droid_card_name: ['R7'],
+        droid_card_meta: ['PURPLE KYBER LEGENDARY', '+11 Pickaxe Level', '896.00K/s Astromech'],
+        droid_card_actions: ['WORK 15/27', 'SWAP 2/2', 'CUSTOMIZE', 'SELL', 'CLOSE'],
+      },
+    });
+    expect(purpleKyberR7.modal).toMatchObject({
+      kind: 'droid_card',
+      droidId: 'R7',
+      variant: 'KYBER',
+      kyberColor: 'PURPLE',
+      rarity: 'LEGENDARY',
+    });
+
+    // 2. R7 merged with controller button text ("R7 ASWAP 2/2") + "PURPLE LEGENDARY" (clipped KYBER)
+    const clippedPurpleR7 = parseScannerFrame({
+      ok: true,
+      screenKind: 'droid_card',
+      rois: {
+        droid_card_name: ['R7 ASWAP 2/2'],
+        droid_card_meta: ['PURPLE LEGENDARY', '+11 Pickaxe Level', '896.00K/s Astromech'],
+        droid_card_actions: ['RT WORK 15/27', 'R7 ASWAP 2/2', 'CUSTOMIZE', 'SELL', '0 CLOSE'],
+      },
+    });
+    expect(clippedPurpleR7.modal).toMatchObject({
+      kind: 'droid_card',
+      droidId: 'R7',
+      variant: 'KYBER',
+      kyberColor: 'PURPLE',
+      rarity: 'LEGENDARY',
+    });
+  });
 });
 
 

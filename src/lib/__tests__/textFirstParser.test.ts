@@ -669,5 +669,27 @@ describe('Text-First PaddleOCR ONNX Parser & PS5 Controller Triggers', () => {
     expect(noisyHud.creditsText).toBeUndefined();
     expect(noisyHud.kyberCrystalsText).toBeUndefined();
     expect(noisyHud.novaCrystalsText).toBeUndefined();
+
+    // 5. Xbox / 62% HUD scale glued button token ("R7 ASWAP 2/2", "PURPLE KYBER LEGENDARY")
+    const xboxR7 = parseTextFirstFrame(
+      [
+        mkBox('RT WORK 15/27', 580, 120, 740, 150),
+        mkBox('R7 ASWAP 2/2', 140, 185, 740, 220),
+        mkBox('PURPLE KYBER LEGENDARY', 140, 230, 380, 255),
+        mkBox('896.00K/s Astromech', 140, 320, 360, 345),
+        mkBox('SELL', 580, 410, 740, 445),
+        mkBox('0 CLOSE', 580, 465, 740, 495),
+      ],
+      960,
+      540
+    );
+    expect(xboxR7.screenKind).toBe('droid_card');
+    expect(xboxR7.parsed.modal).toMatchObject({
+      kind: 'droid_card',
+      droidId: 'R7',
+      variant: 'KYBER',
+      kyberColor: 'PURPLE',
+      rarity: 'LEGENDARY',
+    });
   });
 });

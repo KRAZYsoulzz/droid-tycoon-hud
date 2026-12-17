@@ -107,7 +107,7 @@ function normalizeBox(item: OcrTextBox, imgW: number, imgH: number): SpatialLine
 export function stripRightButtonTokens(line: string): string {
   return line
     .replace(
-      /(?<![A-Z0-9-])(?:(?:[CVXFEOBAY0Q]|L[12BT]|R[12BT]|ESC)\s+)?(?:W[O0QA]{1,2}R[KR]|SW[A4]P|C[O0]MPANI[O0]N|FUS(?:I|H|1)[O0]N|L[O0](?:U|LI)NG[E3]S?I?|CUST[O0]M[I1N]+Z[E3]|[S5][E3]LL|R[E3]TURN|CL[O0]S[E3])(?:\s*[0-9A-Za-z]{1,3}\s*\/\s*[0-9A-Za-z]{1,3})?(?=\b|\s|$)/gi,
+      /(?<![A-Z0-9-])(?:(?:[CVXFEOBAY0Q]{1,2}|L[12BT]|R[12BT]|ESC)\s+)?(?:[ACVXFEOBYQ]?(?:W[O0QA]{1,2}R[KR]|[S5]W[A4]P)|C[O0]MPANI[O0]N|FUS(?:I|H|1)[O0]N|L[O0](?:U|LI)NG[E3]S?I?|CUST[O0]M[I1N]+Z[E3]|[S5][E3]LL|R[E3]TURN|CL[O0]S[E3])(?:\s*[0-9A-Za-z]{1,3}\s*\/\s*[0-9A-Za-z]{1,3})?(?=\b|\s|$)/gi,
       ' '
     )
     .replace(

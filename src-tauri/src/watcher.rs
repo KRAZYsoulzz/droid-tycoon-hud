@@ -278,12 +278,15 @@ fn extract_center_boxes(
                 let ry0 = rb.bbox[0][1] * scale_y;
                 let rx1 = rb.bbox[2][0] * scale_x;
                 let ry1 = rb.bbox[2][1] * scale_y;
-                let rw = (rx1 - rx0).max(24.0);
                 let rh = (ry1 - ry0).max(16.0);
-                let pad_left = if rw > rh * 6.5 { rh * 1.5 } else { rh * 7.5 };
+                // Always pad generously to the left even for wide rarity words like "LEGENDARY"
+                // so multi-word prefixes like "PURPLE KYBER" or "GALACTIC" are never cropped off!
+                let pad_left = rh * 11.0;
                 let x0 = (rx0 - pad_left).max(0.0).floor() as usize;
-                let y0 = (ry0 - rh * 0.85).max(0.0).floor() as usize;
-                let x1 = ((rx1 + rh * 0.6).ceil() as usize).min(hdr.full_w);
+                // Expand slightly above so small 2-char card titles (e.g. R7) right above the tier strip
+                // also get a crisp high-res pass when needed.
+                let y0 = (ry0 - rh * 2.2).max(0.0).floor() as usize;
+                let x1 = ((rx1 + rh * 1.2).ceil() as usize).min(hdr.full_w);
                 let y1 = ((ry1 + rh * 0.85).ceil() as usize).min(hdr.full_h);
                 (
                     x0,
@@ -293,9 +296,9 @@ fn extract_center_boxes(
                 )
             } else {
                 let x0 = ((hdr.full_w as f64) * 0.05).floor() as usize;
-                let y0 = ((hdr.full_h as f64) * 0.25).floor() as usize;
-                let w = (((hdr.full_w as f64) * 0.45).ceil() as usize).max(32);
-                let h = (((hdr.full_h as f64) * 0.20).ceil() as usize).max(32);
+                let y0 = ((hdr.full_h as f64) * 0.22).floor() as usize;
+                let w = (((hdr.full_w as f64) * 0.50).ceil() as usize).max(32);
+                let h = (((hdr.full_h as f64) * 0.24).ceil() as usize).max(32);
                 (x0, y0, w, h)
             };
 
@@ -316,20 +319,52 @@ fn extract_center_boxes(
                     tier_sub[d_off..d_off + tw * 4]
                         .copy_from_slice(&hdr.rgba[s_off..s_off + tw * 4]);
                 }
-                let tdw = 512usize;
+                let tdw = 576usize;
                 let tdh = (((th as f64) * (tdw as f64) / (tw as f64)).round() as usize).max(32);
                 let tier_scaled = resize_rgba_bilinear(&tier_sub, tw, th, tdw, tdh);
-                let tier_iso = isolate_purple_tier_rgba(&tier_scaled);
-                let tier_res = detect_rgba(&tier_iso, tdw, tdh);
-                if tier_res.ok {
-                    let bx_scale = (tw as f32) / (tier_res.resized_image_width.max(1) as f32);
-                    let by_scale = (th as f32) / (tier_res.resized_image_height.max(1) as f32);
-                    for mut tb in tier_res.texts {
+
+                // Pass A: High-res full-color header crop catches small-scale "R7" + "PURPLE KYBER" /
+                // "GREEN KYBER" / "BLUE KYBER" / "YELLOW KYBER" / "GALACTIC" / "STELLAR" at ~25px+ font height.
+                let mut raw_found_tier = false;
+                let tier_raw_res = detect_rgba(&tier_scaled, tdw, tdh);
+                if tier_raw_res.ok {
+                    let bx_scale = (tw as f32) / (tier_raw_res.resized_image_width.max(1) as f32);
+                    let by_scale = (th as f32) / (tier_raw_res.resized_image_height.max(1) as f32);
+                    for mut tb in tier_raw_res.texts {
+                        let u = tb.text.to_uppercase();
+                        if [
+                            "DEFAULT", "GOLD", "DIAMOND", "RAINBOW", "BESKAR", "GALACTIC",
+                            "STELLAR", "KYBER", "KVBER", "KY8ER", "SCOURGE", "PURPLE", "GREEN",
+                            "BLUE", "YELLOW",
+                        ]
+                        .iter()
+                        .any(|kw| u.contains(kw))
+                        {
+                            raw_found_tier = true;
+                        }
                         for pt in &mut tb.bbox {
                             pt[0] = ((cx0 as f32) + pt[0] * bx_scale) / scale_x;
                             pt[1] = ((cy0 as f32) + pt[1] * by_scale) / scale_y;
                         }
                         res.texts.push(tb);
+                    }
+                }
+
+                // Pass B: If full-color high-res crop still missed low-contrast SCOURGE / GALACTIC,
+                // run the purple-channel contrast isolator.
+                if !raw_found_tier {
+                    let tier_iso = isolate_purple_tier_rgba(&tier_scaled);
+                    let tier_res = detect_rgba(&tier_iso, tdw, tdh);
+                    if tier_res.ok {
+                        let bx_scale = (tw as f32) / (tier_res.resized_image_width.max(1) as f32);
+                        let by_scale = (th as f32) / (tier_res.resized_image_height.max(1) as f32);
+                        for mut tb in tier_res.texts {
+                            for pt in &mut tb.bbox {
+                                pt[0] = ((cx0 as f32) + pt[0] * bx_scale) / scale_x;
+                                pt[1] = ((cy0 as f32) + pt[1] * by_scale) / scale_y;
+                            }
+                            res.texts.push(tb);
+                        }
                     }
                 }
             }
