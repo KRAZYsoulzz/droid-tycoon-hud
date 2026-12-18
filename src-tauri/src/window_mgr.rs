@@ -42,6 +42,7 @@ impl HudMode {
 pub struct WindowManagerState {
     pub mode: HudMode,
     pub click_through: bool,
+    pub capture_protected: bool,
     pub last_hud_pos: Option<(i32, i32)>,
     pub last_toast_height: i32,
     pub last_toast_monitor: i32,
@@ -56,6 +57,7 @@ impl Default for WindowManagerState {
         Self {
             mode: HudMode::Hud,
             click_through: false,
+            capture_protected: true,
             last_hud_pos: None,
             last_toast_height: 140,
             last_toast_monitor: -1,
@@ -261,25 +263,50 @@ fn saved_i32(bounds: &Option<Value>, key: &str) -> Option<i32> {
     bounds.as_ref()?.get(key)?.as_f64().map(|v| v.round() as i32)
 }
 
+fn resolve_saved_dip_point(sx: i32, sy: i32, fallback_scale: f64) -> (i32, i32, MonitorInfo) {
+    let mons = list_monitors();
+    // Test each monitor with its own real DPI scale first so mixed-DPI dual setups match accurately
+    for m in &mons {
+        let ms = m.scale_factor.max(0.5);
+        let px = ((sx as f64) * ms).round() as i32;
+        let py = ((sy as f64) * ms).round() as i32;
+        if px + 40 >= m.x && px + 40 < m.x + m.width && py + 40 >= m.y && py + 40 < m.y + m.height {
+            return (px, py, m.clone());
+        }
+    }
+    let fb = fallback_scale.max(0.5);
+    let px = ((sx as f64) * fb).round() as i32;
+    let py = ((sy as f64) * fb).round() as i32;
+    let m = find_monitor_for_point(px + 40, py + 40);
+    let ms = m.scale_factor.max(0.5);
+    (
+        ((sx as f64) * ms).round() as i32,
+        ((sy as f64) * ms).round() as i32,
+        m,
+    )
+}
+
 pub fn init_main_window(win: &WebviewWindow) {
     let saved = read_json_file(&bounds_file());
     let primary = resolve_monitor(-1);
     let raw_w = saved_i32(&saved, "hudWidth").filter(|&v| v >= 280).unwrap_or(412);
     let raw_h = saved_i32(&saved, "hudHeight").filter(|&v| v >= 360).unwrap_or(700);
-    let scale = win.scale_factor().unwrap_or(1.0);
-    let w_phys = ((raw_w as f64) * scale).round() as i32;
-    let h_phys = ((raw_h as f64) * scale).round() as i32;
+    let win_scale = win.scale_factor().unwrap_or(primary.scale_factor.max(1.0));
 
     let (x, y, w, h) = if let (Some(sx), Some(sy)) = (saved_i32(&saved, "x"), saved_i32(&saved, "y")) {
-        let sx_p = ((sx as f64) * scale).round() as i32;
-        let sy_p = ((sy as f64) * scale).round() as i32;
-        let m = find_monitor_for_point(sx_p + 40, sy_p + 40);
+        let (sx_p, sy_p, m) = resolve_saved_dip_point(sx, sy, win_scale);
+        let scale = m.scale_factor.max(0.5);
+        let w_phys = ((raw_w as f64) * scale).round() as i32;
+        let h_phys = ((raw_h as f64) * scale).round() as i32;
         let cw = w_phys.min((m.work_width - 16).max(280));
         let ch = h_phys.min((m.work_height - 16).max(360));
         let cx = sx_p.clamp(m.work_x, (m.work_x + m.work_width - cw).max(m.work_x));
         let cy = sy_p.clamp(m.work_y, (m.work_y + m.work_height - ch).max(m.work_y));
         (cx, cy, cw, ch)
     } else {
+        let scale = primary.scale_factor.max(0.5);
+        let w_phys = ((raw_w as f64) * scale).round() as i32;
+        let h_phys = ((raw_h as f64) * scale).round() as i32;
         let cw = w_phys.min((primary.work_width - 16).max(280));
         let ch = h_phys.min((primary.work_height - 16).max(360));
         let cx = primary.work_x + (primary.work_width - cw - 20).max(16);
@@ -563,12 +590,15 @@ pub fn init_toast_window(app: &AppHandle, state: &Mutex<WindowManagerState>) -> 
         .build()
         .ok()?;
     let scale = win.scale_factor().unwrap_or(1.0);
-    let last_h = state.lock().unwrap().last_toast_height;
+    let (last_h, capture_protected) = {
+        let st = state.lock().unwrap();
+        (st.last_toast_height, st.capture_protected)
+    };
     let (x, y, w, h) = compute_toast_bounds(app, state, mon_idx, last_h, scale);
     set_window_topmost(&win, true);
     make_toast_non_activating(&win);
     set_window_opacity(&win, 0.96);
-    set_window_capture_protection(&win, true);
+    set_window_capture_protection(&win, capture_protected);
     let _ = win.set_size(PhysicalSize::new(w as u32, h as u32));
     let _ = win.set_position(PhysicalPosition::new(x, y));
     apply_rounded_corners_for_size(&win, w, h, 16);
@@ -688,11 +718,15 @@ fn compute_buddy_bounds(app: &AppHandle, scale: f64) -> (i32, i32, i32, i32) {
     let pad16 = (16.0 * safe_scale).round() as i32;
 
     if let (Some(sx), Some(sy)) = (saved_i32(&saved, "buddyX"), saved_i32(&saved, "buddyY")) {
-        let sx_p = ((sx as f64) * safe_scale).round() as i32;
-        let sy_p = ((sy as f64) * safe_scale).round() as i32;
-        let mon = find_monitor_for_point(sx_p + 40, sy_p + 40);
-        let cw = w_phys.clamp(min_w, (mon.work_width - pad16).max(min_w));
-        let ch = h_phys.clamp(min_h, (mon.work_height - pad16).max(min_h));
+        let (sx_p, sy_p, mon) = resolve_saved_dip_point(sx, sy, safe_scale);
+        let m_scale = mon.scale_factor.max(1.0);
+        let mw_phys = ((raw_w as f64) * m_scale).round() as i32;
+        let mh_phys = ((raw_h as f64) * m_scale).round() as i32;
+        let m_min_w = (250.0 * m_scale).round() as i32;
+        let m_min_h = (220.0 * m_scale).round() as i32;
+        let m_pad16 = (16.0 * m_scale).round() as i32;
+        let cw = mw_phys.clamp(m_min_w, (mon.work_width - m_pad16).max(m_min_w));
+        let ch = mh_phys.clamp(m_min_h, (mon.work_height - m_pad16).max(m_min_h));
         let cx = sx_p.clamp(mon.work_x, (mon.work_x + mon.work_width - cw).max(mon.work_x));
         let cy = sy_p.clamp(mon.work_y, (mon.work_y + mon.work_height - ch).max(mon.work_y));
         return (cx, cy, cw, ch);
@@ -769,7 +803,9 @@ pub fn init_buddy_window(app: &AppHandle, _state: &Mutex<WindowManagerState>) ->
 
     let scale = win.scale_factor().unwrap_or(1.0);
     let (x, y, w, h) = compute_buddy_bounds(app, scale);
+    let capture_protected = _state.lock().unwrap().capture_protected;
     set_window_topmost(&win, true);
+    set_window_capture_protection(&win, capture_protected);
     let _ = win.set_size(PhysicalSize::new(w as u32, h as u32));
     let _ = win.set_position(PhysicalPosition::new(x, y));
     apply_rounded_corners_for_size(&win, w, h, 18);

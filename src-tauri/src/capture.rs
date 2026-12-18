@@ -14,6 +14,8 @@ use windows::Win32::Graphics::Gdi::{
     DIB_RGB_COLORS, HDC, HMONITOR, MONITORINFO, SRCCOPY,
 };
 #[cfg(windows)]
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+#[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetClassNameW, GetWindowLongW, GetWindowRect, GetWindowTextW,
     GetWindowThreadProcessId, IsIconic, IsWindowVisible, GWL_EXSTYLE, WS_EX_TOOLWINDOW,
@@ -34,6 +36,7 @@ pub struct MonitorInfo {
     pub work_y: i32,
     pub work_width: i32,
     pub work_height: i32,
+    pub scale_factor: f64,
 }
 
 #[cfg(windows)]
@@ -55,6 +58,15 @@ unsafe extern "system" fn monitor_enum_proc(
         let h = (r.bottom - r.top).max(1);
         let wa = info.rcWork;
         let primary = (info.dwFlags & 1) != 0; // MONITORINFOF_PRIMARY = 1
+        let mut dpi_x: u32 = 96;
+        let mut dpi_y: u32 = 96;
+        let scale_factor = if GetDpiForMonitor(hmon, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y).is_ok()
+            && dpi_x >= 48
+        {
+            (dpi_x as f64) / 96.0
+        } else {
+            1.0
+        };
         list.push(MonitorInfo {
             index: idx,
             id: hmon.0 as isize as i64,
@@ -74,6 +86,7 @@ unsafe extern "system" fn monitor_enum_proc(
             work_y: wa.top,
             work_width: (wa.right - wa.left).max(1),
             work_height: (wa.bottom - wa.top).max(1),
+            scale_factor,
         });
     }
     BOOL(1)
@@ -108,6 +121,7 @@ pub fn list_monitors() -> Vec<MonitorInfo> {
         work_y: 0,
         work_width: 1920,
         work_height: 1040,
+        scale_factor: 1.0,
     }]
 }
 
@@ -449,8 +463,9 @@ pub fn is_fortnite_hwnd(hwnd: HWND) -> bool {
         let trimmed = title.trim();
 
         (class_name.eq_ignore_ascii_case("UnrealWindow")
-            && trimmed.len() >= 8
-            && trimmed[..8].eq_ignore_ascii_case("Fortnite"))
+            && trimmed
+                .get(..8)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("Fortnite")))
             || trimmed.eq_ignore_ascii_case("Fortnite")
     }
 }

@@ -112,7 +112,15 @@ fn window_set_opacity(app: AppHandle, opacity: f64) -> f64 {
 }
 
 #[tauri::command]
-fn window_set_capture_protection(app: AppHandle, enabled: bool) -> bool {
+fn window_set_capture_protection(
+    app: AppHandle,
+    app_state: State<'_, AppState>,
+    enabled: bool,
+) -> bool {
+    app_state.win_mgr.lock().unwrap().capture_protected = enabled;
+    if let Some(toast) = app.get_webview_window("toast") {
+        let _ = set_window_capture_protection(&toast, enabled);
+    }
     if let Some(buddy) = app.get_webview_window("buddy") {
         let _ = set_window_capture_protection(&buddy, enabled);
     }
@@ -132,19 +140,20 @@ fn window_minimize(app: AppHandle) {
 #[tauri::command]
 fn window_close(app: AppHandle, app_state: State<'_, AppState>) {
     save_buddy_bounds(&app);
+    storage::flush_pending_bounds();
     app_state.watcher.stop();
     input_hooks::stop_input_hooks();
     app.exit(0);
 }
 
 #[tauri::command]
-fn toast_show(
+async fn toast_show(
     app: AppHandle,
     app_state: State<'_, AppState>,
     payload: Value,
     monitor_index: i32,
-) -> bool {
-    show_card_toast(&app, &app_state.win_mgr, payload, monitor_index)
+) -> Result<bool, String> {
+    Ok(show_card_toast(&app, &app_state.win_mgr, payload, monitor_index))
 }
 
 #[tauri::command]
@@ -375,7 +384,7 @@ fn diag_get_info(app: AppHandle) -> Value {
             json!({
                 "id": m.id,
                 "bounds": { "x": m.x, "y": m.y, "width": m.width, "height": m.height },
-                "scaleFactor": 1.0,
+                "scaleFactor": m.scale_factor,
                 "primary": m.primary
             })
         })
@@ -659,13 +668,13 @@ pub fn run() {
                         let dip_y = (pos.y as f64 / scale).round() as i32;
                         match mode {
                             HudMode::Hud | HudMode::Mini => {
-                                storage::patch_bounds(json!({ "x": dip_x, "y": dip_y }));
+                                storage::patch_bounds_debounced(json!({ "x": dip_x, "y": dip_y }));
                             }
                             HudMode::Bar => {
-                                storage::patch_bounds(json!({ "barX": dip_x, "barY": dip_y }));
+                                storage::patch_bounds_debounced(json!({ "barX": dip_x, "barY": dip_y }));
                             }
                             HudMode::Deck => {
-                                storage::patch_bounds(json!({ "deckX": dip_x, "deckY": dip_y }));
+                                storage::patch_bounds_debounced(json!({ "deckX": dip_x, "deckY": dip_y }));
                             }
                         }
                     }
@@ -681,6 +690,7 @@ pub fn run() {
                     }
                     tauri::WindowEvent::CloseRequested { .. } => {
                         save_buddy_bounds(&app_for_ev);
+                        storage::flush_pending_bounds();
                         let st_handle = app_for_ev.state::<AppState>();
                         st_handle.watcher.stop();
                         input_hooks::stop_input_hooks();

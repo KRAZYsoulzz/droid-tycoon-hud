@@ -1573,10 +1573,12 @@ export function App() {
     },
     [
       executeSellAction,
+      paddleStatus?.ready,
       processScanResult,
       promoteDroidByNameAndVariant,
       pushDetection,
       state.autoApplyUpgrades,
+      state.autoScanEnabled,
       triggerDecisionFallback,
     ]
   );

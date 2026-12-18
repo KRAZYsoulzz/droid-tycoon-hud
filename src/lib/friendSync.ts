@@ -269,6 +269,10 @@ export function subscribeFriendProfiles(
   }
   const client = getReaderClient();
   const codeSet = new Set(cleanCodes);
+  const realtimeFilter =
+    cleanCodes.length === 1
+      ? `share_code=eq.${cleanCodes[0]}`
+      : `share_code=in.(${cleanCodes.join(',')})`;
   const channel: RealtimeChannel = client
     .channel(`droid-friends-${cleanCodes.join('-').slice(0, 40)}-${Date.now()}`)
     .on(
@@ -277,6 +281,7 @@ export function subscribeFriendProfiles(
         event: '*',
         schema: 'public',
         table: TABLE_NAME,
+        filter: realtimeFilter,
       },
       (payload) => {
         const nextRow = (payload.new ?? null) as DbFriendRow | null;

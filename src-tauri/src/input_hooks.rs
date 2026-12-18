@@ -1,6 +1,6 @@
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicU64, Ordering};
-use std::sync::OnceLock;
+use std::sync::{mpsc, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -24,7 +24,18 @@ pub struct RawInputEventPayload {
     pub ts: u64,
 }
 
+enum HookEvent {
+    Hotkey(&'static str),
+    RawInput {
+        kind: &'static str,
+        x: i32,
+        y: i32,
+        ts: u64,
+    },
+}
+
 static HOOK_APP: OnceLock<AppHandle> = OnceLock::new();
+static HOOK_TX: OnceLock<mpsc::SyncSender<HookEvent>> = OnceLock::new();
 static HOOK_RUNNING: AtomicBool = AtomicBool::new(false);
 static GAME_HOOKS_ACTIVE: AtomicBool = AtomicBool::new(false);
 static HOOK_THREAD_ID: AtomicU32 = AtomicU32::new(0);
@@ -68,7 +79,14 @@ fn is_fortnite_foreground() -> bool {
     false
 }
 
-fn emit_raw_input(kind: &'static str, x: i32, y: i32) {
+fn queue_hook_event(event: HookEvent) {
+    if let Some(tx) = HOOK_TX.get() {
+        // Non-blocking send so WH_KEYBOARD_LL / WH_MOUSE_LL never stall on mutexes or IPC
+        let _ = tx.try_send(event);
+    }
+}
+
+fn dispatch_raw_input(kind: &'static str, x: i32, y: i32, ts: u64) {
     if !HOOK_RUNNING.load(Ordering::Relaxed)
         || !GAME_HOOKS_ACTIVE.load(Ordering::Relaxed)
         || !is_fortnite_foreground()
@@ -86,7 +104,7 @@ fn emit_raw_input(kind: &'static str, x: i32, y: i32) {
             kind,
             x,
             y,
-            ts: now_ms(),
+            ts,
         };
         let _ = app.emit("scanner:event", payload);
     }
@@ -100,7 +118,12 @@ unsafe extern "system" fn mouse_hook_proc(code: i32, wparam: WPARAM, lparam: LPA
         let y = info.pt.y;
         LAST_MOUSE_X.store(x as u32, Ordering::Relaxed);
         LAST_MOUSE_Y.store(y as u32, Ordering::Relaxed);
-        emit_raw_input("lbutton_down", x, y);
+        queue_hook_event(HookEvent::RawInput {
+            kind: "lbutton_down",
+            x,
+            y,
+            ts: now_ms(),
+        });
     }
     CallNextHookEx(HHOOK::default(), code, wparam, lparam)
 }
@@ -111,21 +134,9 @@ unsafe extern "system" fn keyboard_hook_proc(code: i32, wparam: WPARAM, lparam: 
     if code >= 0 && (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) {
         let info = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
         match info.vkCode {
-            0x77 => {
-                if let Some(app) = HOOK_APP.get() {
-                    crate::trigger_hotkey(app, "F8");
-                }
-            }
-            0x78 => {
-                if let Some(app) = HOOK_APP.get() {
-                    crate::trigger_hotkey(app, "F9");
-                }
-            }
-            0x79 => {
-                if let Some(app) = HOOK_APP.get() {
-                    crate::trigger_hotkey(app, "F10");
-                }
-            }
+            0x77 => queue_hook_event(HookEvent::Hotkey("F8")),
+            0x78 => queue_hook_event(HookEvent::Hotkey("F9")),
+            0x79 => queue_hook_event(HookEvent::Hotkey("F10")),
             _ if GAME_HOOKS_ACTIVE.load(Ordering::Relaxed) => {
                 let kind = match info.vkCode {
                     0x45 => Some("key_e"),      // E
@@ -138,7 +149,12 @@ unsafe extern "system" fn keyboard_hook_proc(code: i32, wparam: WPARAM, lparam: 
                 if let Some(k) = kind {
                     let x = LAST_MOUSE_X.load(Ordering::Relaxed) as i32;
                     let y = LAST_MOUSE_Y.load(Ordering::Relaxed) as i32;
-                    emit_raw_input(k, x, y);
+                    queue_hook_event(HookEvent::RawInput {
+                        kind: k,
+                        x,
+                        y,
+                        ts: now_ms(),
+                    });
                 }
             }
             _ => {}
@@ -153,6 +169,27 @@ pub fn set_game_hooks_active(active: bool) {
 
 pub fn start_input_hooks(app: AppHandle) -> bool {
     let _ = HOOK_APP.set(app);
+    HOOK_TX.get_or_init(|| {
+        let (tx, rx) = mpsc::sync_channel::<HookEvent>(64);
+        std::thread::Builder::new()
+            .name("win32-input-dispatch".into())
+            .spawn(move || {
+                while let Ok(ev) = rx.recv() {
+                    match ev {
+                        HookEvent::Hotkey(key) => {
+                            if let Some(app) = HOOK_APP.get() {
+                                crate::trigger_hotkey(app, key);
+                            }
+                        }
+                        HookEvent::RawInput { kind, x, y, ts } => {
+                            dispatch_raw_input(kind, x, y, ts);
+                        }
+                    }
+                }
+            })
+            .ok();
+        tx
+    });
     if HOOK_RUNNING.swap(true, Ordering::SeqCst) {
         return true;
     }
