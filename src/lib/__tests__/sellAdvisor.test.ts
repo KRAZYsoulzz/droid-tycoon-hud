@@ -395,4 +395,26 @@ describe('sellAdvisor', () => {
     expect(dupScan?.kind).toBe('SAFE_TO_SELL');
     expect(dupScan?.detail).toContain('Extra duplicate');
   });
+
+  it('marks unneeded Scourge variants SAFE_TO_SELL by default while still honoring protectScourge=true', () => {
+    const rbc1Late = GAME_DATA.cycles[0].steps.filter((s) => s.to > 45);
+    const unneededDroid = Object.values(GAME_DATA.droids).find(
+      (d) =>
+        d.rarity !== 'ICONIC' &&
+        !rbc1Late.some((s) => s.reqs.some((r) => r.droid === d.id)) &&
+        !Object.entries(GAME_DATA.fusionRecipes).some(
+          ([target, ings]) =>
+            rbc1Late.some((s) => s.reqs.some((r) => r.droid === target)) && ings.includes(d.id)
+        )
+    )!;
+    const inv = [mkDroid('sc1', unneededDroid.id, 'SCOURGE')];
+    const defaultVerdicts = evaluateInventory(inv, 'RBC1', 45, DEFAULT_ADVISOR_OPTIONS);
+    expect(defaultVerdicts['sc1'].kind).toBe('SAFE_TO_SELL');
+
+    const protectedVerdicts = evaluateInventory(inv, 'RBC1', 45, {
+      ...DEFAULT_ADVISOR_OPTIONS,
+      protectScourge: true,
+    });
+    expect(protectedVerdicts['sc1'].kind).toBe('PROTECTED');
+  });
 });

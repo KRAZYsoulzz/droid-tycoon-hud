@@ -23,7 +23,7 @@ import type {
 export const DEFAULT_ADVISOR_OPTIONS: AdvisorOptions = {
   protectIconics: true,
   protectCompanions: true,
-  protectScourge: true,
+  protectScourge: false,
   lookaheadScope: 'all',
   targetRebirth: 12,
 };
@@ -734,7 +734,7 @@ export function evaluateInventory(
           uid: item.uid,
           kind: 'PROTECTED',
           headline: 'Protected • Scourge',
-          detail: 'Scourge variant protected by default',
+          detail: 'Scourge variant protected',
           estimatedChips: chips,
           estimatedCredits: credits,
         };

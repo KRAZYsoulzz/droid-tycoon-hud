@@ -204,10 +204,15 @@ export function useTrackerStore() {
         const isElectronEnv = typeof window !== 'undefined' && Boolean(window.droidHud?.isElectron);
         const parsed = stripLegacyDemoSeedOnDesktop(rawParsed, isElectronEnv);
         const needsPresetMigrate = (rawParsed.scannerPresetVersion ?? 1) < 8;
+        const needsScourgeMigrate = (rawParsed.scannerPresetVersion ?? 1) < 9;
         return {
           ...initial,
           ...parsed,
-          advisorOptions: { ...DEFAULT_ADVISOR_OPTIONS, ...(parsed.advisorOptions ?? {}) },
+          advisorOptions: {
+            ...DEFAULT_ADVISOR_OPTIONS,
+            ...(parsed.advisorOptions ?? {}),
+            ...(needsScourgeMigrate ? { protectScourge: false } : {}),
+          },
           superRebirth: { ...DEFAULT_SUPER_REBIRTH, ...(parsed.superRebirth ?? {}) },
           friendSync: hydrateFriendSyncConfig(parsed.friendSync, initial.friendSync),
           autoScanEnabled: needsPresetMigrate && isElectronEnv ? true : (parsed.autoScanEnabled ?? initial.autoScanEnabled),
@@ -226,7 +231,7 @@ export function useTrackerStore() {
               ? -1
               : (parsed.selectedMonitor ?? initial.selectedMonitor),
           visitingMode: false,
-          scannerPresetVersion: 8,
+          scannerPresetVersion: 9,
         };
       }
     } catch {
@@ -251,10 +256,16 @@ export function useTrackerStore() {
         const rawParsed = saved as Partial<TrackerState>;
         const parsed = stripLegacyDemoSeedOnDesktop(rawParsed, true);
         const needsPresetMigrate = (rawParsed.scannerPresetVersion ?? 1) < 8;
+        const needsScourgeMigrate = (rawParsed.scannerPresetVersion ?? 1) < 9;
         setState((prev) => ({
           ...prev,
           ...parsed,
-          advisorOptions: { ...DEFAULT_ADVISOR_OPTIONS, ...prev.advisorOptions, ...(parsed.advisorOptions ?? {}) },
+          advisorOptions: {
+            ...DEFAULT_ADVISOR_OPTIONS,
+            ...prev.advisorOptions,
+            ...(parsed.advisorOptions ?? {}),
+            ...(needsScourgeMigrate ? { protectScourge: false } : {}),
+          },
           superRebirth: { ...prev.superRebirth, ...(parsed.superRebirth ?? {}) },
           friendSync: hydrateFriendSyncConfig(parsed.friendSync, prev.friendSync),
           autoScanEnabled: needsPresetMigrate ? true : (parsed.autoScanEnabled ?? prev.autoScanEnabled),
@@ -273,7 +284,7 @@ export function useTrackerStore() {
               ? -1
               : (parsed.selectedMonitor ?? prev.selectedMonitor),
           visitingMode: false,
-          scannerPresetVersion: 8,
+          scannerPresetVersion: 9,
         }));
       }
       setHydratedFromElectron(true);
