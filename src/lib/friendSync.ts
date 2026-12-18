@@ -16,8 +16,14 @@ import type {
 } from '../types/game';
 import type { TrackerState } from '../store/useTrackerStore';
 
-const SUPABASE_URL = 'https://esptevwgjgfvwdxwesgs.supabase.co';
-const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_j7d7CLZxW9KOezSpcoIbKg_kczS6szT';
+// Optional build-time overrides so Friend Sync can move off the default Hearth
+// Supabase project once a dedicated project is provisioned (see README.md).
+const SUPABASE_URL =
+  (import.meta.env?.VITE_FRIEND_SYNC_SUPABASE_URL as string | undefined)?.trim() ||
+  'https://esptevwgjgfvwdxwesgs.supabase.co';
+const SUPABASE_PUBLISHABLE_KEY =
+  (import.meta.env?.VITE_FRIEND_SYNC_SUPABASE_ANON_KEY as string | undefined)?.trim() ||
+  'sb_publishable_j7d7CLZxW9KOezSpcoIbKg_kczS6szT';
 const TABLE_NAME = 'droid_friend_sync';
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';

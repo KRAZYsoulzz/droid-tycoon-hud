@@ -34,6 +34,9 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npx tsc --noEmit
+      - name: Run Rust unit tests
+        working-directory: src-tauri
+        run: cargo test --locked
 
       - name: Auto-bump patch version and tag on main push
         id: tag_step

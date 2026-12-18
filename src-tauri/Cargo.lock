@@ -806,7 +806,7 @@ dependencies = [
 
 [[package]]
 name = "droid-tycoon-hud"
-version = "2.0.2"
+version = "2.0.5"
 dependencies = [
  "base64 0.22.1",
  "image",

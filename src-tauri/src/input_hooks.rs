@@ -7,6 +7,10 @@ use tauri::{AppHandle, Emitter, Manager};
 #[cfg(windows)]
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 #[cfg(windows)]
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, VK_CONTROL, VK_MENU, VK_SHIFT,
+};
+#[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, DispatchMessageW, GetForegroundWindow, GetMessageW, PostThreadMessageW,
     SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx, HHOOK, KBDLLHOOKSTRUCT, MSG,
@@ -129,14 +133,26 @@ unsafe extern "system" fn mouse_hook_proc(code: i32, wparam: WPARAM, lparam: LPA
 }
 
 #[cfg(windows)]
+unsafe fn has_hotkey_modifier() -> bool {
+    let down = |vk: i32| ((GetAsyncKeyState(vk) as u16) & 0x8000) != 0;
+    down(VK_CONTROL.0 as i32) || down(VK_MENU.0 as i32) || down(VK_SHIFT.0 as i32)
+}
+
+#[cfg(windows)]
 unsafe extern "system" fn keyboard_hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     let msg = wparam.0 as u32;
     if code >= 0 && (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) {
         let info = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
         match info.vkCode {
-            0x77 => queue_hook_event(HookEvent::Hotkey("F8")),
-            0x78 => queue_hook_event(HookEvent::Hotkey("F9")),
-            0x79 => queue_hook_event(HookEvent::Hotkey("F10")),
+            0x77 | 0x78 | 0x79 if !has_hotkey_modifier() => {
+                let key = match info.vkCode {
+                    0x77 => "F8",
+                    0x78 => "F9",
+                    _ => "F10",
+                };
+                queue_hook_event(HookEvent::Hotkey(key));
+            }
+            0x77 | 0x78 | 0x79 => {}
             _ if GAME_HOOKS_ACTIVE.load(Ordering::Relaxed) => {
                 let kind = match info.vkCode {
                     0x45 => Some("key_e"),      // E

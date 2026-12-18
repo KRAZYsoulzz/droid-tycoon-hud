@@ -94,7 +94,7 @@ impl Drop for BusyGuard {
 }
 
 pub struct WatcherController {
-    running: Arc<AtomicBool>,
+    session: Mutex<Option<Arc<AtomicBool>>>,
     monitor_index: Arc<AtomicI32>,
     target_fps: Arc<AtomicU32>,
     force_center: Arc<AtomicBool>,
@@ -102,14 +102,13 @@ pub struct WatcherController {
     force_hud: Arc<AtomicBool>,
     input_due_ms: Arc<AtomicU64>,
     modal_open: Arc<AtomicBool>,
-    ocr_busy: Arc<AtomicBool>,
     resolved_card_hash: Arc<Mutex<String>>,
 }
 
 impl Default for WatcherController {
     fn default() -> Self {
         Self {
-            running: Arc::new(AtomicBool::new(false)),
+            session: Mutex::new(None),
             monitor_index: Arc::new(AtomicI32::new(-1)),
             target_fps: Arc::new(AtomicU32::new(15)),
             force_center: Arc::new(AtomicBool::new(false)),
@@ -117,7 +116,6 @@ impl Default for WatcherController {
             force_hud: Arc::new(AtomicBool::new(false)),
             input_due_ms: Arc::new(AtomicU64::new(0)),
             modal_open: Arc::new(AtomicBool::new(false)),
-            ocr_busy: Arc::new(AtomicBool::new(false)),
             resolved_card_hash: Arc::new(Mutex::new(String::new())),
         }
     }
@@ -491,13 +489,40 @@ fn run_hud_ocr(
 }
 
 impl WatcherController {
+    pub fn is_running(&self) -> bool {
+        self.session
+            .lock()
+            .ok()
+            .and_then(|g| g.as_ref().map(|f| f.load(Ordering::Acquire)))
+            .unwrap_or(false)
+    }
+
+    pub fn current_monitor_index(&self) -> i32 {
+        self.monitor_index.load(Ordering::Relaxed)
+    }
+
     pub fn start(&self, app: AppHandle, monitor_index: i32) {
         self.monitor_index.store(monitor_index, Ordering::SeqCst);
-        if self.running.swap(true, Ordering::SeqCst) {
-            return;
+        let running = {
+            let mut slot = self.session.lock().unwrap_or_else(|e| e.into_inner());
+            if slot
+                .as_ref()
+                .map(|f| f.load(Ordering::Acquire))
+                .unwrap_or(false)
+            {
+                return;
+            }
+            let fresh = Arc::new(AtomicBool::new(true));
+            *slot = Some(Arc::clone(&fresh));
+            fresh
+        };
+        self.modal_open.store(false, Ordering::Relaxed);
+        self.input_due_ms.store(0, Ordering::Relaxed);
+        if let Ok(mut g) = self.resolved_card_hash.lock() {
+            g.clear();
         }
 
-        let running = Arc::clone(&self.running);
+        let ocr_busy = Arc::new(AtomicBool::new(false));
         let mon_idx = Arc::clone(&self.monitor_index);
         let target_fps = Arc::clone(&self.target_fps);
         let force_center = Arc::clone(&self.force_center);
@@ -505,7 +530,6 @@ impl WatcherController {
         let force_hud = Arc::clone(&self.force_hud);
         let input_due_ms = Arc::clone(&self.input_due_ms);
         let modal_open = Arc::clone(&self.modal_open);
-        let ocr_busy = Arc::clone(&self.ocr_busy);
         let resolved_card_hash = Arc::clone(&self.resolved_card_hash);
 
         let (tx, rx) = mpsc::sync_channel::<OcrJob>(2);
@@ -519,7 +543,7 @@ impl WatcherController {
             .spawn(move || {
                 let mut last_glare_at = Instant::now() - Duration::from_secs(10);
                 while let Ok(job) = rx.recv() {
-                    if !ocr_running.load(Ordering::Relaxed) {
+                    if !ocr_running.load(Ordering::Acquire) {
                         break;
                     }
                     ocr_busy_flag.store(true, Ordering::Release);
@@ -591,12 +615,25 @@ impl WatcherController {
                 let mut last_metrics_at = Instant::now();
                 let mut last_center_hash = String::new();
                 let mut last_hud_hash = String::new();
+                let mut last_monitor_id: Option<i64> = None;
                 let mut same_center_hash_scans = 0u32;
                 let mut tick_count = 0u32;
 
-                while running.load(Ordering::Relaxed) {
+                while running.load(Ordering::Acquire) {
                     let tick_start = Instant::now();
                     let mon = resolve_monitor(mon_idx.load(Ordering::Relaxed));
+                    if last_monitor_id != Some(mon.id) {
+                        last_monitor_id = Some(mon.id);
+                        has_prev = false;
+                        scene_in_motion = false;
+                        trigger_at = None;
+                        last_center_hash.clear();
+                        last_hud_hash.clear();
+                        same_center_hash_scans = 0;
+                        if let Ok(mut g) = resolved_card_hash.lock() {
+                            g.clear();
+                        }
+                    }
                     let vis = check_fortnite_visibility_on_monitor(&mon);
 
                     // Auto-pause when Fortnite is minimized, on a different screen, or fully covered
@@ -896,9 +933,16 @@ impl WatcherController {
     }
 
     pub fn stop(&self) {
-        self.running.store(false, Ordering::SeqCst);
+        if let Ok(mut slot) = self.session.lock() {
+            if let Some(flag) = slot.take() {
+                flag.store(false, Ordering::SeqCst);
+            }
+        }
         self.modal_open.store(false, Ordering::Relaxed);
         self.input_due_ms.store(0, Ordering::Relaxed);
+        self.force_center.store(false, Ordering::SeqCst);
+        self.force_deep.store(false, Ordering::SeqCst);
+        self.force_hud.store(false, Ordering::SeqCst);
         if let Ok(mut g) = self.resolved_card_hash.lock() {
             g.clear();
         }
@@ -918,7 +962,7 @@ impl WatcherController {
     }
 
     pub fn notify_input_activity(&self, delay_ms: u64) {
-        if self.running.load(Ordering::Relaxed) {
+        if self.is_running() {
             self.input_due_ms
                 .store(now_ms().saturating_add(delay_ms), Ordering::Relaxed);
         }

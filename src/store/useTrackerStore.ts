@@ -132,7 +132,7 @@ export function createInitialState(isElectronOverride?: boolean): TrackerState {
     hideFromCapture: false,
     floatingCardToast: true,
     friendSync: {
-      enabled: true,
+      enabled: false,
       shareCode: generateShareCode(),
       writeSecret: generateWriteSecret(),
       displayName: '',
@@ -358,8 +358,7 @@ export function useTrackerStore() {
       location: DroidLocation = 'work',
       source: 'ocr-card' | 'ocr-rebirth' = 'ocr-card',
       kyberColor?: KyberColor
-    ): boolean => {
-      let added = false;
+    ): void => {
       const now = Date.now();
       setState((s) => {
         const nextDroidex = mergeDroidex(s.droidex, droidId, variant);
@@ -374,7 +373,6 @@ export function useTrackerStore() {
           if (nextDroidex === s.droidex && nextScourge === s.scourgedex) return s;
           return { ...s, droidex: nextDroidex, scourgedex: nextScourge };
         }
-        added = true;
         const nextItem: OwnedDroid = {
           uid: uid(),
           droidId,
@@ -392,7 +390,6 @@ export function useTrackerStore() {
           scourgedex: nextScourge,
         };
       });
-      return added;
     },
     []
   );
@@ -783,6 +780,7 @@ export function useTrackerStore() {
 
   return {
     state,
+    hydratedFromElectron,
     setCycleId,
     setCurrentRebirth,
     addDroid,

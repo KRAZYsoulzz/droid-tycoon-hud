@@ -47,7 +47,7 @@ describe('Text-First PaddleOCR ONNX Parser & PS5 Controller Triggers', () => {
   it('runs real end-to-end PaddleOCR ONNX on actual Fortnite MOUSE Droid Card screenshot (zero RGB gatekeeper)', async () => {
     const imgPath = path.resolve(
       process.cwd(),
-      'public/assets/aistudio/_EF65C9BA-0417-4E28-98F3-7642034B17A4__aacab5b0.png'
+      'tests/fixtures/aistudio/_EF65C9BA-0417-4E28-98F3-7642034B17A4__aacab5b0.png'
     );
     expect(fs.existsSync(imgPath)).toBe(true);
 
@@ -118,9 +118,9 @@ describe('Text-First PaddleOCR ONNX Parser & PS5 Controller Triggers', () => {
     };
 
     // 1. Super Rebirth (640px fast pass detects modal + rank/variant/nova; 960px retry fills small LEGENDARY rarity)
-    const srbFast = await runFull('public/assets/aistudio/dd4d1859-78ab-4a14-8d9c-55318d6f0454_513d630d.jpg', 640);
+    const srbFast = await runFull('tests/fixtures/aistudio/dd4d1859-78ab-4a14-8d9c-55318d6f0454_513d630d.jpg', 640);
     expect(srbFast.screenKind).toBe('super_rebirth_modal');
-    const srb = await runFull('public/assets/aistudio/dd4d1859-78ab-4a14-8d9c-55318d6f0454_513d630d.jpg', 960);
+    const srb = await runFull('tests/fixtures/aistudio/dd4d1859-78ab-4a14-8d9c-55318d6f0454_513d630d.jpg', 960);
     expect(srb.screenKind).toBe('super_rebirth_modal');
     if (srb.parsed.modal?.kind === 'super_rebirth_modal') {
       expect(srb.parsed.modal.requiredRebirthRank).toBe(12);
@@ -130,7 +130,7 @@ describe('Text-First PaddleOCR ONNX Parser & PS5 Controller Triggers', () => {
     }
 
     // 2. Rebirth Rank 10 / Path 6
-    const rb = await runFull('public/assets/aistudio/3cdb614f-5498-4905-80c7-85cf06f99614_bfd8785d.jpg');
+    const rb = await runFull('tests/fixtures/aistudio/3cdb614f-5498-4905-80c7-85cf06f99614_bfd8785d.jpg');
     expect(rb.screenKind).toBe('rebirth_modal');
     if (rb.parsed.modal?.kind === 'rebirth_modal') {
       expect(rb.parsed.modal.cycleId).toBe('RBC6');
@@ -138,13 +138,13 @@ describe('Text-First PaddleOCR ONNX Parser & PS5 Controller Triggers', () => {
     }
 
     // 3. Sell Confirmation Modal
-    const sell = await runFull('public/assets/aistudio/0bbc4368-1b26-48d2-9aa0-45fefd6f16e9_da444b52.jpg');
+    const sell = await runFull('tests/fixtures/aistudio/0bbc4368-1b26-48d2-9aa0-45fefd6f16e9_da444b52.jpg');
     expect(sell.screenKind).toBe('sell_modal');
 
     // 4. World HUD (exact production bottom-left crop: x 0..38%, y 66..98% @ 880px)
     const hudPath = path.resolve(
       process.cwd(),
-      'public/assets/aistudio/8108268a-4625-4422-8351-3600b32a0532_e5cd08fa.jpg'
+      'tests/fixtures/aistudio/8108268a-4625-4422-8351-3600b32a0532_e5cd08fa.jpg'
     );
     const hudMeta = await sharp(hudPath).metadata();
     const vw = hudMeta.width!;
@@ -184,9 +184,9 @@ describe('Text-First PaddleOCR ONNX Parser & PS5 Controller Triggers', () => {
     expect(hud.companions).toContain('BB-8');
 
     // 5. Upgrade Modal (640px fast pass detects J09-4MN + 6000 chips; 960px retry reads BESKAR tier)
-    const upgFast = await runFull('public/assets/aistudio/ee528123-43df-471e-adb4-68d2503308dd_40fd2459.jpg', 640);
+    const upgFast = await runFull('tests/fixtures/aistudio/ee528123-43df-471e-adb4-68d2503308dd_40fd2459.jpg', 640);
     expect(upgFast.screenKind).toBe('upgrade_modal');
-    const upg = await runFull('public/assets/aistudio/ee528123-43df-471e-adb4-68d2503308dd_40fd2459.jpg', 960);
+    const upg = await runFull('tests/fixtures/aistudio/ee528123-43df-471e-adb4-68d2503308dd_40fd2459.jpg', 960);
     expect(upg.screenKind).toBe('upgrade_modal');
     if (upg.parsed.modal?.kind === 'upgrade_modal') {
       expect(upg.parsed.modal.droidId).toBe('J09-4MN');
@@ -196,11 +196,11 @@ describe('Text-First PaddleOCR ONNX Parser & PS5 Controller Triggers', () => {
     }
 
     // 6. Base World View (must NOT false-trigger any modal!)
-    const base = await runFull('public/assets/aistudio/c67bcc3a-40b3-423a-a876-83fbffa20372_d24bd047.jpg');
+    const base = await runFull('tests/fixtures/aistudio/c67bcc3a-40b3-423a-a876-83fbffa20372_d24bd047.jpg');
     expect(base.screenKind).toBe('hud');
 
     // 7. BB-8 Owned Droid Card (Iconic with RETURN button, large HUD scale)
-    const bb8 = await runFull('public/assets/aistudio/08898501-6413-4442-8b5b-048b8c2fd1b0_c7adc436.jpg');
+    const bb8 = await runFull('tests/fixtures/aistudio/08898501-6413-4442-8b5b-048b8c2fd1b0_c7adc436.jpg');
     expect(bb8.screenKind).toBe('droid_card');
     if (bb8.parsed.modal?.kind === 'droid_card') {
       expect(bb8.parsed.modal.droidId).toBe('BB-8');

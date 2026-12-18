@@ -247,7 +247,7 @@ fn hide_window_direct(win: &WebviewWindow) {
     let _ = win.hide();
 }
 
-fn find_monitor_for_point(x: i32, y: i32) -> MonitorInfo {
+pub fn find_monitor_for_point(x: i32, y: i32) -> MonitorInfo {
     let mons = list_monitors();
     for m in &mons {
         if x >= m.x && x < m.x + m.width && y >= m.y && y < m.y + m.height {
@@ -261,6 +261,42 @@ fn find_monitor_for_point(x: i32, y: i32) -> MonitorInfo {
 
 fn saved_i32(bounds: &Option<Value>, key: &str) -> Option<i32> {
     bounds.as_ref()?.get(key)?.as_f64().map(|v| v.round() as i32)
+}
+
+fn saved_i64(bounds: &Option<Value>, key: &str) -> Option<i64> {
+    bounds.as_ref()?.get(key)?.as_i64()
+}
+
+fn resolve_monitor_for_phys_in(
+    mons: &[MonitorInfo],
+    px: i32,
+    py: i32,
+    mon_id: Option<i64>,
+    mon_idx: Option<i32>,
+) -> MonitorInfo {
+    if let Some(m) = mons
+        .iter()
+        .find(|m| px + 20 >= m.x && px + 20 < m.x + m.width && py + 20 >= m.y && py + 20 < m.y + m.height)
+    {
+        return m.clone();
+    }
+    if let Some(mid) = mon_id {
+        if let Some(m) = mons.iter().find(|m| m.id == mid) {
+            return m.clone();
+        }
+    }
+    if let Some(idx) = mon_idx {
+        if idx >= 0 {
+            if let Some(m) = mons.iter().find(|m| m.index == idx as usize) {
+                return m.clone();
+            }
+        }
+    }
+    mons.iter()
+        .find(|m| m.primary)
+        .or_else(|| mons.first())
+        .cloned()
+        .unwrap_or_else(|| resolve_monitor(-1))
 }
 
 fn resolve_saved_dip_point(sx: i32, sy: i32, fallback_scale: f64) -> (i32, i32, MonitorInfo) {
@@ -286,6 +322,33 @@ fn resolve_saved_dip_point(sx: i32, sy: i32, fallback_scale: f64) -> (i32, i32, 
     )
 }
 
+fn resolve_saved_point(
+    saved: &Option<Value>,
+    phys_x_key: &str,
+    phys_y_key: &str,
+    dip_x_key: &str,
+    dip_y_key: &str,
+    mon_id_key: &str,
+    mon_idx_key: &str,
+    fallback_scale: f64,
+) -> Option<(i32, i32, MonitorInfo)> {
+    if let (Some(px), Some(py)) = (saved_i32(saved, phys_x_key), saved_i32(saved, phys_y_key)) {
+        let mons = list_monitors();
+        let m = resolve_monitor_for_phys_in(
+            &mons,
+            px,
+            py,
+            saved_i64(saved, mon_id_key),
+            saved_i32(saved, mon_idx_key),
+        );
+        return Some((px, py, m));
+    }
+    if let (Some(sx), Some(sy)) = (saved_i32(saved, dip_x_key), saved_i32(saved, dip_y_key)) {
+        return Some(resolve_saved_dip_point(sx, sy, fallback_scale));
+    }
+    None
+}
+
 pub fn init_main_window(win: &WebviewWindow) {
     let saved = read_json_file(&bounds_file());
     let primary = resolve_monitor(-1);
@@ -293,8 +356,16 @@ pub fn init_main_window(win: &WebviewWindow) {
     let raw_h = saved_i32(&saved, "hudHeight").filter(|&v| v >= 360).unwrap_or(700);
     let win_scale = win.scale_factor().unwrap_or(primary.scale_factor.max(1.0));
 
-    let (x, y, w, h) = if let (Some(sx), Some(sy)) = (saved_i32(&saved, "x"), saved_i32(&saved, "y")) {
-        let (sx_p, sy_p, m) = resolve_saved_dip_point(sx, sy, win_scale);
+    let (x, y, w, h) = if let Some((sx_p, sy_p, m)) = resolve_saved_point(
+        &saved,
+        "physX",
+        "physY",
+        "x",
+        "y",
+        "monitorId",
+        "monitorIndex",
+        win_scale,
+    ) {
         let scale = m.scale_factor.max(0.5);
         let w_phys = ((raw_w as f64) * scale).round() as i32;
         let h_phys = ((raw_h as f64) * scale).round() as i32;
@@ -334,9 +405,9 @@ pub fn set_mode(app: &AppHandle, state: &Mutex<WindowManagerState>, mode_str: &s
     };
     let next_mode = HudMode::from_str(mode_str);
     let saved = read_json_file(&bounds_file());
-    let scale = win.scale_factor().unwrap_or(1.0);
     let cur_pos = win.outer_position().unwrap_or(PhysicalPosition::new(0, 0));
-    let mon = find_monitor_for_point(cur_pos.x + 20, cur_pos.y + 20);
+    let cur_mon = find_monitor_for_point(cur_pos.x + 20, cur_pos.y + 20);
+    let cur_scale = cur_mon.scale_factor.max(0.5);
 
     let mut st = state.lock().unwrap();
     let prev_mode = st.mode;
@@ -348,26 +419,30 @@ pub fn set_mode(app: &AppHandle, state: &Mutex<WindowManagerState>, mode_str: &s
         st.last_hud_pos = Some((cur_pos.x, cur_pos.y));
     }
 
-    let pad12 = (12.0 * scale).round() as i32;
-    let pad16 = (16.0 * scale).round() as i32;
-    let pad24 = (24.0 * scale).round() as i32;
-
     let (x, y, w, h) = match next_mode {
         HudMode::Deck => {
-            let dw = ((saved_i32(&saved, "deckWidth").unwrap_or(1220) as f64) * scale).round() as i32;
-            let dh = ((saved_i32(&saved, "deckHeight").unwrap_or(780) as f64) * scale).round() as i32;
-            let min_w = (780.0 * scale).round() as i32;
-            let min_h = (520.0 * scale).round() as i32;
-            let w = dw.clamp(min_w, (mon.work_width - pad24).max(min_w));
-            let h = dh.clamp(min_h, (mon.work_height - pad24).max(min_h));
-            let pref_x = saved_i32(&saved, "deckX")
-                .map(|v| ((v as f64) * scale).round() as i32)
-                .unwrap_or(cur_pos.x);
-            let pref_y = saved_i32(&saved, "deckY")
-                .map(|v| ((v as f64) * scale).round() as i32)
-                .unwrap_or(cur_pos.y);
-            let x = pref_x.clamp(mon.work_x + pad12, (mon.work_x + mon.work_width - w - pad12).max(mon.work_x + pad12));
-            let y = pref_y.clamp(mon.work_y + pad12, (mon.work_y + mon.work_height - h - pad12).max(mon.work_y + pad12));
+            let (pref_x, pref_y, m) = resolve_saved_point(
+                &saved,
+                "deckPhysX",
+                "deckPhysY",
+                "deckX",
+                "deckY",
+                "deckMonitorId",
+                "deckMonitorIndex",
+                cur_scale,
+            )
+            .unwrap_or((cur_pos.x, cur_pos.y, cur_mon));
+            let s = m.scale_factor.max(0.5);
+            let pad12 = (12.0 * s).round() as i32;
+            let pad24 = (24.0 * s).round() as i32;
+            let dw = ((saved_i32(&saved, "deckWidth").unwrap_or(1220) as f64) * s).round() as i32;
+            let dh = ((saved_i32(&saved, "deckHeight").unwrap_or(780) as f64) * s).round() as i32;
+            let min_w = (780.0 * s).round() as i32;
+            let min_h = (520.0 * s).round() as i32;
+            let w = dw.clamp(min_w, (m.work_width - pad24).max(min_w));
+            let h = dh.clamp(min_h, (m.work_height - pad24).max(min_h));
+            let x = pref_x.clamp(m.work_x + pad12, (m.work_x + m.work_width - w - pad12).max(m.work_x + pad12));
+            let y = pref_y.clamp(m.work_y + pad12, (m.work_y + m.work_height - h - pad12).max(m.work_y + pad12));
             if st.click_through {
                 st.click_through = false;
                 set_window_click_through(&win, false);
@@ -376,36 +451,49 @@ pub fn set_mode(app: &AppHandle, state: &Mutex<WindowManagerState>, mode_str: &s
             (x, y, w, h)
         }
         HudMode::Bar => {
-            let pad32 = (32.0 * scale).round() as i32;
-            let default_w = (mon.work_width - pad32).max((640.0 * scale).round() as i32);
+            let saved_pt = resolve_saved_point(
+                &saved,
+                "barPhysX",
+                "barPhysY",
+                "barX",
+                "barY",
+                "barMonitorId",
+                "barMonitorIndex",
+                cur_scale,
+            );
+            let m = saved_pt.as_ref().map(|(_, _, mon)| mon.clone()).unwrap_or(cur_mon);
+            let s = m.scale_factor.max(0.5);
+            let pad12 = (12.0 * s).round() as i32;
+            let pad16 = (16.0 * s).round() as i32;
+            let pad32 = (32.0 * s).round() as i32;
+            let default_w = (m.work_width - pad32).max((640.0 * s).round() as i32);
             let bw = saved_i32(&saved, "barWidth")
-                .map(|v| ((v as f64) * scale).round() as i32)
+                .map(|v| ((v as f64) * s).round() as i32)
                 .unwrap_or(default_w);
-            let bh = ((saved_i32(&saved, "barHeight").unwrap_or(68) as f64) * scale).round() as i32;
-            let min_w = (560.0 * scale).round() as i32;
-            let max_w = (mon.work_width - pad16).max(min_w);
-            let min_h = (52.0 * scale).round() as i32;
-            let max_h = (220.0 * scale).round() as i32;
+            let bh = ((saved_i32(&saved, "barHeight").unwrap_or(68) as f64) * s).round() as i32;
+            let min_w = (560.0 * s).round() as i32;
+            let max_w = (m.work_width - pad16).max(min_w);
+            let min_h = (52.0 * s).round() as i32;
+            let max_h = (220.0 * s).round() as i32;
             let w = bw.clamp(min_w, max_w);
             let h = bh.clamp(min_h, max_h);
-            let pref_x = saved_i32(&saved, "barX")
-                .map(|v| ((v as f64) * scale).round() as i32)
-                .unwrap_or(mon.work_x + (mon.work_width - w) / 2);
-            let pref_y = saved_i32(&saved, "barY")
-                .map(|v| ((v as f64) * scale).round() as i32)
-                .unwrap_or(mon.work_y + pad12);
-            let x = pref_x.clamp(mon.work_x + 8, (mon.work_x + mon.work_width - w - 8).max(mon.work_x + 8));
-            let y = pref_y.clamp(mon.work_y + 8, (mon.work_y + mon.work_height - h - 8).max(mon.work_y + 8));
+            let (pref_x, pref_y) = saved_pt
+                .map(|(px, py, _)| (px, py))
+                .unwrap_or((m.work_x + (m.work_width - w) / 2, m.work_y + pad12));
+            let x = pref_x.clamp(m.work_x + 8, (m.work_x + m.work_width - w - 8).max(m.work_x + 8));
+            let y = pref_y.clamp(m.work_y + 8, (m.work_y + m.work_height - h - 8).max(m.work_y + 8));
             (x, y, w, h)
         }
         HudMode::Mini => {
-            let mw = ((saved_i32(&saved, "miniWidth").unwrap_or(236) as f64) * scale).round() as i32;
-            let mh = ((saved_i32(&saved, "miniHeight").unwrap_or(360) as f64) * scale).round() as i32;
             let base = st.last_hud_pos.unwrap_or((cur_pos.x, cur_pos.y));
             let m = find_monitor_for_point(base.0 + 20, base.1 + 20);
-            let min_w = (200.0 * scale).round() as i32;
-            let max_w = (520.0 * scale).round() as i32;
-            let min_h = (220.0 * scale).round() as i32;
+            let s = m.scale_factor.max(0.5);
+            let pad16 = (16.0 * s).round() as i32;
+            let mw = ((saved_i32(&saved, "miniWidth").unwrap_or(236) as f64) * s).round() as i32;
+            let mh = ((saved_i32(&saved, "miniHeight").unwrap_or(360) as f64) * s).round() as i32;
+            let min_w = (200.0 * s).round() as i32;
+            let max_w = (520.0 * s).round() as i32;
+            let min_h = (220.0 * s).round() as i32;
             let max_h = (m.work_height - pad16).max(min_h);
             let w = mw.clamp(min_w, max_w.min((m.work_width - pad16).max(min_w)));
             let h = mh.clamp(min_h, max_h);
@@ -414,13 +502,15 @@ pub fn set_mode(app: &AppHandle, state: &Mutex<WindowManagerState>, mode_str: &s
             (x, y, w, h)
         }
         HudMode::Hud => {
-            let hw = ((saved_i32(&saved, "hudWidth").unwrap_or(412) as f64) * scale).round() as i32;
-            let hh = ((saved_i32(&saved, "hudHeight").unwrap_or(700) as f64) * scale).round() as i32;
             let base = st.last_hud_pos.unwrap_or((cur_pos.x, cur_pos.y));
             let m = find_monitor_for_point(base.0 + 20, base.1 + 20);
-            let min_w = (280.0 * scale).round() as i32;
-            let max_w = (720.0 * scale).round() as i32;
-            let min_h = (360.0 * scale).round() as i32;
+            let s = m.scale_factor.max(0.5);
+            let pad16 = (16.0 * s).round() as i32;
+            let hw = ((saved_i32(&saved, "hudWidth").unwrap_or(412) as f64) * s).round() as i32;
+            let hh = ((saved_i32(&saved, "hudHeight").unwrap_or(700) as f64) * s).round() as i32;
+            let min_w = (280.0 * s).round() as i32;
+            let max_w = (720.0 * s).round() as i32;
+            let min_h = (360.0 * s).round() as i32;
             let max_h = (m.work_height - pad16).max(min_h);
             let w = hw.clamp(min_w, max_w.min((m.work_width - pad16).max(min_w)));
             let h = hh.clamp(min_h, max_h);
@@ -499,15 +589,37 @@ pub fn resize_hud(
         state.lock().unwrap().last_hud_pos = Some((x, y));
     }
     if finalize {
-        let dip_w = (w as f64 / scale).round() as i32;
-        let dip_h = (h as f64 / scale).round() as i32;
-        let dip_x = (x as f64 / scale).round() as i32;
-        let dip_y = (y as f64 / scale).round() as i32;
+        let save_mon = find_monitor_for_point(x + 20, y + 20);
+        let save_scale = save_mon.scale_factor.max(0.5);
+        let dip_w = (w as f64 / save_scale).round() as i32;
+        let dip_h = (h as f64 / save_scale).round() as i32;
+        let dip_x = (x as f64 / save_scale).round() as i32;
+        let dip_y = (y as f64 / save_scale).round() as i32;
         match mode {
-            HudMode::Deck => patch_bounds(json!({ "deckWidth": dip_w, "deckHeight": dip_h, "deckX": dip_x, "deckY": dip_y })),
-            HudMode::Bar => patch_bounds(json!({ "barWidth": dip_w, "barHeight": dip_h, "barX": dip_x, "barY": dip_y })),
-            HudMode::Mini => patch_bounds(json!({ "miniWidth": dip_w, "miniHeight": dip_h, "x": dip_x, "y": dip_y })),
-            HudMode::Hud => patch_bounds(json!({ "hudWidth": dip_w, "hudHeight": dip_h, "x": dip_x, "y": dip_y })),
+            HudMode::Deck => patch_bounds(json!({
+                "deckWidth": dip_w, "deckHeight": dip_h,
+                "deckX": dip_x, "deckY": dip_y,
+                "deckPhysX": x, "deckPhysY": y,
+                "deckMonitorId": save_mon.id, "deckMonitorIndex": save_mon.index,
+            })),
+            HudMode::Bar => patch_bounds(json!({
+                "barWidth": dip_w, "barHeight": dip_h,
+                "barX": dip_x, "barY": dip_y,
+                "barPhysX": x, "barPhysY": y,
+                "barMonitorId": save_mon.id, "barMonitorIndex": save_mon.index,
+            })),
+            HudMode::Mini => patch_bounds(json!({
+                "miniWidth": dip_w, "miniHeight": dip_h,
+                "x": dip_x, "y": dip_y,
+                "physX": x, "physY": y,
+                "monitorId": save_mon.id, "monitorIndex": save_mon.index,
+            })),
+            HudMode::Hud => patch_bounds(json!({
+                "hudWidth": dip_w, "hudHeight": dip_h,
+                "x": dip_x, "y": dip_y,
+                "physX": x, "physY": y,
+                "monitorId": save_mon.id, "monitorIndex": save_mon.index,
+            })),
         }
     }
     true
@@ -717,8 +829,16 @@ fn compute_buddy_bounds(app: &AppHandle, scale: f64) -> (i32, i32, i32, i32) {
     let pad12 = (12.0 * safe_scale).round() as i32;
     let pad16 = (16.0 * safe_scale).round() as i32;
 
-    if let (Some(sx), Some(sy)) = (saved_i32(&saved, "buddyX"), saved_i32(&saved, "buddyY")) {
-        let (sx_p, sy_p, mon) = resolve_saved_dip_point(sx, sy, safe_scale);
+    if let Some((sx_p, sy_p, mon)) = resolve_saved_point(
+        &saved,
+        "buddyPhysX",
+        "buddyPhysY",
+        "buddyX",
+        "buddyY",
+        "buddyMonitorId",
+        "buddyMonitorIndex",
+        safe_scale,
+    ) {
         let m_scale = mon.scale_factor.max(1.0);
         let mw_phys = ((raw_w as f64) * m_scale).round() as i32;
         let mh_phys = ((raw_h as f64) * m_scale).round() as i32;
@@ -762,16 +882,21 @@ pub fn save_buddy_bounds(app: &AppHandle) {
     if !win.is_visible().unwrap_or(false) {
         return;
     }
-    let scale = win.scale_factor().unwrap_or(1.0).max(1.0);
     if let (Ok(pos), Ok(sz)) = (win.outer_position(), win.outer_size()) {
         if sz.width >= 200 && sz.height >= 180 {
-            let dip_x = (pos.x as f64 / scale).round() as i32;
-            let dip_y = (pos.y as f64 / scale).round() as i32;
-            let dip_w = (sz.width as f64 / scale).round() as i32;
-            let dip_h = (sz.height as f64 / scale).round() as i32;
+            let mon = find_monitor_for_point(pos.x + 20, pos.y + 20);
+            let mon_scale = mon.scale_factor.max(0.5);
+            let dip_x = (pos.x as f64 / mon_scale).round() as i32;
+            let dip_y = (pos.y as f64 / mon_scale).round() as i32;
+            let dip_w = (sz.width as f64 / mon_scale).round() as i32;
+            let dip_h = (sz.height as f64 / mon_scale).round() as i32;
             patch_bounds(json!({
                 "buddyX": dip_x,
                 "buddyY": dip_y,
+                "buddyPhysX": pos.x,
+                "buddyPhysY": pos.y,
+                "buddyMonitorId": mon.id,
+                "buddyMonitorIndex": mon.index,
                 "buddyWidth": dip_w,
                 "buddyHeight": dip_h,
             }));
@@ -900,13 +1025,19 @@ pub fn resize_buddy_window(
     let _ = win.set_position(PhysicalPosition::new(x, y));
     apply_rounded_corners_for_size(&win, w, h, 18);
     if finalize {
-        let dip_x = (x as f64 / scale).round() as i32;
-        let dip_y = (y as f64 / scale).round() as i32;
-        let dip_w = (w as f64 / scale).round() as i32;
-        let dip_h = (h as f64 / scale).round() as i32;
+        let save_mon = find_monitor_for_point(x + 20, y + 20);
+        let save_scale = save_mon.scale_factor.max(0.5);
+        let dip_x = (x as f64 / save_scale).round() as i32;
+        let dip_y = (y as f64 / save_scale).round() as i32;
+        let dip_w = (w as f64 / save_scale).round() as i32;
+        let dip_h = (h as f64 / save_scale).round() as i32;
         patch_bounds(json!({
             "buddyX": dip_x,
             "buddyY": dip_y,
+            "buddyPhysX": x,
+            "buddyPhysY": y,
+            "buddyMonitorId": save_mon.id,
+            "buddyMonitorIndex": save_mon.index,
             "buddyWidth": dip_w,
             "buddyHeight": dip_h,
         }));
@@ -925,4 +1056,41 @@ pub fn mark_buddy_ready(app: &AppHandle, state: &Mutex<WindowManagerState>) -> O
         }
     }
     payload
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mk_mon(index: usize, id: i64, x: i32, y: i32, w: i32, h: i32, scale: f64, primary: bool) -> MonitorInfo {
+        MonitorInfo {
+            index,
+            id,
+            label: format!("Display {}", index + 1),
+            primary,
+            x,
+            y,
+            width: w,
+            height: h,
+            work_x: x,
+            work_y: y,
+            work_width: w,
+            work_height: h,
+            scale_factor: scale,
+        }
+    }
+
+    #[test]
+    fn mixed_dpi_monitor_lookup_prefers_physical_bounds_then_saved_id_then_index() {
+        let mons = vec![
+            mk_mon(0, 101, 0, 0, 2560, 1440, 1.0, true),
+            mk_mon(1, 202, 2560, 0, 1920, 1080, 1.5, false),
+        ];
+        // Physical point inside scaled secondary display matches display 1 even though scale != primary
+        assert_eq!(resolve_monitor_for_phys_in(&mons, 2700, 100, Some(101), Some(0)).index, 1);
+        // Off-screen point falls back to saved monitor id first, then index, then primary
+        assert_eq!(resolve_monitor_for_phys_in(&mons, -5000, 0, Some(202), Some(0)).index, 1);
+        assert_eq!(resolve_monitor_for_phys_in(&mons, -5000, 0, Some(999), Some(1)).index, 1);
+        assert_eq!(resolve_monitor_for_phys_in(&mons, -5000, 0, None, None).index, 0);
+    }
 }

@@ -44,6 +44,7 @@ export type { DeckTab };
 
 interface CommandDeckProps {
   state: TrackerState;
+  appVersion?: string;
   verdicts: Record<string, SellVerdict>;
   activeTab: DeckTab;
   isScanning: boolean;
@@ -149,6 +150,7 @@ const TAB_TITLES: Record<DeckTab, string> = {
 
 export const CommandDeck: React.FC<CommandDeckProps> = ({
   state,
+  appVersion,
   verdicts,
   activeTab,
   isScanning,
@@ -498,6 +500,7 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
             {activeTab === 'scanner' && (
               <WatcherStudioView
                 state={state}
+                appVersion={appVersion}
                 monitors={monitors}
                 hasGeminiKey={hasGeminiKey}
                 lastScanInfo={lastScanInfo}

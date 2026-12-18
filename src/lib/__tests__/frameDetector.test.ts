@@ -203,7 +203,7 @@ function buildSyntheticSellModalProbe(hoveredSell: boolean): Uint8Array {
 describe('frameDetector — real-screenshot ground truth & sell pipeline', () => {
   const realShotPath = path.resolve(
     process.cwd(),
-    'public/assets/aistudio/_EF65C9BA-0417-4E28-98F3-7642034B17A4__aacab5b0.png'
+    'tests/fixtures/aistudio/_EF65C9BA-0417-4E28-98F3-7642034B17A4__aacab5b0.png'
   );
   const realShot = decodePng(realShotPath);
 

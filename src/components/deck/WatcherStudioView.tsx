@@ -15,6 +15,7 @@ import { ToggleSwitch } from '../Badges';
 
 interface WatcherStudioViewProps {
   state: TrackerState;
+  appVersion?: string;
   monitors: MonitorOption[];
   hasGeminiKey: boolean;
   lastScanInfo: LastScanInfo | null;
@@ -68,6 +69,7 @@ interface WatcherStudioViewProps {
 
 export const WatcherStudioView: React.FC<WatcherStudioViewProps> = ({
   state,
+  appVersion,
   monitors,
   lastScanInfo,
   streamMetrics,
@@ -490,13 +492,13 @@ export const WatcherStudioView: React.FC<WatcherStudioViewProps> = ({
                   : updateStatus.state === 'available'
                   ? `Found v${updateStatus.version} — downloading…`
                   : updateStatus.state === 'up-to-date'
-                  ? `Up to date (v${updateStatus.version || '2.0.0'})`
+                  ? `Up to date${updateStatus.version || appVersion ? ` (v${updateStatus.version || appVersion})` : ''}`
                   : updateStatus.state === 'checking'
                   ? 'Checking GitHub Releases…'
                   : updateStatus.state === 'portable'
-                  ? updateStatus.message || `Portable build (v${updateStatus.version || '2.0.0'})`
+                  ? updateStatus.message || `Portable build${updateStatus.version || appVersion ? ` (v${updateStatus.version || appVersion})` : ''}`
                   : updateStatus.state === 'dev'
-                  ? `Dev build (v${updateStatus.version || '2.0.0'})`
+                  ? `Dev build${updateStatus.version || appVersion ? ` (v${updateStatus.version || appVersion})` : ''}`
                   : updateStatus.message || 'Update check failed'}
               </span>
               {updateStatus.state === 'downloaded' && onInstallUpdate && (

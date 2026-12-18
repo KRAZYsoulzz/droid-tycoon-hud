@@ -208,7 +208,9 @@ export function installTauriBridgeIfPresent(): void {
     bounds?: { x: number; y: number; width: number; height: number };
   }> = [];
 
+  let lastMonitorIndex = -1;
   const syncMonitorBounds = (monitorIndex: number) => {
+    lastMonitorIndex = monitorIndex;
     const mon =
       monitorIndex >= 0 && monitorIndex < cachedMonitors.length
         ? cachedMonitors[monitorIndex]
@@ -227,7 +229,7 @@ export function installTauriBridgeIfPresent(): void {
     .then((mons) => {
       if (Array.isArray(mons)) {
         cachedMonitors = mons;
-        syncMonitorBounds(-1);
+        syncMonitorBounds(lastMonitorIndex);
       }
     })
     .catch(() => {});

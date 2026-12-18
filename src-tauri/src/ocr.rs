@@ -409,8 +409,30 @@ pub fn detect_rgba(rgba: &[u8], width: usize, height: usize) -> OcrDetectResult 
                 };
             }
         };
-        let out_h = shape[2] as usize;
-        let out_w = shape[3] as usize;
+        if shape.len() < 4 {
+            return OcrDetectResult {
+                ok: false,
+                elapsed_ms: t0.elapsed().as_millis() as u64,
+                texts: vec![],
+                resized_image_width: det_w,
+                resized_image_height: det_h,
+                engine: "rust_ort_paddle".into(),
+                error: Some(format!("Unexpected det output rank: {}", shape.len())),
+            };
+        }
+        let out_h = shape[2].max(0) as usize;
+        let out_w = shape[3].max(0) as usize;
+        if out_h == 0 || out_w == 0 || prob_slice.len() < out_h.saturating_mul(out_w) {
+            return OcrDetectResult {
+                ok: false,
+                elapsed_ms: t0.elapsed().as_millis() as u64,
+                texts: vec![],
+                resized_image_width: det_w,
+                resized_image_height: det_h,
+                engine: "rust_ort_paddle".into(),
+                error: Some(format!("Invalid det output shape: {}x{}", out_w, out_h)),
+            };
+        }
         extract_text_boxes(prob_slice, out_w, out_h, 0.03)
     };
 
@@ -421,7 +443,8 @@ pub fn detect_rgba(rgba: &[u8], width: usize, height: usize) -> OcrDetectResult 
         let ch = y1 - y0;
         let crop = crop_rgba(&resized, det_w, x0, y0, x1, y1);
         let rec_h = 48usize;
-        let rec_w = (((cw as f32) * (rec_h as f32) / (ch.max(1) as f32)).round() as usize).max(8);
+        let rec_w = (((cw as f32) * (rec_h as f32) / (ch.max(1) as f32)).round() as usize)
+            .clamp(8, 2048);
         let rec_img = resize_rgba_bilinear(&crop, cw, ch, rec_w, rec_h);
         let rec_vec = rgba_to_bgr_chw(&rec_img, rec_w, rec_h);
 
@@ -501,59 +524,81 @@ mod tests {
     use std::path::PathBuf;
 
     #[test]
+    fn decode_ctc_collapses_repeats_and_blanks() {
+        let dict = vec!["A".to_string(), "B".to_string()];
+        // classes: 0=blank, 1='A', 2='B'
+        let data = [
+            0.9, 0.05, 0.05, // blank
+            0.05, 0.9, 0.05, // A
+            0.05, 0.8, 0.15, // A (repeat -> skipped)
+            0.85, 0.1, 0.05, // blank
+            0.05, 0.05, 0.95, // B
+        ];
+        let (text, mean) = decode_ctc(&dict, &data, 5, 3);
+        assert_eq!(text, "AB");
+        assert!((mean - 0.925).abs() < 0.001);
+    }
+
+    #[test]
+    fn detect_rgba_rejects_empty_or_truncated_buffer() {
+        let res = detect_rgba(&[0u8; 4], 4, 4);
+        assert!(!res.ok);
+        assert!(res.error.is_some());
+    }
+
+    #[test]
+    #[ignore = "requires local screenshot fixtures under ~/.gemini/antigravity/brain"]
     fn native_rust_paddle_ocr_reads_real_fortnite_card() {
+        let fixture = PathBuf::from(
+            "C:/Users/gagee/.gemini/antigravity/brain/d9fc823c-1e95-494f-a168-98714f88eb2a/.user_uploaded/media_1797283806663_cc6ba0bf.jpg",
+        );
+        if !fixture.exists() {
+            return;
+        }
         let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         let models_dir = manifest_dir.join("resources").join("models");
         let init_ms = init_engine(&models_dir).expect("init_engine failed");
         assert!(init_ms < 30_000);
 
-        let fixture = PathBuf::from(
-            "C:/Users/gagee/.gemini/antigravity/brain/d9fc823c-1e95-494f-a168-98714f88eb2a/.user_uploaded/media_1797283806663_cc6ba0bf.jpg",
+        let res = detect_file(fixture.to_str().unwrap(), 960);
+        assert!(res.ok, "OCR failed: {:?}", res.error);
+        let joined: String = res
+            .texts
+            .iter()
+            .map(|t| t.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" | ");
+        println!(
+            "Native Rust PP-OCRv4 ran in {}ms ({} boxes): {}",
+            res.elapsed_ms,
+            res.texts.len(),
+            joined
         );
-        if fixture.exists() {
-            let res = detect_file(fixture.to_str().unwrap(), 960);
-            assert!(res.ok, "OCR failed: {:?}", res.error);
-            let joined: String = res
-                .texts
-                .iter()
-                .map(|t| t.text.as_str())
-                .collect::<Vec<_>>()
-                .join(" | ");
-            println!(
-                "Native Rust PP-OCRv4 ran in {}ms ({} boxes): {}",
-                res.elapsed_ms,
-                res.texts.len(),
-                joined
-            );
-            assert!(
-                joined.to_uppercase().contains("LOW-MO"),
-                "Expected LOW-MO in OCR output: {joined}"
-            );
-            assert!(
-                joined.to_uppercase().contains("GALACTIC"),
-                "Expected GALACTIC in OCR output: {joined}"
-            );
-            for tb in &res.texts {
-                if tb.text.to_uppercase().contains("GALACTIC") || tb.text.to_uppercase().contains("LOW-MO") {
-                    println!(
-                        "  [box] '{}' norm_x={:.3}..{:.3} norm_y={:.3}..{:.3}",
-                        tb.text,
-                        tb.bbox[0][0] / (res.resized_image_width as f32),
-                        tb.bbox[2][0] / (res.resized_image_width as f32),
-                        tb.bbox[0][1] / (res.resized_image_height as f32),
-                        tb.bbox[2][1] / (res.resized_image_height as f32),
-                    );
-                }
+        assert!(
+            joined.to_uppercase().contains("LOW-MO"),
+            "Expected LOW-MO in OCR output: {joined}"
+        );
+        assert!(
+            joined.to_uppercase().contains("GALACTIC"),
+            "Expected GALACTIC in OCR output: {joined}"
+        );
+        for tb in &res.texts {
+            if tb.text.to_uppercase().contains("GALACTIC") || tb.text.to_uppercase().contains("LOW-MO") {
+                println!(
+                    "  [box] '{}' norm_x={:.3}..{:.3} norm_y={:.3}..{:.3}",
+                    tb.text,
+                    tb.bbox[0][0] / (res.resized_image_width as f32),
+                    tb.bbox[2][0] / (res.resized_image_width as f32),
+                    tb.bbox[0][1] / (res.resized_image_height as f32),
+                    tb.bbox[2][1] / (res.resized_image_height as f32),
+                );
             }
         }
     }
 
     #[test]
+    #[ignore = "requires local screenshot fixtures under ~/.gemini/antigravity/brain"]
     fn purple_tier_isolator_reads_real_scourge_cards() {
-        let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        let models_dir = manifest_dir.join("resources").join("models");
-        let _ = init_engine(&models_dir).expect("init_engine failed");
-
         let cases = [
             (
                 "RO-TOR",
@@ -566,6 +611,12 @@ mod tests {
                 (0.24f64, 0.34f64, 0.24f64, 0.06f64),
             ),
         ];
+        if !cases.iter().any(|(_, path_str, _)| PathBuf::from(path_str).exists()) {
+            return;
+        }
+        let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let models_dir = manifest_dir.join("resources").join("models");
+        let _ = init_engine(&models_dir).expect("init_engine failed");
 
         for (label, path_str, (fx, fy, fw, fh)) in cases {
             let p = PathBuf::from(path_str);

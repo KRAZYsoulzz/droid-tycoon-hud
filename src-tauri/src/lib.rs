@@ -22,11 +22,11 @@ use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_updater::UpdaterExt;
 use watcher::{capture_debug_snapshot, inspect_vision_snapshot, WatcherController};
 use window_mgr::{
-    apply_rounded_corners_for_size, close_buddy_window, hide_card_toast, init_main_window,
-    init_toast_window, mark_buddy_ready, mark_toast_ready, open_buddy_window, resize_buddy_window,
-    resize_card_toast, resize_hud, save_buddy_bounds, set_mode, set_window_capture_protection,
-    set_window_click_through, set_window_opacity, set_window_topmost, show_card_toast, HudMode,
-    WindowManagerState,
+    apply_rounded_corners_for_size, close_buddy_window, find_monitor_for_point, hide_card_toast,
+    init_main_window, init_toast_window, mark_buddy_ready, mark_toast_ready, open_buddy_window,
+    resize_buddy_window, resize_card_toast, resize_hud, save_buddy_bounds, set_mode,
+    set_window_capture_protection, set_window_click_through, set_window_opacity, set_window_topmost,
+    show_card_toast, HudMode, WindowManagerState,
 };
 
 pub struct AppState {
@@ -322,24 +322,37 @@ fn scanner_paddle_status() -> PaddleEngineStatus {
 }
 
 #[tauri::command]
-fn scanner_ocr_paddle_raw(rgba_base64: String, width: usize, height: usize) -> OcrDetectResult {
-    match base64::engine::general_purpose::STANDARD.decode(&rgba_base64) {
-        Ok(bytes) => detect_rgba(&bytes, width, height),
-        Err(e) => OcrDetectResult {
-            ok: false,
-            elapsed_ms: 0,
-            texts: vec![],
-            resized_image_width: width,
-            resized_image_height: height,
-            engine: "rust_ort_paddle".into(),
-            error: Some(format!("Invalid base64 RGBA: {e}")),
-        },
-    }
+async fn scanner_ocr_paddle_raw(
+    rgba_base64: String,
+    width: usize,
+    height: usize,
+) -> Result<OcrDetectResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        match base64::engine::general_purpose::STANDARD.decode(&rgba_base64) {
+            Ok(bytes) => detect_rgba(&bytes, width, height),
+            Err(e) => OcrDetectResult {
+                ok: false,
+                elapsed_ms: 0,
+                texts: vec![],
+                resized_image_width: width,
+                resized_image_height: height,
+                engine: "rust_ort_paddle".into(),
+                error: Some(format!("Invalid base64 RGBA: {e}")),
+            },
+        }
+    })
+    .await
+    .map_err(|e| format!("Paddle OCR worker failed: {e}"))
 }
 
 #[tauri::command]
-fn scanner_ocr_paddle_file(file_path: String, max_width: usize) -> OcrDetectResult {
-    detect_file(&file_path, max_width)
+async fn scanner_ocr_paddle_file(
+    file_path: String,
+    max_width: usize,
+) -> Result<OcrDetectResult, String> {
+    tauri::async_runtime::spawn_blocking(move || detect_file(&file_path, max_width))
+        .await
+        .map_err(|e| format!("Paddle OCR file worker failed: {e}"))
 }
 
 #[tauri::command]
@@ -542,10 +555,17 @@ async fn updater_install(app: AppHandle, app_state: State<'_, AppState>) -> Resu
     let Some((update, bytes)) = pending else {
         return Err("No downloaded update is ready to install".into());
     };
+    let was_watching = app_state.watcher.is_running();
+    let last_monitor = app_state.watcher.current_monitor_index();
     save_buddy_bounds(&app);
+    storage::flush_pending_bounds();
     app_state.watcher.stop();
     input_hooks::stop_input_hooks();
     if let Err(e) = update.install(bytes) {
+        input_hooks::start_input_hooks(app.clone());
+        if was_watching {
+            app_state.watcher.start(app.clone(), last_monitor);
+        }
         let msg = format!("Install failed: {e}");
         let _ = app.emit("updater:status", json!({ "state": "error", "message": msg }));
         return Err(msg);
@@ -663,18 +683,31 @@ pub fn run() {
                             st.last_hud_pos = Some((pos.x, pos.y));
                         }
                         drop(st);
-                        let scale = win_for_ev.scale_factor().unwrap_or(1.0);
+                        let mon = find_monitor_for_point(pos.x + 20, pos.y + 20);
+                        let scale = mon.scale_factor.max(0.5);
                         let dip_x = (pos.x as f64 / scale).round() as i32;
                         let dip_y = (pos.y as f64 / scale).round() as i32;
                         match mode {
                             HudMode::Hud | HudMode::Mini => {
-                                storage::patch_bounds_debounced(json!({ "x": dip_x, "y": dip_y }));
+                                storage::patch_bounds_debounced(json!({
+                                    "x": dip_x, "y": dip_y,
+                                    "physX": pos.x, "physY": pos.y,
+                                    "monitorId": mon.id, "monitorIndex": mon.index,
+                                }));
                             }
                             HudMode::Bar => {
-                                storage::patch_bounds_debounced(json!({ "barX": dip_x, "barY": dip_y }));
+                                storage::patch_bounds_debounced(json!({
+                                    "barX": dip_x, "barY": dip_y,
+                                    "barPhysX": pos.x, "barPhysY": pos.y,
+                                    "barMonitorId": mon.id, "barMonitorIndex": mon.index,
+                                }));
                             }
                             HudMode::Deck => {
-                                storage::patch_bounds_debounced(json!({ "deckX": dip_x, "deckY": dip_y }));
+                                storage::patch_bounds_debounced(json!({
+                                    "deckX": dip_x, "deckY": dip_y,
+                                    "deckPhysX": pos.x, "deckPhysY": pos.y,
+                                    "deckMonitorId": mon.id, "deckMonitorIndex": mon.index,
+                                }));
                             }
                         }
                     }

@@ -31,11 +31,22 @@ This is a passion project and work in progress, so there may be occasional bugs.
 
 ---
 
-## Development
+## Development (Tauri v2 + Rust)
 ```bash
 npm install
 npm test
 npm run build
-npm run electron
+npm run tauri:dev
 ```
-Pushing to `main` automatically bumps the patch version and builds + publishes a new signed-metadata Windows release (`latest.yml` + `Setup.exe`) via GitHub Actions for automatic in-app updates.
+Run Rust unit tests in `src-tauri`:
+```bash
+cd src-tauri && cargo test
+```
+Pushing to `main` automatically bumps the patch version and builds + publishes a new signed Windows NSIS release (`latest.json` + `Setup.exe`) via GitHub Actions for automatic in-app updates.
+
+### Optional: Custom Friend Sync Supabase Project
+Friend Sync is opt-in (disabled by default on fresh installs). To point builds at a dedicated Supabase project instead of the default fallback in `src/lib/friendSync.ts`, set:
+- `VITE_FRIEND_SYNC_SUPABASE_URL`
+- `VITE_FRIEND_SYNC_SUPABASE_ANON_KEY`
+
+Also update the `connect-src` allowlist in `src-tauri/tauri.conf.json` to match your Supabase HTTPS/WSS domain.

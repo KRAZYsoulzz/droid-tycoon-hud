@@ -77,6 +77,7 @@ export interface LastScanInfo {
 export function App() {
   const {
     state,
+    hydratedFromElectron,
     setCycleId,
     setCurrentRebirth,
     addDroid,
@@ -232,6 +233,15 @@ export function App() {
     return () => {
       window.removeEventListener('beforeunload', stopWatcher);
       window.removeEventListener('pagehide', stopWatcher);
+    };
+  }, []);
+
+  // Clear pending upgrade verification timer on unmount
+  useEffect(() => {
+    return () => {
+      if (pendingUpgradeRef.current?.fallbackTimerId) {
+        window.clearTimeout(pendingUpgradeRef.current.fallbackTimerId);
+      }
     };
   }, []);
 
@@ -1055,8 +1065,9 @@ export function App() {
         });
       }
 
-      // Commit or cancel a pending Upgrade when the modal closes (if not already waiting on chip verification)
-      if (pendingUpgradeRef.current && !pendingUpgradeRef.current.closedAt && parsed.modal?.kind !== 'upgrade_modal') {
+      // Commit or cancel a pending Upgrade when the modal closes (also cancel an armed chip-verification
+      // timer if the player cancelled back to the unupgraded Droid Card).
+      if (pendingUpgradeRef.current && parsed.modal?.kind !== 'upgrade_modal') {
         const pending = pendingUpgradeRef.current;
         const returnedToUnupgradedCard =
           parsed.modal?.kind === 'droid_card' &&
@@ -1066,7 +1077,7 @@ export function App() {
         if (returnedToUnupgradedCard) {
           if (pending.fallbackTimerId) window.clearTimeout(pending.fallbackTimerId);
           pendingUpgradeRef.current = null;
-        } else {
+        } else if (!pending.closedAt) {
           const canVerifyChips =
             pending.preChips != null &&
             pending.chipCost != null &&
@@ -2042,13 +2053,21 @@ export function App() {
     }).catch(() => {});
 
     let paddleTimer: number | null = null;
+    let disposed = false;
+    let paddleAttempts = 0;
+    const MAX_PADDLE_ATTEMPTS = 60;
     const pollPaddle = () => {
       bridge.getPaddleStatus?.().then((st) => {
-        if (!st) return;
+        if (disposed || !st) return;
         setPaddleStatus(st);
-        if (st.loading && !st.ready && !st.error) {
-          paddleTimer = window.setTimeout(pollPaddle, 1200);
+        if (!st.ready && !st.error && paddleAttempts < MAX_PADDLE_ATTEMPTS) {
+          paddleAttempts += 1;
+          paddleTimer = window.setTimeout(pollPaddle, 1000);
         }
+      }).catch(() => {
+        if (disposed || paddleAttempts >= MAX_PADDLE_ATTEMPTS) return;
+        paddleAttempts += 1;
+        paddleTimer = window.setTimeout(pollPaddle, 1000);
       });
     };
     pollPaddle();
@@ -2060,6 +2079,7 @@ export function App() {
     const offUpd = bridge.onUpdaterStatus?.((ev) => setUpdateStatus(ev));
 
     return () => {
+      disposed = true;
       if (paddleTimer) window.clearTimeout(paddleTimer);
       offClick?.();
       offScan?.();
@@ -2426,6 +2446,7 @@ export function App() {
 
   // Debounced live publish of my own progress snapshot when Live Share is enabled
   useEffect(() => {
+    if (!hydratedFromElectron) return;
     if (!state.friendSync.enabled) {
       setFriendSyncStatus('idle');
       return;
@@ -2444,9 +2465,12 @@ export function App() {
     });
     if (dedupeKey === lastFriendPushRef.current) return;
 
+    let cancelled = false;
     const timer = window.setTimeout(() => {
+      if (cancelled) return;
       setFriendSyncStatus('syncing');
       void pushMyFriendSnapshot(state.friendSync.writeSecret, snapshot).then((res) => {
+        if (cancelled) return;
         if (res.ok) {
           lastFriendPushRef.current = dedupeKey;
           setFriendSyncStatus('synced');
@@ -2458,8 +2482,12 @@ export function App() {
       });
     }, 900);
 
-    return () => window.clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, [
+    hydratedFromElectron,
     state.friendSync.enabled,
     state.friendSync.shareCode,
     state.friendSync.writeSecret,
@@ -2567,6 +2595,7 @@ export function App() {
       >
         <CommandDeck
           state={state}
+          appVersion={appVersion}
           verdicts={verdicts}
           activeTab={deckTab}
           isScanning={isScanning}
