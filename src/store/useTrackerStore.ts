@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { VARIANT_RANK, getNextVariant } from '../data';
+import { GAME_DATA, VARIANT_RANK, getNextVariant } from '../data';
 import { DEFAULT_ADVISOR_OPTIONS } from '../lib/sellAdvisor';
 import {
   generateShareCode,
@@ -127,7 +127,7 @@ export function createInitialState(isElectronOverride?: boolean): TrackerState {
     autoSyncRebirthScreen: true,
     visitingMode: false,
     selectedMonitor: -1,
-    scannerPresetVersion: 9,
+    scannerPresetVersion: 10,
     geminiDecisionEnabled: false,
     hideFromCapture: false,
     floatingCardToast: true,
@@ -205,9 +205,21 @@ export function useTrackerStore() {
         const parsed = stripLegacyDemoSeedOnDesktop(rawParsed, isElectronEnv);
         const needsPresetMigrate = (rawParsed.scannerPresetVersion ?? 1) < 8;
         const needsScourgeMigrate = (rawParsed.scannerPresetVersion ?? 1) < 9;
+        const needsCompanionMigrate = (rawParsed.scannerPresetVersion ?? 1) < 10;
+        const baseInventory = parsed.inventory ?? initial.inventory;
+        const migratedInventory = needsCompanionMigrate
+          ? baseInventory.map((item) =>
+              item.location === 'companion' &&
+              item.source === 'ocr-card' &&
+              GAME_DATA.droids[item.droidId]?.rarity !== 'ICONIC'
+                ? { ...item, location: 'work' as const }
+                : item
+            )
+          : baseInventory;
         return {
           ...initial,
           ...parsed,
+          inventory: migratedInventory,
           advisorOptions: {
             ...DEFAULT_ADVISOR_OPTIONS,
             ...(parsed.advisorOptions ?? {}),
@@ -231,7 +243,7 @@ export function useTrackerStore() {
               ? -1
               : (parsed.selectedMonitor ?? initial.selectedMonitor),
           visitingMode: false,
-          scannerPresetVersion: 9,
+          scannerPresetVersion: 10,
         };
       }
     } catch {
@@ -257,15 +269,28 @@ export function useTrackerStore() {
         const parsed = stripLegacyDemoSeedOnDesktop(rawParsed, true);
         const needsPresetMigrate = (rawParsed.scannerPresetVersion ?? 1) < 8;
         const needsScourgeMigrate = (rawParsed.scannerPresetVersion ?? 1) < 9;
-        setState((prev) => ({
-          ...prev,
-          ...parsed,
-          advisorOptions: {
-            ...DEFAULT_ADVISOR_OPTIONS,
-            ...prev.advisorOptions,
-            ...(parsed.advisorOptions ?? {}),
-            ...(needsScourgeMigrate ? { protectScourge: false } : {}),
-          },
+        const needsCompanionMigrate = (rawParsed.scannerPresetVersion ?? 1) < 10;
+        setState((prev) => {
+          const baseInv = parsed.inventory ?? prev.inventory;
+          const migratedInv = needsCompanionMigrate
+            ? baseInv.map((item) =>
+                item.location === 'companion' &&
+                item.source === 'ocr-card' &&
+                GAME_DATA.droids[item.droidId]?.rarity !== 'ICONIC'
+                  ? { ...item, location: 'work' as const }
+                  : item
+              )
+            : baseInv;
+          return {
+            ...prev,
+            ...parsed,
+            inventory: migratedInv,
+            advisorOptions: {
+              ...DEFAULT_ADVISOR_OPTIONS,
+              ...prev.advisorOptions,
+              ...(parsed.advisorOptions ?? {}),
+              ...(needsScourgeMigrate ? { protectScourge: false } : {}),
+            },
           superRebirth: { ...prev.superRebirth, ...(parsed.superRebirth ?? {}) },
           friendSync: hydrateFriendSyncConfig(parsed.friendSync, prev.friendSync),
           autoScanEnabled: needsPresetMigrate ? true : (parsed.autoScanEnabled ?? prev.autoScanEnabled),
@@ -284,8 +309,9 @@ export function useTrackerStore() {
               ? -1
               : (parsed.selectedMonitor ?? prev.selectedMonitor),
           visitingMode: false,
-          scannerPresetVersion: 9,
-        }));
+          scannerPresetVersion: 10,
+        };
+        });
       }
       setHydratedFromElectron(true);
     });

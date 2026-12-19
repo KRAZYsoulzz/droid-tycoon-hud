@@ -1246,8 +1246,10 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
       const workFrac = parseSlotFraction([...cardActions, ...cardMeta], 'WORK');
       const loungeFrac = parseSlotFraction([...cardActions, ...cardMeta], 'LOUNGE');
       const detectedLocation: DroidLocation =
-        (/\bUNEQUIP\b/.test(actionsUpper) || /\bSW[A4]P\b/.test(actionsUpper)) &&
-        !/\b(?:WORK|WAORK|WOAK|W0RK|FUSION|FUSHON|LOUNGE|LOLINGE)\b/.test(cardTextUpper)
+        /\bUNEQU[I1]P\b/.test(actionsUpper) &&
+        !/\b(?:WORK|WAORK|WOAK|W0RK|WORS|WORSC|FUSION|FUSHON|FUS1ON|LOUNGE|LOLINGE|LOUNOE)\b/.test(
+          cardTextUpper
+        )
           ? 'companion'
           : 'work';
 

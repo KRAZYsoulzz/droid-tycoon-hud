@@ -443,7 +443,21 @@ describe('ocrParser', () => {
     if (perkWithBase.modal?.kind === 'droid_card') {
       expect(perkWithBase.modal.droidId).toBe('IG');
       expect(perkWithBase.modal.variant).toBe('GALACTIC');
-      expect(perkWithBase.modal.detectedLocation).toBe('companion');
+      // SWAP alone must NOT mark normal droids as companions (every base droid has SWAP 2/2)
+      expect(perkWithBase.modal.detectedLocation).toBe('work');
+    }
+
+    const equippedCompanion = parseScannerFrame({
+      ok: true,
+      screenKind: 'droid_card',
+      rois: {
+        droid_card_name: ['BB-8'],
+        droid_card_meta: ['DEFAULT ICONIC'],
+        droid_card_actions: ['UNEQUIP', 'CLOSE'],
+      },
+    });
+    if (equippedCompanion.modal?.kind === 'droid_card') {
+      expect(equippedCompanion.modal.detectedLocation).toBe('companion');
     }
 
     // Comma-formatted chip counts in SELL button still parse cleanly
