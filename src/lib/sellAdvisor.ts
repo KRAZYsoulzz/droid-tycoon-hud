@@ -958,3 +958,48 @@ export function getDroidNeedTimeline(
 
   return { nextNeed, maxNeed, fusionNeed, coveredNeed };
 }
+
+export interface NewlySellableDroid {
+  uid: string;
+  droidId: string;
+  variant: VariantId;
+  estimatedCredits: number;
+  estimatedChips: number;
+}
+
+/**
+ * Returns every owned droid that flipped from kept/upgrade/fusion to SAFE_TO_SELL
+ * when advancing forward from `prevRebirth` to `nextRebirth` on `cycleId`.
+ */
+export function getNewlySafeToSellAfterRebirth(params: {
+  inventory: OwnedDroid[];
+  cycleId: CycleId;
+  prevRebirth: number;
+  nextRebirth: number;
+  options: AdvisorOptions;
+}): NewlySellableDroid[] {
+  const { inventory, cycleId, prevRebirth, nextRebirth, options } = params;
+  if (nextRebirth <= prevRebirth || inventory.length === 0) return [];
+
+  const before = evaluateInventory(inventory, cycleId, prevRebirth, options);
+  const after = evaluateInventory(inventory, cycleId, nextRebirth, options);
+
+  const unlocked: NewlySellableDroid[] = [];
+  for (const item of inventory) {
+    const prevKind = before[item.uid]?.kind;
+    const nextVerdict = after[item.uid];
+    if (prevKind && prevKind !== 'SAFE_TO_SELL' && nextVerdict?.kind === 'SAFE_TO_SELL') {
+      unlocked.push({
+        uid: item.uid,
+        droidId: item.droidId,
+        variant: item.variant,
+        estimatedCredits: nextVerdict.estimatedCredits,
+        estimatedChips: nextVerdict.estimatedChips,
+      });
+    }
+  }
+
+  return unlocked.sort(
+    (a, b) => b.estimatedCredits - a.estimatedCredits || a.droidId.localeCompare(b.droidId)
+  );
+}

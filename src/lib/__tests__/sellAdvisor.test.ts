@@ -5,6 +5,7 @@ import {
   evaluateInventory,
   evaluateScannedCardVerdict,
   getDroidNeedTimeline,
+  getNewlySafeToSellAfterRebirth,
   getNextRebirthProgress,
   getUpcomingNeeds,
 } from '../sellAdvisor';
@@ -416,5 +417,41 @@ describe('sellAdvisor', () => {
       protectScourge: true,
     });
     expect(protectedVerdicts['sc1'].kind).toBe('PROTECTED');
+  });
+
+  it('lists newly SAFE_TO_SELL droids right after advancing forward a rebirth', () => {
+    const cycle = GAME_DATA.cycles[0];
+    const step = cycle.steps.find((s) => s.to === 20)!;
+    // Find a req droid in RB 20 that is NOT needed again in RB 21..50 (nor as a fusion ingredient)
+    const laterSteps = cycle.steps.filter((s) => s.to > 20);
+    const candidate = step.reqs.find(
+      (r) =>
+        GAME_DATA.droids[r.droid]?.rarity !== 'ICONIC' &&
+        !laterSteps.some((s) => s.reqs.some((lr) => lr.droid === r.droid)) &&
+        !Object.entries(GAME_DATA.fusionRecipes).some(
+          ([target, ings]) =>
+            laterSteps.some((s) => s.reqs.some((lr) => lr.droid === target)) && ings.includes(r.droid)
+        )
+    );
+    if (!candidate) return;
+    const inv = [mkDroid('just-done', candidate.droid, candidate.tier)];
+    const unlocked = getNewlySafeToSellAfterRebirth({
+      inventory: inv,
+      cycleId: cycle.id,
+      prevRebirth: 19,
+      nextRebirth: 20,
+      options: DEFAULT_ADVISOR_OPTIONS,
+    });
+    expect(unlocked.map((u) => u.uid)).toEqual(['just-done']);
+    // Rewinding or staying flat returns nothing
+    expect(
+      getNewlySafeToSellAfterRebirth({
+        inventory: inv,
+        cycleId: cycle.id,
+        prevRebirth: 20,
+        nextRebirth: 19,
+        options: DEFAULT_ADVISOR_OPTIONS,
+      })
+    ).toEqual([]);
   });
 });

@@ -4,6 +4,7 @@ import { CompactHud } from './components/CompactHud';
 import { MiniHud } from './components/MiniHud';
 import { TopBarHud } from './components/TopBarHud';
 import { FeedbackModal } from './components/FeedbackModal';
+import { RebirthSellModal, type RebirthSellNotice } from './components/RebirthSellModal';
 import { TipCreatorModal } from './components/TipCreatorModal';
 import { TutorialModal } from './components/TutorialModal';
 import { GAME_DATA, VARIANT_RANK, VARIANT_STYLES, getNextVariant, getPreviousVariant, parseCompactNumber } from './data';
@@ -13,6 +14,7 @@ import {
   evaluateScannedCardVerdict,
   getDroidNeedTimeline,
   getFusionCoveredBaseIds,
+  getNewlySafeToSellAfterRebirth,
   getNextRebirthProgress,
   getUpcomingNeeds,
   isIconicDroidId,
@@ -149,6 +151,12 @@ export function App() {
   const [showTipModal, setShowTipModal] = useState(false);
   const [buddyWindowOpen, setBuddyWindowOpen] = useState(false);
   const [showFeedbackModal, setShowFeedbackModal] = useState(false);
+  const [rebirthSellNotice, setRebirthSellNotice] = useState<RebirthSellNotice | null>(null);
+  const prevRbTrackerRef = useRef<{ cycleId: CycleId; rb: number; ready: boolean }>({
+    cycleId: state.cycleId,
+    rb: state.currentRebirth,
+    ready: false,
+  });
   const [showTutorialModal, setShowTutorialModal] = useState(() => {
     try {
       return localStorage.getItem('droid_hud_tutorial_seen_v1') !== '1';
@@ -2306,6 +2314,46 @@ export function App() {
     [state.inventory, state.cycleId, state.currentRebirth]
   );
 
+  // Detect forward rebirths (manual OR auto-synced) and pop up newly Safe-to-Sell droids!
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      prevRbTrackerRef.current.ready = true;
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  useEffect(() => {
+    const prev = prevRbTrackerRef.current;
+    const nextRb = state.currentRebirth;
+    const sameCycle = prev.cycleId === state.cycleId;
+    const diff = nextRb - prev.rb;
+    prevRbTrackerRef.current = { cycleId: state.cycleId, rb: nextRb, ready: prev.ready };
+
+    if (!prev.ready || !sameCycle || diff < 1 || diff > 5) return;
+
+    const unlocked = getNewlySafeToSellAfterRebirth({
+      inventory: state.inventory,
+      cycleId: state.cycleId,
+      prevRebirth: prev.rb,
+      nextRebirth: nextRb,
+      options: state.advisorOptions,
+    });
+    if (unlocked.length === 0) return;
+
+    setRebirthSellNotice({ prevRb: prev.rb, nextRb, items: unlocked });
+    if (isElectron) {
+      setFlashToast({
+        id: Date.now(),
+        kind: 'rebirth_ready',
+        title: `RB ${nextRb}: ${unlocked.length} Safe to Sell`,
+        subtitle: unlocked
+          .slice(0, 3)
+          .map((i) => i.droidId)
+          .join(', '),
+      });
+    }
+  }, [isElectron, state.advisorOptions, state.currentRebirth, state.cycleId, state.inventory]);
+
   useEffect(() => {
     if (!isElectron || !nextRbProgress.step) return;
     const requiredCredits = parseCompactNumber(nextRbProgress.step.credits);
@@ -2716,6 +2764,13 @@ export function App() {
             onExportLogs={handleExportBugReport}
           />
         )}
+        {rebirthSellNotice && (
+          <RebirthSellModal
+            notice={rebirthSellNotice}
+            onSellAll={handleSellAllSafe}
+            onDismiss={() => setRebirthSellNotice(null)}
+          />
+        )}
       </div>
     );
   }
@@ -2836,6 +2891,13 @@ export function App() {
           appVersion={appVersion}
           onClose={() => setShowFeedbackModal(false)}
           onExportLogs={handleExportBugReport}
+        />
+      )}
+      {rebirthSellNotice && (
+        <RebirthSellModal
+          notice={rebirthSellNotice}
+          onSellAll={handleSellAllSafe}
+          onDismiss={() => setRebirthSellNotice(null)}
         />
       )}
       </div>
