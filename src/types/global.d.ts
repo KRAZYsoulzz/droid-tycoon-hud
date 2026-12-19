@@ -83,6 +83,7 @@ export interface RebirthActivatedEvent {
   push: true;
   event: 'rebirth_activated';
   source?: 'center' | 'radar';
+  rank?: number | null;
   ts: number;
 }
 

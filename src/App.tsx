@@ -1456,20 +1456,31 @@ export function App() {
       }
 
       if (ev.event === 'rebirth_activated') {
-        if (Date.now() - lastRbAdvanceAtRef.current < 8_000) {
+        const hasExactRank =
+          typeof ev.rank === 'number' && Number.isFinite(ev.rank) && ev.rank >= 1 && ev.rank <= 50;
+        const targetRb = hasExactRank
+          ? Math.round(ev.rank as number)
+          : Math.min(50, state.currentRebirth + 1);
+        if (!hasExactRank && Date.now() - lastRbAdvanceAtRef.current < 8_000) {
           recordDiag('info', 'parser', 'Ignoring REBIRTH ACTIVATED banner (RB already advanced recently)');
           return;
         }
-        const nextRb = Math.min(50, state.currentRebirth + 1);
-        recordDiag('info', 'parser', `REBIRTH ACTIVATED banner -> RB ${state.currentRebirth} -> ${nextRb}`, {
-          source: ev.source,
-        });
-        if (nextRb > state.currentRebirth) {
+        recordDiag(
+          'info',
+          'parser',
+          hasExactRank
+            ? `REBIRTH Rank ${targetRb} screen -> RB ${state.currentRebirth} -> ${targetRb}`
+            : `REBIRTH ACTIVATED banner -> RB ${state.currentRebirth} -> ${targetRb}`,
+          { source: ev.source }
+        );
+        if (targetRb !== state.currentRebirth) {
           lastRbAdvanceAtRef.current = Date.now();
-          setCurrentRebirth(nextRb);
+          setCurrentRebirth(targetRb);
           pushDetection({
             type: 'rebirth_modal',
-            summary: `Rebirth Activated! RB ${state.currentRebirth} → RB ${nextRb}`,
+            summary: hasExactRank
+              ? `Rebirth Rank ${targetRb} Complete! RB ${state.currentRebirth} → RB ${targetRb}`
+              : `Rebirth Activated! RB ${state.currentRebirth} → RB ${targetRb}`,
           });
         }
         return;

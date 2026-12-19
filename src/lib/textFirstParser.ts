@@ -311,10 +311,12 @@ export function parseTextFirstFrame(
       /YOUR\s+CREDITS\s+WILL/.test(fullUpper)) &&
     nonCloseControls.length < 2
   ) {
+    const isCompleteScreen = /\bLET['’]?[S5]\s*G[O0]\b/.test(fullUpper);
+    const maxRankCy = isCompleteScreen ? 0.55 : 0.35;
     const rois: Record<string, string[]> = {
       rebirth_header: allClean.filter((s) => /REBIRTH/i.test(s)),
       rebirth_rank: lines
-        .filter((l) => l.cy < 0.35 && /\bRANK\s*[A-Z0-9]{1,3}\b/i.test(l.cleanText))
+        .filter((l) => l.cy < maxRankCy && /\bRANK\s*[A-Z0-9]{1,3}\b/i.test(l.cleanText))
         .map((l) => l.cleanText),
       rebirth_path: lines
         .filter((l) => l.cy < 0.35 && /\bP[A4]TH\s*[1-6ILT]\b/i.test(l.cleanText))

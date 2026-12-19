@@ -374,9 +374,49 @@ fn extract_center_boxes(
 
 static LAST_REBIRTH_ACTIVATED_MS: AtomicU64 = AtomicU64::new(0);
 
-/// Detects Fortnite's unmistakable centered green "REBIRTH ACTIVATED" banner
-/// (even when glued to trailing world text like "REBIRTHACTIVATED CRAFTING")
-/// and emits a debounced (10s) `rebirth_activated` scanner event.
+fn parse_rank_number(joined: &str) -> Option<u32> {
+    let bytes = joined.as_bytes();
+    let needle = b"RANK";
+    let mut i = 0usize;
+    while i + needle.len() <= bytes.len() {
+        if &bytes[i..i + needle.len()] == needle {
+            let mut j = i + needle.len();
+            while j < bytes.len() && !bytes[j].is_ascii_alphanumeric() {
+                j += 1;
+            }
+            let start = j;
+            while j < bytes.len() && j < start + 2 && bytes[j].is_ascii_alphanumeric() {
+                j += 1;
+            }
+            if j > start {
+                let raw = std::str::from_utf8(&bytes[start..j]).ok()?;
+                let normalized: String = raw
+                    .chars()
+                    .map(|c| match c {
+                        'O' | 'Q' => '0',
+                        'I' | 'L' => '1',
+                        'Z' => '2',
+                        'S' => '5',
+                        'B' => '8',
+                        _ => c,
+                    })
+                    .collect();
+                if let Ok(n) = normalized.parse::<u32>() {
+                    if (1..=50).contains(&n) {
+                        return Some(n);
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Detects either:
+/// 1. The centered green "REBIRTH ACTIVATED" banner (RB 1–10; bumps RB +1), OR
+/// 2. The full "REBIRTH / Rank X / LET'S GO!" completion screen (RB 11–50; exact Rank X).
+/// Emits a debounced (10s) `rebirth_activated` scanner event.
 fn maybe_emit_rebirth_activated(app: &AppHandle, texts: &[OcrTextBox], source: &'static str) {
     let joined: String = texts
         .iter()
@@ -390,11 +430,22 @@ fn maybe_emit_rebirth_activated(app: &AppHandle, texts: &[OcrTextBox], source: &
         .collect::<Vec<_>>()
         .join(" ");
     let compact: String = joined.chars().filter(|c| !c.is_whitespace()).collect();
-    let hit = compact.contains("REBIRTHACTIVATED")
+    let is_banner = compact.contains("REBIRTHACTIVATED")
         || compact.contains("REB1RTHACTIVATED")
         || compact.contains("REBIRTHACT1VATED")
         || (joined.contains("REBIRTH") && joined.contains("ACTIVATED"));
-    if !hit {
+
+    let has_lets_go = compact.contains("LETSGO") || compact.contains("LET5GO");
+    let has_reward_cards = compact.contains("MULTIPLIER")
+        && (compact.contains("CRITCHANCE") || compact.contains("NOVACRYSTAL"));
+    let parsed_rank = if (has_lets_go || has_reward_cards) && joined.contains("REBIRTH") {
+        parse_rank_number(&joined)
+    } else {
+        None
+    };
+    let is_complete_screen = parsed_rank.is_some();
+
+    if !is_banner && !is_complete_screen {
         return;
     }
 
@@ -413,7 +464,13 @@ fn maybe_emit_rebirth_activated(app: &AppHandle, texts: &[OcrTextBox], source: &
     crate::storage::append_diag_log(
         "info",
         "rebirth",
-        &format!("Detected REBIRTH ACTIVATED banner via {source}"),
+        &format!(
+            "Detected {} via {source}",
+            match parsed_rank {
+                Some(r) => format!("REBIRTH Rank {r} completion screen"),
+                None => "REBIRTH ACTIVATED banner".to_string(),
+            }
+        ),
         None,
     );
     let _ = app.emit(
@@ -422,6 +479,7 @@ fn maybe_emit_rebirth_activated(app: &AppHandle, texts: &[OcrTextBox], source: &
             "push": true,
             "event": "rebirth_activated",
             "source": source,
+            "rank": parsed_rank,
             "ts": now,
         }),
     );
