@@ -311,7 +311,7 @@ export function parseTextFirstFrame(
       /YOUR\s+CREDITS\s+WILL/.test(fullUpper)) &&
     nonCloseControls.length < 2
   ) {
-    const isCompleteScreen = /\bLET['’]?[S5]\s*G[O0]\b/.test(fullUpper);
+    const isCompleteScreen = /\bLET['’]?[S5]\s*G[O0]\b/.test(fullUpper) || /\bCR[I1]T\s*CHANCE\b/.test(fullUpper);
     const maxRankCy = isCompleteScreen ? 0.55 : 0.35;
     const rois: Record<string, string[]> = {
       rebirth_header: allClean.filter((s) => /REBIRTH/i.test(s)),

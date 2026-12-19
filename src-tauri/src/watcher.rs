@@ -430,15 +430,33 @@ fn maybe_emit_rebirth_activated(app: &AppHandle, texts: &[OcrTextBox], source: &
         .collect::<Vec<_>>()
         .join(" ");
     let compact: String = joined.chars().filter(|c| !c.is_whitespace()).collect();
+    let has_rebirth = compact.contains("REBIRTH")
+        || compact.contains("REB1RTH")
+        || compact.contains("RE8IRTH")
+        || compact.contains("REBIRT");
+    if !has_rebirth {
+        return;
+    }
+
     let is_banner = compact.contains("REBIRTHACTIVATED")
         || compact.contains("REB1RTHACTIVATED")
         || compact.contains("REBIRTHACT1VATED")
-        || (joined.contains("REBIRTH") && joined.contains("ACTIVATED"));
+        || (has_rebirth && joined.contains("ACTIVATED"));
 
-    let has_lets_go = compact.contains("LETSGO") || compact.contains("LET5GO");
-    let has_reward_cards = compact.contains("MULTIPLIER")
-        && (compact.contains("CRITCHANCE") || compact.contains("NOVACRYSTAL"));
-    let parsed_rank = if (has_lets_go || has_reward_cards) && joined.contains("REBIRTH") {
+    let has_lets_go = compact.contains("LETSGO")
+        || compact.contains("LET5GO")
+        || compact.contains("LETSG0")
+        || compact.contains("LET5G0");
+    let is_pre_rebirth_modal = compact.contains("YOURCREDITS")
+        || compact.contains("WILLRESET")
+        || compact.contains("WLLLRESET")
+        || compact.contains("SLOT");
+    let has_reward_cards = !is_pre_rebirth_modal
+        && (compact.contains("MULTIPLIER") || compact.contains("CREDITS"))
+        && (compact.contains("CRITCHANCE")
+            || compact.contains("CRIT")
+            || compact.contains("NOVACRYST"));
+    let parsed_rank = if has_lets_go || has_reward_cards {
         parse_rank_number(&joined)
     } else {
         None
@@ -446,6 +464,14 @@ fn maybe_emit_rebirth_activated(app: &AppHandle, texts: &[OcrTextBox], source: &
     let is_complete_screen = parsed_rank.is_some();
 
     if !is_banner && !is_complete_screen {
+        if has_lets_go || has_reward_cards {
+            crate::storage::append_diag_log(
+                "info",
+                "rebirth",
+                "Saw REBIRTH completion cues without Rank number",
+                Some(&json!({ "text": joined.chars().take(180).collect::<String>() })),
+            );
+        }
         return;
     }
 
