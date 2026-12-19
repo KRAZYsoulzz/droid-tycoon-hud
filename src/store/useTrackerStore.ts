@@ -50,6 +50,7 @@ export interface TrackerState {
   geminiDecisionEnabled: boolean;
   hideFromCapture?: boolean;
   floatingCardToast?: boolean;
+  radarEnabled?: boolean;
   hudLayout?: HudLayoutCalibration | null;
   friendSync: FriendSyncConfig;
 }
@@ -127,10 +128,11 @@ export function createInitialState(isElectronOverride?: boolean): TrackerState {
     autoSyncRebirthScreen: true,
     visitingMode: false,
     selectedMonitor: -1,
-    scannerPresetVersion: 8,
+    scannerPresetVersion: 9,
     geminiDecisionEnabled: false,
     hideFromCapture: false,
     floatingCardToast: true,
+    radarEnabled: false,
     friendSync: {
       enabled: false,
       shareCode: generateShareCode(),
@@ -669,6 +671,7 @@ export function useTrackerStore() {
           | 'geminiDecisionEnabled'
           | 'hideFromCapture'
           | 'floatingCardToast'
+          | 'radarEnabled'
           | 'hudLayout'
         >
       >

@@ -1,6 +1,7 @@
 pub mod capture;
 pub mod input_hooks;
 pub mod ocr;
+pub mod radar;
 pub mod storage;
 pub mod watcher;
 pub mod window_mgr;
@@ -23,10 +24,10 @@ use tauri_plugin_updater::UpdaterExt;
 use watcher::{capture_debug_snapshot, inspect_vision_snapshot, WatcherController};
 use window_mgr::{
     apply_rounded_corners_for_size, close_buddy_window, find_monitor_for_point, hide_card_toast,
-    init_main_window, init_toast_window, mark_buddy_ready, mark_toast_ready, open_buddy_window,
-    resize_buddy_window, resize_card_toast, resize_hud, save_buddy_bounds, set_mode,
-    set_window_capture_protection, set_window_click_through, set_window_opacity, set_window_topmost,
-    show_card_toast, HudMode, WindowManagerState,
+    hide_radar_window, init_main_window, init_toast_window, mark_buddy_ready, mark_toast_ready,
+    open_buddy_window, resize_buddy_window, resize_card_toast, resize_hud, save_buddy_bounds,
+    set_mode, set_window_capture_protection, set_window_click_through, set_window_opacity,
+    set_window_topmost, show_card_toast, show_radar_window, HudMode, WindowManagerState,
 };
 
 pub struct AppState {
@@ -287,6 +288,29 @@ fn scanner_trigger_hud_refresh(app_state: State<'_, AppState>) -> Value {
 fn scanner_mark_card_resolved(app_state: State<'_, AppState>, frame_hash: String) -> Value {
     app_state.watcher.mark_card_resolved(frame_hash);
     json!({ "ok": true })
+}
+
+#[tauri::command]
+async fn radar_set_enabled(
+    app: AppHandle,
+    app_state: State<'_, AppState>,
+    enabled: bool,
+    monitor_index: i32,
+) -> Result<Value, String> {
+    app_state.watcher.set_radar_enabled(enabled, monitor_index);
+    if enabled {
+        show_radar_window(&app, monitor_index);
+    } else {
+        hide_radar_window(&app);
+    }
+    Ok(json!({ "ok": true, "enabled": enabled }))
+}
+
+#[tauri::command]
+fn radar_set_targets(app_state: State<'_, AppState>, targets: Vec<radar::RadarTarget>) -> Value {
+    let count = targets.len();
+    app_state.watcher.set_radar_targets(targets);
+    json!({ "ok": true, "count": count })
 }
 
 #[tauri::command]
@@ -819,6 +843,8 @@ pub fn run() {
             scanner_set_fps,
             scanner_trigger_hud_refresh,
             scanner_mark_card_resolved,
+            radar_set_enabled,
+            radar_set_targets,
             scanner_capture_snapshot,
             scanner_inspect_vision,
             scanner_start_input_hooks,

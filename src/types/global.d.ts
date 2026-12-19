@@ -290,6 +290,31 @@ export interface DroidHudBridge {
   markBuddyReady?: () => Promise<BuddyWindowPayload | null>;
   onBuddyData?: (cb: (payload: BuddyWindowPayload) => void) => () => void;
   onBuddyWindowClosed?: (cb: () => void) => () => void;
+  setRadarEnabled?: (enabled: boolean, monitorIndex?: number) => Promise<{ ok: boolean; enabled?: boolean }>;
+  setRadarTargets?: (targets: RadarTarget[]) => Promise<{ ok: boolean; count?: number }>;
+  onRadarPins?: (cb: (pins: RadarPin[]) => void) => () => void;
+}
+
+export interface RadarTarget {
+  droidId: string;
+  label: string;
+  subtitle: string;
+  isShortcut?: boolean;
+  firstRb?: number;
+  aliases?: string[];
+}
+
+export interface RadarPin {
+  id: number;
+  droidId: string;
+  label: string;
+  subtitle: string;
+  isShortcut?: boolean;
+  firstRb?: number;
+  nx: number;
+  ny: number;
+  nw: number;
+  nh: number;
 }
 
 export interface BuddyWindowPayload {

@@ -1058,6 +1058,54 @@ pub fn mark_buddy_ready(app: &AppHandle, state: &Mutex<WindowManagerState>) -> O
     payload
 }
 
+pub fn show_radar_window(app: &AppHandle, monitor_index: i32) -> bool {
+    let mon = resolve_monitor(monitor_index);
+    let win = if let Some(existing) = app.get_webview_window("radar") {
+        existing
+    } else {
+        let Ok(built) = WebviewWindowBuilder::new(
+            app,
+            "radar",
+            WebviewUrl::App("index.html?window=radar".into()),
+        )
+        .title("")
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .resizable(false)
+        .maximizable(false)
+        .minimizable(false)
+        .skip_taskbar(true)
+        .shadow(false)
+        .focused(false)
+        .visible(false)
+        .background_color(Color(0, 0, 0, 0))
+        .inner_size(mon.width as f64, mon.height as f64)
+        .build() else {
+            return false;
+        };
+        built
+    };
+
+    let _ = win.set_size(PhysicalSize::new(mon.width.max(1) as u32, mon.height.max(1) as u32));
+    let _ = win.set_position(PhysicalPosition::new(mon.x, mon.y));
+    set_window_topmost(&win, true);
+    set_window_click_through(&win, true);
+    make_toast_non_activating(&win);
+    // Always exclude radar overlay from capture so OCR never reads its own floating pins!
+    set_window_capture_protection(&win, true);
+    show_window_no_activate(&win);
+    true
+}
+
+pub fn hide_radar_window(app: &AppHandle) -> bool {
+    if let Some(win) = app.get_webview_window("radar") {
+        hide_window_direct(&win);
+        let _ = win.emit("radar:pins", Vec::<Value>::new());
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

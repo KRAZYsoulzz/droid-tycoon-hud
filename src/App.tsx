@@ -2500,6 +2500,36 @@ export function App() {
     upcomingNeeds,
   ]);
 
+  // Sync Card Radar overlay window + target list (needed droids, border-color-agnostic)
+  useEffect(() => {
+    if (!isElectron || !window.droidHud?.setRadarEnabled) return;
+    void window.droidHud.setRadarEnabled(Boolean(state.radarEnabled), state.selectedMonitor);
+  }, [isElectron, state.radarEnabled, state.selectedMonitor]);
+
+  useEffect(() => {
+    if (!isElectron || !window.droidHud?.setRadarTargets) return;
+    const targets = upcomingNeeds
+      .filter((n) => n.status !== 'READY')
+      .slice(0, 60)
+      .map((n) => {
+        const tierLabel = VARIANT_STYLES[n.nextRequiredVariant]?.label ?? n.nextRequiredVariant;
+        const meta = GAME_DATA.droids[n.droidId];
+        const aliases: string[] = [];
+        if (meta?.name && meta.name.toUpperCase() !== n.droidId.toUpperCase()) {
+          aliases.push(meta.name);
+        }
+        return {
+          droidId: n.droidId,
+          label: `NEED · RB ${n.firstNeededRb}`,
+          subtitle: n.forFusionOf.length > 0 ? `For ${n.forFusionOf[0]} · ${tierLabel}` : `${tierLabel} (check tier)`,
+          isShortcut: n.forFusionOf.length > 0,
+          firstRb: n.firstNeededRb,
+          aliases,
+        };
+      });
+    void window.droidHud.setRadarTargets(targets);
+  }, [isElectron, upcomingNeeds]);
+
   // Sync live Droid Info Panel verdict banner + transient flash pills to the floating top-right overlay window in Electron.
   // Guarded with a semantic key so unrelated inventory/verdict ticks never spam IPC or DWM during a toast.
   useEffect(() => {
@@ -2766,6 +2796,9 @@ export function App() {
         onScanNow={() => runLiveScan(true)}
         onToggleAutoScan={() =>
           setScannerConfig({ autoScanEnabled: !state.autoScanEnabled })
+        }
+        onToggleRadar={() =>
+          setScannerConfig({ radarEnabled: !state.radarEnabled })
         }
         onToggleVisitingMode={() =>
           setScannerConfig({ visitingMode: !state.visitingMode })
