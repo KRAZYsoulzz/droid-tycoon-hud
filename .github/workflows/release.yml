@@ -11,6 +11,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-windows
+  cancel-in-progress: false
+
 jobs:
   build-windows:
     if: "!startsWith(github.event.head_commit.message, 'chore(release):')"
