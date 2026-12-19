@@ -79,13 +79,21 @@ export interface WorkerErrorEvent {
   error: string;
 }
 
+export interface RebirthActivatedEvent {
+  push: true;
+  event: 'rebirth_activated';
+  source?: 'center' | 'radar';
+  ts: number;
+}
+
 export type ScannerPushEvent =
   | StreamMetricsEvent
   | ModalTransitionEvent
   | InputSignalEvent
   | RawInputEvent
   | OcrResultEvent
-  | WorkerErrorEvent;
+  | WorkerErrorEvent
+  | RebirthActivatedEvent;
 
 export type CalibrationSummary = Record<string, string[]>;
 
@@ -290,31 +298,6 @@ export interface DroidHudBridge {
   markBuddyReady?: () => Promise<BuddyWindowPayload | null>;
   onBuddyData?: (cb: (payload: BuddyWindowPayload) => void) => () => void;
   onBuddyWindowClosed?: (cb: () => void) => () => void;
-  setRadarEnabled?: (enabled: boolean, monitorIndex?: number) => Promise<{ ok: boolean; enabled?: boolean }>;
-  setRadarTargets?: (targets: RadarTarget[]) => Promise<{ ok: boolean; count?: number }>;
-  onRadarPins?: (cb: (pins: RadarPin[]) => void) => () => void;
-}
-
-export interface RadarTarget {
-  droidId: string;
-  label: string;
-  subtitle: string;
-  isShortcut?: boolean;
-  firstRb?: number;
-  aliases?: string[];
-}
-
-export interface RadarPin {
-  id: number;
-  droidId: string;
-  label: string;
-  subtitle: string;
-  isShortcut?: boolean;
-  firstRb?: number;
-  nx: number;
-  ny: number;
-  nw: number;
-  nh: number;
 }
 
 export interface BuddyWindowPayload {

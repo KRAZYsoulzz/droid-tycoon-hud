@@ -3,7 +3,6 @@ import { createRoot } from 'react-dom/client';
 import App from './App';
 import { FloatingCardToastApp } from './components/FloatingCardToastApp';
 import { FloatingBuddyApp } from './components/FloatingBuddyApp';
-import { RadarOverlayApp } from './components/RadarOverlayApp';
 import { installTauriBridgeIfPresent } from './lib/nativeBridge';
 import './index.css';
 
@@ -20,8 +19,6 @@ createRoot(document.getElementById('root')!).render(
       <FloatingCardToastApp />
     ) : windowParam === 'buddy' ? (
       <FloatingBuddyApp />
-    ) : windowParam === 'radar' ? (
-      <RadarOverlayApp />
     ) : (
       <App />
     )}

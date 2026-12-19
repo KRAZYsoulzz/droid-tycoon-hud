@@ -152,6 +152,7 @@ export function App() {
   const [buddyWindowOpen, setBuddyWindowOpen] = useState(false);
   const [showFeedbackModal, setShowFeedbackModal] = useState(false);
   const [rebirthSellNotice, setRebirthSellNotice] = useState<RebirthSellNotice | null>(null);
+  const lastRbAdvanceAtRef = useRef<number>(0);
   const prevRbTrackerRef = useRef<{ cycleId: CycleId; rb: number; ready: boolean }>({
     cycleId: state.cycleId,
     rb: state.currentRebirth,
@@ -308,8 +309,8 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    window.droidHud?.setOpacity?.(mode === 'hud' ? state.overlayOpacity : 1);
-  }, [mode, state.overlayOpacity]);
+    window.droidHud?.setOpacity?.(mode === 'deck' ? 1 : state.overlayOpacity);
+  }, [mode, state.overlayOpacity, isClickThrough]);
 
   const handleToggleClickThrough = useCallback(() => {
     setIsClickThrough((prev) => {
@@ -397,14 +398,31 @@ export function App() {
             summary: `Sold & Removed (${action.source}): ${match.droidId} [${match.variant}]`,
           });
         } else {
-          pushDetection({
-            type: 'sell_modal',
-            summary: `Sold (${action.source}): ${action.droidId}${action.variant ? ` [${action.variant}]` : ''} (not in base log)`,
-          });
+          const otherCopies = state.inventory.filter((i) => i.droidId === action.droidId);
+          if (otherCopies.length > 0) {
+            const ownedLabels = otherCopies
+              .map((i) => VARIANT_STYLES[i.variant]?.label ?? i.variant)
+              .join(', ');
+            setFlashToast({
+              id: Date.now(),
+              kind: 'removed',
+              title: `Sold ${action.droidId} (not matched)`,
+              subtitle: `Kept ${ownedLabels} copy in log`,
+            });
+            pushDetection({
+              type: 'sell_modal',
+              summary: `Sold (${action.source}): ${action.droidId}${action.variant ? ` [${action.variant}]` : ''} — kept ${ownedLabels} in log`,
+            });
+          } else {
+            pushDetection({
+              type: 'sell_modal',
+              summary: `Sold (${action.source}): ${action.droidId}${action.variant ? ` [${action.variant}]` : ''} (not in base log)`,
+            });
+          }
         }
       }
     },
-    [findBestSellMatch, pushDetection, removeDroid, state.autoRemoveSold]
+    [findBestSellMatch, pushDetection, removeDroid, state.autoRemoveSold, state.inventory]
   );
 
   const handleUndoNotice = useCallback(() => {
@@ -1437,6 +1455,26 @@ export function App() {
         return;
       }
 
+      if (ev.event === 'rebirth_activated') {
+        if (Date.now() - lastRbAdvanceAtRef.current < 8_000) {
+          recordDiag('info', 'parser', 'Ignoring REBIRTH ACTIVATED banner (RB already advanced recently)');
+          return;
+        }
+        const nextRb = Math.min(50, state.currentRebirth + 1);
+        recordDiag('info', 'parser', `REBIRTH ACTIVATED banner -> RB ${state.currentRebirth} -> ${nextRb}`, {
+          source: ev.source,
+        });
+        if (nextRb > state.currentRebirth) {
+          lastRbAdvanceAtRef.current = Date.now();
+          setCurrentRebirth(nextRb);
+          pushDetection({
+            type: 'rebirth_modal',
+            summary: `Rebirth Activated! RB ${state.currentRebirth} → RB ${nextRb}`,
+          });
+        }
+        return;
+      }
+
       if (ev.event === 'raw_input') {
         wgcWatcherRef.current?.handleRawInput(ev);
         return;
@@ -1596,8 +1634,10 @@ export function App() {
       processScanResult,
       promoteDroidByNameAndVariant,
       pushDetection,
+      setCurrentRebirth,
       state.autoApplyUpgrades,
       state.autoScanEnabled,
+      state.currentRebirth,
       triggerDecisionFallback,
     ]
   );
@@ -2102,10 +2142,18 @@ export function App() {
     void window.droidHud?.setCaptureProtection?.(Boolean(state.hideFromCapture));
   }, [state.hideFromCapture]);
 
-  // Start / Stop live stream watcher (Primary: Electron GPU WGC + WH_MOUSE_LL/WH_KEYBOARD_LL hooks; Auto-Fallback: Native C# stream)
+  const streamDesiredRef = useRef(false);
+  const streamStopTimerRef = useRef<number | null>(null);
+
+  // Start / Stop live stream watcher (Primary: Electron GPU WGC + WH_MOUSE_LL/WH_KEYBOARD_LL hooks; Auto-Fallback: Native Rust stream)
   useEffect(() => {
     const bridge = window.droidHud;
     if (!bridge) return;
+
+    if (streamStopTimerRef.current !== null) {
+      window.clearTimeout(streamStopTimerRef.current);
+      streamStopTimerRef.current = null;
+    }
 
     const effectiveFps = state.autoScanEnabled ? state.streamFps : 0;
     const stopAll = () => {
@@ -2118,11 +2166,13 @@ export function App() {
     };
 
     if (effectiveFps <= 0) {
+      streamDesiredRef.current = false;
       setStreamMetrics(null);
       stopAll();
       return;
     }
 
+    streamDesiredRef.current = true;
     let cancelled = false;
     const includeCardImage = Boolean(state.geminiDecisionEnabled && hasGeminiKey);
 
@@ -2140,7 +2190,6 @@ export function App() {
     };
 
     const boot = async () => {
-      stopAll();
       if (state.captureEngine === 'wgc' && bridge.getDesktopSource && bridge.ocrBandSheet) {
         const watcher = new WgcLiveWatcher({
           monitorIndex: state.selectedMonitor,
@@ -2177,7 +2226,6 @@ export function App() {
         }
         watcher.stop();
       }
-      // Seamless automatic fallback to native C# stream watcher (with the exact same hardware input hooks!)
       await startNativeFallback();
     };
 
@@ -2185,7 +2233,14 @@ export function App() {
 
     return () => {
       cancelled = true;
-      stopAll();
+      // Delay stop slightly so React StrictMode double-mounts / rapid dep updates never kill the active watcher
+      streamDesiredRef.current = false;
+      streamStopTimerRef.current = window.setTimeout(() => {
+        streamStopTimerRef.current = null;
+        if (!streamDesiredRef.current) {
+          stopAll();
+        }
+      }, 200);
     };
   }, [
     hasGeminiKey,
@@ -2330,6 +2385,7 @@ export function App() {
     prevRbTrackerRef.current = { cycleId: state.cycleId, rb: nextRb, ready: prev.ready };
 
     if (!prev.ready || !sameCycle || diff < 1 || diff > 5) return;
+    lastRbAdvanceAtRef.current = Date.now();
 
     const unlocked = getNewlySafeToSellAfterRebirth({
       inventory: state.inventory,
@@ -2548,36 +2604,6 @@ export function App() {
     upcomingNeeds,
   ]);
 
-  // Sync Card Radar overlay window + target list (needed droids, border-color-agnostic)
-  useEffect(() => {
-    if (!isElectron || !window.droidHud?.setRadarEnabled) return;
-    void window.droidHud.setRadarEnabled(Boolean(state.radarEnabled), state.selectedMonitor);
-  }, [isElectron, state.radarEnabled, state.selectedMonitor]);
-
-  useEffect(() => {
-    if (!isElectron || !window.droidHud?.setRadarTargets) return;
-    const targets = upcomingNeeds
-      .filter((n) => n.status !== 'READY')
-      .slice(0, 60)
-      .map((n) => {
-        const tierLabel = VARIANT_STYLES[n.nextRequiredVariant]?.label ?? n.nextRequiredVariant;
-        const meta = GAME_DATA.droids[n.droidId];
-        const aliases: string[] = [];
-        if (meta?.name && meta.name.toUpperCase() !== n.droidId.toUpperCase()) {
-          aliases.push(meta.name);
-        }
-        return {
-          droidId: n.droidId,
-          label: `NEED · RB ${n.firstNeededRb}`,
-          subtitle: n.forFusionOf.length > 0 ? `For ${n.forFusionOf[0]} · ${tierLabel}` : `${tierLabel} (check tier)`,
-          isShortcut: n.forFusionOf.length > 0,
-          firstRb: n.firstNeededRb,
-          aliases,
-        };
-      });
-    void window.droidHud.setRadarTargets(targets);
-  }, [isElectron, upcomingNeeds]);
-
   // Sync live Droid Info Panel verdict banner + transient flash pills to the floating top-right overlay window in Electron.
   // Guarded with a semantic key so unrelated inventory/verdict ticks never spam IPC or DWM during a toast.
   useEffect(() => {
@@ -2795,6 +2821,13 @@ export function App() {
             onMinimize={() => window.droidHud?.minimize()}
             onClose={() => window.droidHud?.close()}
           />
+          {rebirthSellNotice && (
+            <RebirthSellModal
+              notice={rebirthSellNotice}
+              onSellAll={handleSellAllSafe}
+              onDismiss={() => setRebirthSellNotice(null)}
+            />
+          )}
         </div>
       </div>
     );
@@ -2819,6 +2852,13 @@ export function App() {
             onMinimize={() => window.droidHud?.minimize()}
             onClose={() => window.droidHud?.close()}
           />
+          {rebirthSellNotice && (
+            <RebirthSellModal
+              notice={rebirthSellNotice}
+              onSellAll={handleSellAllSafe}
+              onDismiss={() => setRebirthSellNotice(null)}
+            />
+          )}
         </div>
       </div>
     );
@@ -2851,9 +2891,6 @@ export function App() {
         onScanNow={() => runLiveScan(true)}
         onToggleAutoScan={() =>
           setScannerConfig({ autoScanEnabled: !state.autoScanEnabled })
-        }
-        onToggleRadar={() =>
-          setScannerConfig({ radarEnabled: !state.radarEnabled })
         }
         onToggleVisitingMode={() =>
           setScannerConfig({ visitingMode: !state.visitingMode })

@@ -248,13 +248,26 @@ function matchDroidNameUncached(lines: string[], joined: string): string | null 
   }
 
   // 2. Substring match for longer droid names (>= 3 chars, both exact and hyphen/space-insensitive).
-  //    2-char IDs (IG, R3, R5, R7, PZ, etc.) must match as standalone lines in Step 1 so OCR icon noise
-  //    like the cowboy-hat "IG CUSTOMIZE" or "92.80K/S IG" never logs a phantom droid.
-  const upperJoined = joined.toUpperCase();
+  //    Strip known world/overlay noise phrases first (e.g. "STELLAR SURGE 01:27 ARG * Kyber",
+  //    "Safe to Sell", "spawned at the Sandcrawler") and require word boundaries for 3-char IDs
+  //    so unrelated HUD/world text never hijacks a card (like MPH -> ARG).
+  const cleanedLines = lines.filter((l) => {
+    const u = l.toUpperCase();
+    if (/STELL[A4]R\s*S[U1I]RG|S[E3]F[E3]\s*T[O0]\s*S[E3]LL|SAFE\s*T[O0]\s*S[E3]LL|SPAWN[E3]D\s*AT|FISH\s*F[O0]R\s*SCRAP|PROTOCOL\s*CRATE/.test(u)) {
+      return false;
+    }
+    return true;
+  });
+  const upperJoined = (cleanedLines.length > 0 ? cleanedLines.join(' ') : joined).toUpperCase();
   const spaceNormJoined = upperJoined.replace(/[-_–—]+/g, ' ').replace(/\s+/g, ' ');
   for (const id of ALL_DROID_IDS) {
     if (id.length >= 3) {
-      if (upperJoined.includes(id)) return id;
+      if (id.length === 3) {
+        const re = new RegExp(`(^|[^A-Z0-9])${id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^A-Z0-9]|$)`);
+        if (re.test(upperJoined)) return id;
+      } else {
+        if (upperJoined.includes(id)) return id;
+      }
       const spaceNormId = id.replace(/[-_]+/g, ' ');
       if (spaceNormId !== id && spaceNormJoined.includes(spaceNormId)) return id;
     }

@@ -69,7 +69,6 @@ interface CompactHudProps {
   onToggleClickThrough: () => void;
   onScanNow: () => void;
   onToggleAutoScan: () => void;
-  onToggleRadar?: () => void;
   onToggleVisitingMode: () => void;
   onChangeCycle: (cycleId: CycleId) => void;
   onChangeRebirth: (rb: number) => void;
@@ -114,7 +113,6 @@ export const CompactHud: React.FC<CompactHudProps> = ({
   onToggleClickThrough,
   onScanNow,
   onToggleAutoScan,
-  onToggleRadar,
   onToggleVisitingMode: _onToggleVisitingMode,
   onChangeCycle: _onChangeCycle,
   onChangeRebirth,
@@ -398,25 +396,6 @@ export const CompactHud: React.FC<CompactHudProps> = ({
             >
               <ScanSearch className={`h-3.5 w-3.5 ${isScanning ? 'animate-spin' : ''}`} />
             </button>
-
-            {onToggleRadar && (
-              <button
-                type="button"
-                onClick={onToggleRadar}
-                title={
-                  state.radarEnabled
-                    ? 'Card Radar ON — pinning needed belt & ground cards (click to turn off)'
-                    : 'Card Radar OFF — pin needed belt & ground cards on screen'
-                }
-                className={`rounded-lg p-1 transition-colors ${
-                  state.radarEnabled
-                    ? 'border border-cyan-300/40 bg-cyan-400/20 text-cyan-200 shadow-[0_0_10px_rgba(0,238,255,0.28)]'
-                    : 'text-slate-400 hover:bg-white/[0.09] hover:text-cyan-200'
-                }`}
-              >
-                <Radar className={`h-3.5 w-3.5 ${state.radarEnabled ? 'animate-pulse' : ''}`} />
-              </button>
-            )}
 
             <button
               type="button"

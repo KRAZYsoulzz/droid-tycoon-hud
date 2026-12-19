@@ -4,9 +4,6 @@ use crate::capture::{
     isolate_purple_tier_rgba, resize_rgba_bilinear, resolve_monitor,
 };
 use crate::ocr::{detect_rgba, OcrDetectResult, OcrTextBox};
-use crate::radar::{
-    downsample_nearest_rgba, RadarState, RadarTarget, RADAR_TRACK_H, RADAR_TRACK_W,
-};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
@@ -87,18 +84,6 @@ enum OcrJob {
         monitor_label: String,
         is_manual: bool,
     },
-    Radar {
-        crop: Vec<u8>,
-        dw: usize,
-        dh: usize,
-        crop_x: usize,
-        crop_y: usize,
-        crop_w: usize,
-        crop_h: usize,
-        mon_w: usize,
-        mon_h: usize,
-        track_snap: Vec<u8>,
-    },
 }
 
 struct BusyGuard(Arc<AtomicBool>);
@@ -118,7 +103,6 @@ pub struct WatcherController {
     input_due_ms: Arc<AtomicU64>,
     modal_open: Arc<AtomicBool>,
     resolved_card_hash: Arc<Mutex<String>>,
-    pub radar: Arc<Mutex<RadarState>>,
 }
 
 impl Default for WatcherController {
@@ -133,7 +117,6 @@ impl Default for WatcherController {
             input_due_ms: Arc::new(AtomicU64::new(0)),
             modal_open: Arc::new(AtomicBool::new(false)),
             resolved_card_hash: Arc::new(Mutex::new(String::new())),
-            radar: Arc::new(Mutex::new(RadarState::default())),
         }
     }
 }
@@ -389,6 +372,61 @@ fn extract_center_boxes(
     Some((res, looks_like_modal))
 }
 
+static LAST_REBIRTH_ACTIVATED_MS: AtomicU64 = AtomicU64::new(0);
+
+/// Detects Fortnite's unmistakable centered green "REBIRTH ACTIVATED" banner
+/// (even when glued to trailing world text like "REBIRTHACTIVATED CRAFTING")
+/// and emits a debounced (10s) `rebirth_activated` scanner event.
+fn maybe_emit_rebirth_activated(app: &AppHandle, texts: &[OcrTextBox], source: &'static str) {
+    let joined: String = texts
+        .iter()
+        .map(|t| {
+            t.text
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric())
+                .map(|c| c.to_ascii_uppercase())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    let compact: String = joined.chars().filter(|c| !c.is_whitespace()).collect();
+    let hit = compact.contains("REBIRTHACTIVATED")
+        || compact.contains("REB1RTHACTIVATED")
+        || compact.contains("REBIRTHACT1VATED")
+        || (joined.contains("REBIRTH") && joined.contains("ACTIVATED"));
+    if !hit {
+        return;
+    }
+
+    let now = now_ms();
+    let prev = LAST_REBIRTH_ACTIVATED_MS.load(Ordering::Relaxed);
+    if now.saturating_sub(prev) < 10_000 {
+        return;
+    }
+    if LAST_REBIRTH_ACTIVATED_MS
+        .compare_exchange(prev, now, Ordering::SeqCst, Ordering::Relaxed)
+        .is_err()
+    {
+        return;
+    }
+
+    crate::storage::append_diag_log(
+        "info",
+        "rebirth",
+        &format!("Detected REBIRTH ACTIVATED banner via {source}"),
+        None,
+    );
+    let _ = app.emit(
+        "scanner:event",
+        json!({
+            "push": true,
+            "event": "rebirth_activated",
+            "source": source,
+            "ts": now,
+        }),
+    );
+}
+
 fn run_center_ocr(
     app: &AppHandle,
     modal_open: &AtomicBool,
@@ -405,6 +443,7 @@ fn run_center_ocr(
         return;
     };
     modal_open.store(looks_like_modal, Ordering::Relaxed);
+    maybe_emit_rebirth_activated(app, &res.texts, "center");
 
     let _ = app.emit(
         "tauri:paddle-boxes",
@@ -538,6 +577,12 @@ impl WatcherController {
         if let Ok(mut g) = self.resolved_card_hash.lock() {
             g.clear();
         }
+        crate::storage::append_diag_log(
+            "info",
+            "watcher",
+            &format!("Watcher started (monitor={monitor_index})"),
+            None,
+        );
 
         let ocr_busy = Arc::new(AtomicBool::new(false));
         let mon_idx = Arc::clone(&self.monitor_index);
@@ -548,14 +593,12 @@ impl WatcherController {
         let input_due_ms = Arc::clone(&self.input_due_ms);
         let modal_open = Arc::clone(&self.modal_open);
         let resolved_card_hash = Arc::clone(&self.resolved_card_hash);
-        let radar_state = Arc::clone(&self.radar);
 
         let (tx, rx) = mpsc::sync_channel::<OcrJob>(2);
         let ocr_app = app.clone();
         let ocr_running = Arc::clone(&running);
         let ocr_modal_open = Arc::clone(&modal_open);
         let ocr_busy_flag = Arc::clone(&ocr_busy);
-        let ocr_radar = Arc::clone(&radar_state);
 
         std::thread::Builder::new()
             .name("rust-ocr-worker".into())
@@ -612,46 +655,6 @@ impl WatcherController {
                                 is_manual,
                             );
                         }
-                        OcrJob::Radar {
-                            crop,
-                            dw,
-                            dh,
-                            crop_x,
-                            crop_y,
-                            crop_w,
-                            crop_h,
-                            mon_w,
-                            mon_h,
-                            track_snap,
-                        } => {
-                            let res = detect_rgba(&crop, dw, dh);
-                            if res.ok {
-                                let pins_opt = if ocr_modal_open.load(Ordering::Relaxed) {
-                                    ocr_radar.lock().ok().and_then(|mut r| r.clear_tracks_emit())
-                                } else {
-                                    ocr_radar.lock().ok().and_then(|mut r| {
-                                        r.apply_ocr_boxes(
-                                            &res.texts,
-                                            res.resized_image_width,
-                                            res.resized_image_height,
-                                            crop_x,
-                                            crop_y,
-                                            crop_w,
-                                            crop_h,
-                                            mon_w,
-                                            mon_h,
-                                            &track_snap,
-                                            RADAR_TRACK_W,
-                                            RADAR_TRACK_H,
-                                            Instant::now(),
-                                        )
-                                    })
-                                };
-                                if let Some(pins) = pins_opt {
-                                    let _ = ocr_app.emit("radar:pins", pins);
-                                }
-                            }
-                        }
                     }
                 }
             })
@@ -662,7 +665,6 @@ impl WatcherController {
             .spawn(move || {
                 let mut full_rgba: Vec<u8> = Vec::new();
                 let mut safe_rgba: Vec<u8> = Vec::new();
-                let mut track_rgba: Vec<u8> = Vec::new();
                 let mut center_cur = [0u8; CENTER_GRID_W * CENTER_GRID_H];
                 let mut center_prev = [0u8; CENTER_GRID_W * CENTER_GRID_H];
                 let mut hud_cur = [0u8; HUD_GRID_W * HUD_GRID_H];
@@ -676,6 +678,7 @@ impl WatcherController {
                 let mut last_center_hash = String::new();
                 let mut last_hud_hash = String::new();
                 let mut last_monitor_id: Option<i64> = None;
+                let mut last_pause_kind: &str = "";
                 let mut same_center_hash_scans = 0u32;
                 let mut tick_count = 0u32;
 
@@ -718,6 +721,21 @@ impl WatcherController {
                             } else {
                                 "paused_covered"
                             };
+                            if paused_kind != last_pause_kind {
+                                last_pause_kind = paused_kind;
+                                crate::storage::append_diag_log(
+                                    "info",
+                                    "watcher",
+                                    &format!("Watcher paused: {paused_kind}"),
+                                    Some(&json!({
+                                        "found": vis.fortnite_found,
+                                        "onMon": vis.fortnite_on_monitor,
+                                        "centerVis": vis.center_visible,
+                                        "hudVis": vis.hud_visible,
+                                        "mon": mon.label
+                                    })),
+                                );
+                            }
                             let _ = app.emit(
                                 "scanner:event",
                                 NativeMetricsEvent {
@@ -738,6 +756,15 @@ impl WatcherController {
 
                         std::thread::sleep(Duration::from_millis(320));
                         continue;
+                    }
+                    if !last_pause_kind.is_empty() {
+                        crate::storage::append_diag_log(
+                            "info",
+                            "watcher",
+                            "Watcher resumed",
+                            Some(&json!({ "mon": mon.label })),
+                        );
+                        last_pause_kind = "";
                     }
 
                     let safe = get_modal_safe_rect(mon.width, mon.height);
@@ -809,42 +836,6 @@ impl WatcherController {
                         } else if scene_in_motion && frame_diff < 3.2 {
                             scene_in_motion = false;
                             trigger_at = Some(now + Duration::from_millis(45));
-                        }
-
-                        let modal_now = modal_open.load(Ordering::Relaxed);
-                        let radar_enabled = radar_state
-                            .lock()
-                            .map(|r| r.enabled)
-                            .unwrap_or(false);
-                        if radar_enabled {
-                            if modal_now || !vis.center_visible {
-                                if let Some(pins) = radar_state
-                                    .lock()
-                                    .ok()
-                                    .and_then(|mut r| r.clear_tracks_emit())
-                                {
-                                    let _ = app.emit("radar:pins", pins);
-                                }
-                            } else {
-                                downsample_nearest_rgba(
-                                    &full_rgba,
-                                    mon.width as usize,
-                                    mon.height as usize,
-                                    RADAR_TRACK_W,
-                                    RADAR_TRACK_H,
-                                    &mut track_rgba,
-                                );
-                                if let Some(pins) = radar_state.lock().ok().and_then(|mut r| {
-                                    r.update_tracks_from_frame(
-                                        &track_rgba,
-                                        RADAR_TRACK_W,
-                                        RADAR_TRACK_H,
-                                        now,
-                                    )
-                                }) {
-                                    let _ = app.emit("radar:pins", pins);
-                                }
-                            }
                         }
 
                         if !ocr_busy.load(Ordering::Acquire) {
@@ -986,71 +977,6 @@ impl WatcherController {
                                 {
                                     ocr_busy.store(false, Ordering::Release);
                                 }
-                            } else if !modal_active && vis.center_visible {
-                                let should_radar = radar_state
-                                    .lock()
-                                    .map(|mut r| {
-                                        if r.ocr_due(now) {
-                                            r.mark_ocr_dispatched(now);
-                                            true
-                                        } else {
-                                            false
-                                        }
-                                    })
-                                    .unwrap_or(false);
-                                if should_radar {
-                                    let mw = mon.width.max(1) as usize;
-                                    let mh = mon.height.max(1) as usize;
-                                    // Scan full mid-to-lower playfield so BOTH Sandcrawler belt cards and ground cards are caught
-                                    let rx0 = ((mw as f64) * 0.04).floor() as usize;
-                                    let ry0 = ((mh as f64) * 0.20).floor() as usize;
-                                    let rw = (((mw as f64) * 0.92).ceil() as usize)
-                                        .min(mw.saturating_sub(rx0))
-                                        .max(64);
-                                    let rh = (((mh as f64) * 0.62).ceil() as usize)
-                                        .min(mh.saturating_sub(ry0))
-                                        .max(64);
-                                    let mut band = vec![0u8; rw * rh * 4];
-                                    for row in 0..rh {
-                                        let s_off = ((ry0 + row) * mw + rx0) * 4;
-                                        let d_off = row * rw * 4;
-                                        band[d_off..d_off + rw * 4]
-                                            .copy_from_slice(&full_rgba[s_off..s_off + rw * 4]);
-                                    }
-                                    let dw = 832usize.min(rw);
-                                    let dh = (((rh as f64) * (dw as f64) / (rw as f64)).round()
-                                        as usize)
-                                        .max(64);
-                                    let crop = resize_rgba_bilinear(&band, rw, rh, dw, dh);
-                                    if track_rgba.len() != RADAR_TRACK_W * RADAR_TRACK_H * 4 {
-                                        downsample_nearest_rgba(
-                                            &full_rgba,
-                                            mw,
-                                            mh,
-                                            RADAR_TRACK_W,
-                                            RADAR_TRACK_H,
-                                            &mut track_rgba,
-                                        );
-                                    }
-                                    ocr_busy.store(true, Ordering::Release);
-                                    if tx
-                                        .try_send(OcrJob::Radar {
-                                            crop,
-                                            dw,
-                                            dh,
-                                            crop_x: rx0,
-                                            crop_y: ry0,
-                                            crop_w: rw,
-                                            crop_h: rh,
-                                            mon_w: mw,
-                                            mon_h: mh,
-                                            track_snap: track_rgba.clone(),
-                                        })
-                                        .is_err()
-                                    {
-                                        ocr_busy.store(false, Ordering::Release);
-                                    }
-                                }
                             }
                         }
 
@@ -1094,10 +1020,15 @@ impl WatcherController {
     }
 
     pub fn stop(&self) {
+        let mut stopped = false;
         if let Ok(mut slot) = self.session.lock() {
             if let Some(flag) = slot.take() {
                 flag.store(false, Ordering::SeqCst);
+                stopped = true;
             }
+        }
+        if stopped {
+            crate::storage::append_diag_log("info", "watcher", "Watcher stopped", None);
         }
         self.modal_open.store(false, Ordering::Relaxed);
         self.input_due_ms.store(0, Ordering::Relaxed);
@@ -1141,18 +1072,6 @@ impl WatcherController {
 
     pub fn trigger_deep_retry(&self) {
         self.force_deep.store(true, Ordering::SeqCst);
-    }
-
-    pub fn set_radar_enabled(&self, enabled: bool, monitor_index: i32) {
-        if let Ok(mut r) = self.radar.lock() {
-            r.set_enabled(enabled, monitor_index);
-        }
-    }
-
-    pub fn set_radar_targets(&self, targets: Vec<RadarTarget>) {
-        if let Ok(mut r) = self.radar.lock() {
-            r.set_targets(targets);
-        }
     }
 }
 

@@ -503,21 +503,22 @@ unsafe extern "system" fn visibility_enum_proc(hwnd: HWND, lparam: LPARAM) -> BO
         return BOOL(0);
     }
 
+    let ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+    if (ex_style & WS_EX_TRANSPARENT.0) != 0 {
+        return BOOL(1);
+    }
+
     let mut pid: u32 = 0;
     GetWindowThreadProcessId(hwnd, Some(&mut pid));
     if pid == ctx.self_pid {
-        // Ignore our compact HUD, Mini, Bar, Toast, and Buddy overlays;
-        // ONLY treat Command Deck (large workspace >= 680x480) as an occluder!
+        // Ignore our compact HUD, Mini, Bar, Toast, Buddy, and click-through Radar overlays;
+        // ONLY treat non-click-through Command Deck (large workspace >= 680x480) as an occluder!
         if w >= 680 && h >= 480 {
             ctx.occluders_above.push(rect);
         }
         return BOOL(1);
     }
 
-    let ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
-    if (ex_style & WS_EX_TRANSPARENT.0) != 0 {
-        return BOOL(1);
-    }
     if (ex_style & WS_EX_TOOLWINDOW.0) != 0 && (w < 480 || h < 320) {
         return BOOL(1);
     }

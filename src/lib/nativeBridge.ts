@@ -610,23 +610,6 @@ export function installTauriBridgeIfPresent(): void {
         unsub?.();
       };
     },
-    setRadarEnabled: (enabled, monitorIndex = -1) =>
-      invoke('radar_set_enabled', { enabled, monitorIndex }),
-    setRadarTargets: (targets) => invoke('radar_set_targets', { targets }),
-    onRadarPins: (cb) => {
-      let unsub: (() => void) | null = null;
-      let disposed = false;
-      void listen<import('../types/global').RadarPin[]>('radar:pins', (ev) => {
-        if (!disposed && Array.isArray(ev.payload)) cb(ev.payload);
-      }).then((u) => {
-        if (disposed) u();
-        else unsub = u;
-      });
-      return () => {
-        disposed = true;
-        unsub?.();
-      };
-    },
     writeDiagLog: (entry) => invoke('diag_log', { entry }),
     getDiagInfo: () => invoke('diag_get_info'),
     exportBugReport: (bundle) => invoke('diag_export_bundle', { bundle }),

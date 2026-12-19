@@ -43,6 +43,7 @@ pub struct WindowManagerState {
     pub mode: HudMode,
     pub click_through: bool,
     pub capture_protected: bool,
+    pub last_opacity: f64,
     pub last_hud_pos: Option<(i32, i32)>,
     pub last_toast_height: i32,
     pub last_toast_monitor: i32,
@@ -58,6 +59,7 @@ impl Default for WindowManagerState {
             mode: HudMode::Hud,
             click_through: false,
             capture_protected: true,
+            last_opacity: 0.92,
             last_hud_pos: None,
             last_toast_height: 140,
             last_toast_monitor: -1,
@@ -141,16 +143,12 @@ pub fn set_window_click_through(win: &WebviewWindow, enabled: bool) {
     if let Some(hwnd) = get_hwnd(win) {
         unsafe {
             let ex = GetWindowLongW(hwnd, GWL_EXSTYLE);
-            let was_layered = (ex & (WS_EX_LAYERED.0 as i32)) != 0;
             let next = if enabled {
                 ex | (WS_EX_TRANSPARENT.0 as i32) | (WS_EX_LAYERED.0 as i32)
             } else {
                 ex & !(WS_EX_TRANSPARENT.0 as i32)
             };
             let _ = SetWindowLongW(hwnd, GWL_EXSTYLE, next);
-            if enabled && !was_layered {
-                let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
-            }
         }
     }
 }
@@ -1056,54 +1054,6 @@ pub fn mark_buddy_ready(app: &AppHandle, state: &Mutex<WindowManagerState>) -> O
         }
     }
     payload
-}
-
-pub fn show_radar_window(app: &AppHandle, monitor_index: i32) -> bool {
-    let mon = resolve_monitor(monitor_index);
-    let win = if let Some(existing) = app.get_webview_window("radar") {
-        existing
-    } else {
-        let Ok(built) = WebviewWindowBuilder::new(
-            app,
-            "radar",
-            WebviewUrl::App("index.html?window=radar".into()),
-        )
-        .title("")
-        .decorations(false)
-        .transparent(true)
-        .always_on_top(true)
-        .resizable(false)
-        .maximizable(false)
-        .minimizable(false)
-        .skip_taskbar(true)
-        .shadow(false)
-        .focused(false)
-        .visible(false)
-        .background_color(Color(0, 0, 0, 0))
-        .inner_size(mon.width as f64, mon.height as f64)
-        .build() else {
-            return false;
-        };
-        built
-    };
-
-    let _ = win.set_size(PhysicalSize::new(mon.width.max(1) as u32, mon.height.max(1) as u32));
-    let _ = win.set_position(PhysicalPosition::new(mon.x, mon.y));
-    set_window_topmost(&win, true);
-    set_window_click_through(&win, true);
-    make_toast_non_activating(&win);
-    // Always exclude radar overlay from capture so OCR never reads its own floating pins!
-    set_window_capture_protection(&win, true);
-    show_window_no_activate(&win);
-    true
-}
-
-pub fn hide_radar_window(app: &AppHandle) -> bool {
-    if let Some(win) = app.get_webview_window("radar") {
-        hide_window_direct(&win);
-        let _ = win.emit("radar:pins", Vec::<Value>::new());
-    }
-    true
 }
 
 #[cfg(test)]
