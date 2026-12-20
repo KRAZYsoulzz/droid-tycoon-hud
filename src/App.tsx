@@ -1300,12 +1300,28 @@ export function App() {
             : null;
         const existing = state.inventory.find((i) => i.droidId === droidId);
         const inferredFromTo = toVariant ? getPreviousVariant(toVariant) : null;
-        const resolvedFrom = fromVariant ?? inferredFromTo ?? viewedVariant ?? existing?.variant ?? 'BASE';
-        const resolvedTo = toVariant ?? getNextVariant(resolvedFrom) ?? 'GOLD';
         const prevPending = pendingUpgradeRef.current;
         if (prevPending?.fallbackTimerId) window.clearTimeout(prevPending.fallbackTimerId);
+
+        // Multi-click Upgrade Modal tracking:
+        // When chipCost changes while staying on the same droid (e.g. 120 -> 180 -> 240 -> 2000 -> 5000 -> 12000),
+        // the previous step already completed in-game — commit it and advance `from -> to` immediately!
+        const advancedStep =
+          prevPending?.droidId === droidId &&
+          chipCost != null &&
+          prevPending.chipCost != null &&
+          chipCost > prevPending.chipCost;
+        let resolvedFrom = fromVariant ?? inferredFromTo ?? viewedVariant ?? existing?.variant ?? 'BASE';
+        let resolvedTo = toVariant ?? getNextVariant(resolvedFrom) ?? 'GOLD';
+        if (advancedStep && prevPending) {
+          if (state.autoApplyUpgrades) {
+            promoteDroidByNameAndVariant(prevPending.droidId, prevPending.fromVariant, prevPending.toVariant);
+          }
+          resolvedFrom = prevPending.toVariant;
+          resolvedTo = getNextVariant(resolvedFrom) ?? resolvedFrom;
+        }
         const preChips =
-          prevPending?.droidId === droidId && prevPending.preChips != null
+          prevPending?.droidId === droidId && !advancedStep && prevPending.preChips != null
             ? prevPending.preChips
             : parseCompactNumber(state.telemetry.upgradeChipsText);
 

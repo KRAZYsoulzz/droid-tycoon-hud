@@ -225,7 +225,7 @@ function matchDroidNameUncached(lines: string[], joined: string): string | null 
         }
       }
       const badgeTitleMatch = upperTrim.match(
-        /^([A-Z0-9-]{2})(?:\s+(?:AA|A|[A-Z]?[S5]W[A4]P(?:\s*\d+\/\d+)?|COMPANION(?:\s*\d+\/\d+)?|W[O0]RK(?:\s*\d+\/\d+)?|L[O0]UNGE(?:\s*\d+\/\d+)?|FUSI[O0]N(?:\s*\d+\/\d+)?|RT|LT|L[12]|R[12]|\d+\/\d+))+$/
+        /^([A-Z0-9-]{2})(?:\s+(?:AA|A|[A-Z]?[S5]W[A4]P(?:\s*\d+\/\d+)?|C[O0]MPAN[I1O0]?N[S]?(?:\s*\d+\/\d+)?|TRADE|C[O0]ST|W[O0]R[K5S](?:\s*\d+\/\d+)?|L[O0]UNG?E?(?:\s*\d+\/\d+)?|FUS[I1][O0]N(?:\s*\d+\/\d+)?|RT|LT|L[12]|R[12]|\d+\/\d+))+$/
       );
       if (badgeTitleMatch) {
         const bClean = stripAlphaNum(badgeTitleMatch[1]);
@@ -1169,7 +1169,9 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
       rawSummary.push('Ignored Rebirth/Status modal inside card pass');
     } else if (ownerControlsPresent) {
       const isNoiseCardLine = (l: string) =>
-        /spawned|sandcrawler|live\s*panel|ltve\s*pangl|safe\s*to\s*sell|keep\s*[·.]|upgrade\s*for|covers\s+/i.test(l);
+        /spawned|spawne?d\s+a[t)]|sandcrawler|live\s*panel|ltve\s*pangl|safe\s*to\s*sel|sefe\s*to\s*sel|stellar\s*s[u1i]rg|crafting\s*b[o0]{2}st|fish\s*f[o0]r\s*scrap|protocol\s*crate|droid\s*\(|keep\s*[·.]|upgrade\s*for|covers\s+/i.test(
+          l
+        );
       const cleanCardName = cardName.filter((l) => !isNoiseCardLine(l));
       const cleanCardNamePrefixed = cardNamePrefixed.filter((l) => !isNoiseCardLine(l));
       const cleanCardNameRaw = cardNameRaw.filter((l) => !isNoiseCardLine(l));
@@ -1185,16 +1187,23 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
         matchDroidName(cleanCardNameRaw) ||
         matchDroidName(cleanCardNameAdaptive) ||
         safeMetaMatch;
+      const cleanCardActions = cardActions.filter((l) => !isNoiseCardLine(l));
+      const cleanCardIncome = cardIncome.filter((l) => !isNoiseCardLine(l));
+      const cleanCardMeta = cardMeta.filter((l) => !isNoiseCardLine(l));
       const cardHeaderLines = [
-        ...cardName,
-        ...cardNameRaw,
-        ...cardTierRaw,
-        ...cardTierAdaptive,
-        ...cardMeta.slice(0, 5),
+        ...cleanCardName,
+        ...cleanCardNameRaw,
+        ...cardTierRaw.filter((l) => !isNoiseCardLine(l)),
+        ...cardTierAdaptive.filter((l) => !isNoiseCardLine(l)),
+        ...cleanCardMeta.slice(0, 5),
       ];
-      // Also inspect cardActions with allowBareBase=false so horizontally merged rows like
+      // Also inspect cleanCardActions with allowBareBase=false so horizontally merged rows like
       // "DEFAULTICONIC AA SWAP 2/2" still yield explicit tier (BASE) and rarity (ICONIC)!
-      const explicitCardRarity = extractRarityFromLines([...cardHeaderLines, ...cardAllMeta, ...cardActions]);
+      const explicitCardRarity = extractRarityFromLines([
+        ...cardHeaderLines,
+        ...cardAllMeta.filter((l) => !isNoiseCardLine(l)),
+        ...cleanCardActions,
+      ]);
       const hasUnlistedIconicName = KNOWN_UNLISTED_ICONICS.some((e) =>
         e.re.test([...cleanCardName, ...cardMeta].join(' '))
       );
@@ -1229,9 +1238,9 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
       const headerKyberColor = extractKyberColorFromLines(cardHeaderLines);
       const ocrHeaderVariant =
         extractVariantFromLines(cardHeaderLines, false) ??
-        extractVariantFromLines(cardActions, false) ??
+        extractVariantFromLines(cleanCardActions, false) ??
         (headerKyberColor ? 'KYBER' : null);
-      const ocrMetaVariant = extractVariantFromLines([...cardIncome, ...cardMeta], false);
+      const ocrMetaVariant = extractVariantFromLines([...cleanCardIncome, ...cleanCardMeta], false);
       const ocrVariant = ocrHeaderVariant ?? ocrMetaVariant;
       const ocrRarity =
         explicitCardRarity ??

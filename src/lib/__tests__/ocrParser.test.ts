@@ -1013,6 +1013,38 @@ describe('ocrParser', () => {
       rarity: 'LEGENDARY',
     });
   });
+
+  it('strips spawn banners and Stellar Surge noise so R2 [KYBER] and MPH [SCOURGE] never misread as RAINBOW/STELLAR/ARG', () => {
+    const r2Res = parseScannerFrame({
+      ok: true,
+      screenKind: 'droid_card',
+      rois: {
+        droid_card_name: ['R2 COMPANON', '1 Rainbow Droid (common) spawned at X 11/11'],
+        droid_card_meta: ['KYBER EPIC', '1 Rainbow Droid (common) spawned at X 11/11', '137.28K/s Astromech'],
+        droid_card_actions: ['WORK 30/33', 'FUSION 0/3', 'LOUNGE 11/11', 'CUSTOMIZE', 'SELL', 'CLOSE'],
+      },
+    });
+    expect(r2Res.modal?.kind).toBe('droid_card');
+    if (r2Res.modal?.kind === 'droid_card') {
+      expect(r2Res.modal.droidId).toBe('R2');
+      expect(r2Res.modal.variant).toBe('KYBER');
+    }
+
+    const mphRes = parseScannerFrame({
+      ok: true,
+      screenKind: 'droid_card',
+      rois: {
+        droid_card_name: ['MPH', 'STELLAR SURGE 01:27 ARG * Kyber'],
+        droid_card_meta: ['SCOURGE EPIC', 'STELLAR SURGE 01:27 ARG * Kyber', '49.68K/s'],
+        droid_card_actions: ['WORK 16/18', 'SWAP 2/2', 'LOUNGE 3/7', 'CUSTOMIZE', 'SELL', 'CLOSE'],
+      },
+    });
+    expect(mphRes.modal?.kind).toBe('droid_card');
+    if (mphRes.modal?.kind === 'droid_card') {
+      expect(mphRes.modal.droidId).toBe('MPH');
+      expect(mphRes.modal.variant).toBe('SCOURGE');
+    }
+  });
 });
 
 
