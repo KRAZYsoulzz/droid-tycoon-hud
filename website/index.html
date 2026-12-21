@@ -1,0 +1,619 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Droid Tycoon HUD — Live Rebirth &amp; Sell Guard Overlay</title>
+  <meta
+    name="description"
+    content="Free always-on-top Windows HUD for Fortnite's Star Wars: Droid Tycoon. Real-time screen scanning, smart Sell Guard, auto-synced Rebirth Paths 1–6, and Fusion Shortcuts."
+  />
+  <meta name="theme-color" content="#050b10" />
+
+  <!-- Open Graph / Discord / Reddit Preview -->
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="Droid Tycoon HUD — Never Sell a Rebirth Droid Again" />
+  <meta
+    property="og:description"
+    content="Live transparent overlay for Star Wars: Droid Tycoon (Fortnite). Auto-scans cards, protects future Rebirth &amp; Fusion droids, tracks all 6 Paths (RB 1–50). Free Windows download."
+  />
+  <meta property="og:image" content="./assets/hero-bay.jpg" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Droid Tycoon HUD" />
+  <meta
+    name="twitter:description"
+    content="Smart Sell Guard, Rebirth Path auto-sync, and live currency overlay for Star Wars: Droid Tycoon."
+  />
+  <meta name="twitter:image" content="./assets/hero-bay.jpg" />
+
+  <link rel="icon" type="image/png" href="./assets/datapad-emblem.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Chakra+Petch:ital,wght@0,500;0,600;0,700;1,700&family=JetBrains+Mono:wght@500;700;800&family=Space+Grotesk:wght@400;500;600;700&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!-- Global Ambient Holomote Particles (subtle layer over painted art) -->
+  <canvas id="holo-canvas" aria-hidden="true"></canvas>
+
+  <!-- Cursor Glow -->
+  <div id="cursor-glow" aria-hidden="true"></div>
+
+  <!-- Top Navigation -->
+  <header class="site-nav" id="top">
+    <a href="#top" class="brand" aria-label="Droid Tycoon HUD Home">
+      <img src="./assets/datapad-emblem.png" alt="" class="brand-icon" />
+      <span class="brand-text">
+        <span class="brand-title">DROID TYCOON <span class="accent">HUD</span></span>
+        <span class="brand-sub">STAR WARS TYCOON COMPANION</span>
+      </span>
+    </a>
+
+    <nav class="nav-links" aria-label="Primary">
+      <a href="#simulator">Sell Guard Lab</a>
+      <a href="#modes">HUD Modes</a>
+      <a href="#fusions">Fusion Web</a>
+      <a href="#setup">Setup</a>
+    </nav>
+
+    <div class="nav-actions">
+      <button type="button" id="sfx-toggle" class="icon-pill" aria-pressed="false" title="Toggle subtle UI sound effects">
+        <span class="sfx-dot" aria-hidden="true"></span>
+        <span id="sfx-label">SFX OFF</span>
+      </button>
+      <a
+        href="https://github.com/KRAZYsoulzz/droid-tycoon-hud/releases/latest"
+        class="btn btn-nav js-download-link"
+      >
+        <span class="btn-glyph" aria-hidden="true">&#8681;</span>
+        <span>Download</span>
+      </a>
+    </div>
+  </header>
+
+  <main>
+    <!-- ===================== HERO ===================== -->
+    <section class="hero" aria-label="Hero">
+      <div class="hero-art" aria-hidden="true">
+        <img src="./assets/hero-bay.jpg" alt="" class="hero-img" />
+        <div class="hero-vignette"></div>
+        <div class="hero-grid-floor"></div>
+        <div class="hero-scan-beam"></div>
+      </div>
+
+      <div class="container hero-inner">
+        <div class="hero-copy reveal">
+          <div class="status-pill">
+            <span class="pulse-dot" aria-hidden="true"></span>
+            <span id="hero-version">v2.0.13 LIVE</span>
+            <span class="pill-sep">&bull;</span>
+            <span>RUST / TAURI NATIVE</span>
+            <span class="pill-sep">&bull;</span>
+            <span id="hero-dl-pill">213+ DOWNLOADS</span>
+          </div>
+
+          <h1 class="hero-title">
+            NEVER SELL A
+            <span class="title-glow">REBIRTH</span>
+            DROID AGAIN.
+          </h1>
+
+          <p class="hero-desc">
+            A tiny, always-on-top Windows overlay for <strong>Star Wars: Droid Tycoon</strong>
+            (Fortnite). It watches your screen safely from the outside, logs every Droid Card
+            automatically, and flashes <strong>KEEP</strong> or <strong>SAFE TO SELL</strong>
+            the second you open a card.
+          </p>
+
+          <div class="hero-cta-row">
+            <a
+              href="https://github.com/KRAZYsoulzz/droid-tycoon-hud/releases/latest"
+              class="btn btn-primary js-download-link"
+              id="hero-download-btn"
+            >
+              <span class="btn-shine" aria-hidden="true"></span>
+              <span class="btn-icon" aria-hidden="true">&#9660;</span>
+              <span class="btn-stack">
+                <span class="btn-main">Download Free for Windows</span>
+                <span class="btn-meta" id="download-meta">v2.0.13 &bull; 21.5 MB Installer &bull; Auto-Updates</span>
+              </span>
+            </a>
+
+            <a href="#simulator" class="btn btn-ghost">
+              <span>Try Live Sell Guard</span>
+              <span aria-hidden="true">&rarr;</span>
+            </a>
+          </div>
+
+          <!-- Short Lobby Share Strip -->
+          <div class="lobby-share">
+            <span class="lobby-label">LOBBY SHARE:</span>
+            <code id="short-url-text">droidhud.netlify.app</code>
+            <button type="button" class="copy-mini" data-copy-target="short-url-text" data-copy-label="Short link">
+              Copy
+            </button>
+          </div>
+
+          <div class="trust-row">
+            <span><b class="ok">&#10003;</b> Zero game injection</span>
+            <span><b class="ok">&#10003;</b> 100% local OCR</span>
+            <span><b class="ok">&#10003;</b> Auto-updates via GitHub</span>
+            <span><b class="ok">&#10003;</b> Open source</span>
+          </div>
+        </div>
+
+        <!-- 3D Tilt Holographic Collector Card Showcase -->
+        <div class="hero-stage reveal" style="--delay: 0.12s">
+          <div class="holo-card-wrap" id="hero-holo-wrap">
+            <div class="holo-card" id="hero-holo-card">
+              <div class="holo-card-art">
+                <img src="./assets/droid-prism.jpg" alt="Original painted cybernetic utility droid in a holographic prism chamber" />
+                <div class="holo-foil" aria-hidden="true"></div>
+                <div class="ocr-sweep" aria-hidden="true"></div>
+                <div class="ocr-corners" aria-hidden="true">
+                  <i></i><i></i><i></i><i></i>
+                </div>
+                <div class="holo-tag-top">
+                  <span class="dot-live"></span> LIVE OCR SCAN &bull; 240ms
+                </div>
+                <div class="holo-card-title">
+                  <div class="holo-name">AMP WALKER</div>
+                  <div class="holo-badges">
+                    <span class="badge-var badge-rainbow">RAINBOW</span>
+                    <span class="badge-rar">EPIC</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="holo-hud-bar" id="hero-live-verdict">
+                <div class="verdict-chip verdict-keep">
+                  <div class="verdict-head">&#9888; KEEP &bull; REBIRTH</div>
+                  <div class="verdict-sub">Upgrade &rarr; Beskar for RB 22 (2K chips)</div>
+                </div>
+                <div class="verdict-grid">
+                  <div class="vstat">
+                    <span>NEXT NEEDED</span>
+                    <strong class="v-rainbow">RAINBOW <em>RB 11</em></strong>
+                  </div>
+                  <div class="vstat">
+                    <span>MAX NEEDED</span>
+                    <strong class="v-beskar">BESKAR <em>RB 22</em></strong>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Floating micro chips around card -->
+            <div class="float-chip float-chip-a">
+              <span class="fc-dot fc-cyan"></span> Path 1 Auto-Locked
+            </div>
+            <div class="float-chip float-chip-b">
+              <span class="fc-dot fc-emerald"></span> 22 MB Native Rust
+            </div>
+            <div class="float-chip float-chip-c">
+              <span class="fc-dot fc-gold"></span> F8 Click-Through
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Live Telemetry Ticker Strip -->
+      <div class="ticker-bar" aria-label="App stats">
+        <div class="container ticker-grid">
+          <div class="tick">
+            <span class="tick-num" data-count="111">111</span>
+            <span class="tick-lbl">DROIDS INDEXED</span>
+          </div>
+          <div class="tick">
+            <span class="tick-num">6 &times; 50</span>
+            <span class="tick-lbl">REBIRTH PATHS</span>
+          </div>
+          <div class="tick">
+            <span class="tick-num" data-count="28">28</span>
+            <span class="tick-lbl">FUSION RECIPES</span>
+          </div>
+          <div class="tick">
+            <span class="tick-num" id="stat-downloads">213+</span>
+            <span class="tick-lbl">WINDOWS DOWNLOADS</span>
+          </div>
+          <div class="tick">
+            <span class="tick-num">~22 MB</span>
+            <span class="tick-lbl">TINY RUST INSTALLER</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================== INTERACTIVE SELL GUARD LAB ===================== -->
+    <section class="section lab-section" id="simulator">
+      <div class="section-bg-art" aria-hidden="true">
+        <img src="./assets/workbench-bg.jpg" alt="" />
+        <div class="section-bg-fade"></div>
+      </div>
+
+      <div class="container">
+        <div class="section-head reveal">
+          <span class="kicker">INTERACTIVE DEMO &bull; REAL GAME DATA</span>
+          <h2>Test the <span class="accent">Sell Guard</span> Brain Right Here</h2>
+          <p>
+            Pick your Rebirth Path, slide your current Rebirth level, and test any of the 111 droids
+            before you even install. This runs the exact same decision rules as the desktop overlay.
+          </p>
+        </div>
+
+        <div class="lab-grid reveal">
+          <!-- Controls Column -->
+          <div class="lab-controls panel-glass">
+            <div class="ctrl-group">
+              <label class="ctrl-label">REBIRTH PATH</label>
+              <div class="path-pills" id="sim-paths" role="radiogroup" aria-label="Rebirth Path">
+                <button type="button" data-cycle="RBC1" class="pill active">Path 1</button>
+                <button type="button" data-cycle="RBC2" class="pill">Path 2</button>
+                <button type="button" data-cycle="RBC3" class="pill">Path 3</button>
+                <button type="button" data-cycle="RBC4" class="pill">Path 4</button>
+                <button type="button" data-cycle="RBC5" class="pill">Path 5</button>
+                <button type="button" data-cycle="RBC6" class="pill">Path 6</button>
+              </div>
+            </div>
+
+            <div class="ctrl-group">
+              <div class="ctrl-row">
+                <label class="ctrl-label" for="sim-rb">CURRENT REBIRTH</label>
+                <span class="ctrl-val mono" id="sim-rb-readout">RB 10</span>
+              </div>
+              <input id="sim-rb" type="range" min="0" max="49" value="10" class="holo-slider" />
+              <div class="slider-marks mono">
+                <span>RB 0</span><span>RB 10</span><span>RB 25</span><span>RB 40</span><span>RB 49</span>
+              </div>
+            </div>
+
+            <div class="ctrl-group">
+              <label class="ctrl-label" for="sim-droid-select">DROID</label>
+              <div class="droid-select-row">
+                <select id="sim-droid-select" class="holo-select" aria-label="Select Droid"></select>
+              </div>
+              <div class="quick-droids" id="sim-quick-droids">
+                <button type="button" data-droid="AMP WALKER" class="qchip active">AMP WALKER</button>
+                <button type="button" data-droid="RIC" class="qchip">RIC</button>
+                <button type="button" data-droid="J09-4MN" class="qchip">J09-4MN</button>
+                <button type="button" data-droid="B1 HEAVY" class="qchip">B1 HEAVY</button>
+                <button type="button" data-droid="LOW-MO" class="qchip">LOW-MO</button>
+                <button type="button" data-droid="RIV-3T" class="qchip">RIV-3T</button>
+                <button type="button" data-droid="BB-8" class="qchip">BB-8</button>
+              </div>
+            </div>
+
+            <div class="ctrl-group">
+              <label class="ctrl-label">VARIANT</label>
+              <div class="variant-pills" id="sim-variants" role="radiogroup" aria-label="Droid Variant">
+                <button type="button" data-var="BASE" class="vpill vpill-base">Default</button>
+                <button type="button" data-var="GOLD" class="vpill vpill-gold">Gold</button>
+                <button type="button" data-var="DIAMOND" class="vpill vpill-diamond">Diamond</button>
+                <button type="button" data-var="RAINBOW" class="vpill vpill-rainbow active">Rainbow</button>
+                <button type="button" data-var="BESKAR" class="vpill vpill-beskar">Beskar</button>
+                <button type="button" data-var="GALACTIC" class="vpill vpill-galactic">Galactic</button>
+                <button type="button" data-var="STELLAR" class="vpill vpill-stellar">Stellar</button>
+                <button type="button" data-var="KYBER" class="vpill vpill-kyber">Kyber</button>
+                <button type="button" data-var="SCOURGE" class="vpill vpill-scourge">Scourge</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Output Column: Live Simulated Overlay Toast -->
+          <div class="lab-output">
+            <div class="sim-toast" id="sim-toast" data-state="keep">
+              <div class="sim-toast-stripe" aria-hidden="true"></div>
+              <div class="sim-toast-top">
+                <div class="sim-id-row">
+                  <span class="sim-droid-name" id="sim-out-name">AMP WALKER</span>
+                  <span class="sim-var-badge" id="sim-out-var">RAINBOW</span>
+                  <span class="sim-rar-tag" id="sim-out-rar">EPIC</span>
+                </div>
+                <span class="sim-hud-badge"><i class="dot-live"></i> SIM HUD</span>
+              </div>
+
+              <div class="sim-banner" id="sim-banner">
+                <div class="sim-banner-icon" id="sim-banner-icon" aria-hidden="true">&#9888;</div>
+                <div class="sim-banner-copy">
+                  <div class="sim-banner-title" id="sim-out-headline">KEEP &bull; REBIRTH</div>
+                  <div class="sim-banner-sub" id="sim-out-detail">Needed for RB 11 (Rainbow) and RB 22 (Beskar)</div>
+                </div>
+              </div>
+
+              <div class="sim-stats" id="sim-out-stats"></div>
+
+              <div class="sim-next-rb">
+                <div class="sim-next-head">
+                  <span>NEXT REBIRTH ON <b id="sim-path-name">PATH 1</b></span>
+                  <span class="mono" id="sim-next-rb-num">RB 11</span>
+                </div>
+                <div class="sim-req-row" id="sim-next-rb-reqs"></div>
+              </div>
+            </div>
+
+            <div class="sim-note">
+              <span>&#9889; Tip:</span> Try picking <strong>BB-8</strong> (Iconic), <strong>RIV-3T</strong>
+              (Fusion Shortcut), or sliding past <strong>RB 22</strong> on <strong>AMP WALKER</strong>!
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================== INTERACTIVE F10 MODE SWITCHER ===================== -->
+    <section class="section modes-section" id="modes">
+      <div class="container">
+        <div class="section-head reveal">
+          <span class="kicker">ONE HOTKEY &bull; FOUR LAYOUTS</span>
+          <h2>Press <span class="accent">[F10]</span> to Morph Your Overlay</h2>
+          <p>
+            Click the glowing mechanical keycaps below to preview how the real overlay shifts between
+            compact gaming strips and the full Command Deck — clicks pass right through into Fortnite.
+          </p>
+        </div>
+
+        <div class="keycap-strip reveal" role="group" aria-label="Interactive hotkey preview">
+          <button type="button" class="keycap" id="key-f8" title="Simulate F8 Click-Through lock">
+            <span class="kc-key">F8</span>
+            <span class="kc-lbl" id="kc-f8-lbl">Lock Click-Through</span>
+          </button>
+          <button type="button" class="keycap" id="key-f9" title="Simulate F9 Instant Scan">
+            <span class="kc-key">F9</span>
+            <span class="kc-lbl">Force Instant Scan</span>
+          </button>
+          <button type="button" class="keycap keycap-primary" id="key-f10" title="Simulate F10 Switch Mode">
+            <span class="kc-key">F10</span>
+            <span class="kc-lbl" id="kc-f10-lbl">Cycle HUD Mode</span>
+          </button>
+        </div>
+
+        <div class="mode-tabs reveal" role="tablist" aria-label="HUD Modes">
+          <button type="button" role="tab" data-mode="hud" class="mode-tab active">Normal HUD</button>
+          <button type="button" role="tab" data-mode="mini" class="mode-tab">Mini HUD</button>
+          <button type="button" role="tab" data-mode="bar" class="mode-tab">Top Bar</button>
+          <button type="button" role="tab" data-mode="deck" class="mode-tab">Command Deck</button>
+        </div>
+
+        <!-- Live Interactive Mock Game Viewport -->
+        <div class="viewport-frame reveal" id="mode-viewport" data-mode="hud" data-locked="false">
+          <img src="./assets/hero-bay.jpg" alt="" class="vp-bg" />
+          <div class="vp-dim"></div>
+          <div class="vp-scan-flash" id="vp-scan-flash" aria-hidden="true"></div>
+          <div class="vp-lock-banner" id="vp-lock-banner" aria-hidden="true">
+            CLICK-THROUGH LOCKED &bull; INPUT PASSES TO FORTNITE
+          </div>
+
+          <!-- Morphing Overlay Container -->
+          <div class="mock-hud" id="mock-hud">
+            <div class="mh-header">
+              <div class="mh-brand">
+                <span class="dot-live"></span>
+                <strong>Droid Tycoon</strong>
+                <span class="mh-tag" id="mh-mode-tag">HUD &bull; PATH 1</span>
+              </div>
+              <span class="mh-rb mono">RB 11</span>
+            </div>
+
+            <div class="mh-currencies mono">
+              <div><span>CR</span><b>29.2T</b></div>
+              <div><span>CH</span><b>48.3K</b></div>
+              <div><span>NV</span><b>121</b></div>
+              <div><span>KY</span><b>73</b></div>
+            </div>
+
+            <div class="mh-reqs">
+              <div class="mh-req met"><b>AMP WALKER</b><span>RAINBOW &#10003;</span></div>
+              <div class="mh-req met"><b>B1 HEAVY</b><span>RAINBOW &#10003;</span></div>
+              <div class="mh-req need"><b>BB9</b><span>BASE &bull; NEED</span></div>
+            </div>
+
+            <div class="mh-deck-extra">
+              <div class="mh-col">
+                <div class="mh-subhead">UPCOMING NEEDS</div>
+                <div class="mh-row"><span>PROTO-ROLLER</span><em class="v-gold">RB 12</em></div>
+                <div class="mh-row"><span>MECHA-DROID</span><em class="v-gold">RB 14</em></div>
+                <div class="mh-row"><span>B2-RP</span><em class="v-diamond">RB 17</em></div>
+              </div>
+              <div class="mh-col">
+                <div class="mh-subhead">SAFE TO SELL</div>
+                <div class="mh-row safe"><span>HAUL-R</span><em>~45.4M cr</em></div>
+                <div class="mh-row safe"><span>STRIKE-ORB</span><em>~28.1M cr</em></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="vp-hint mono">
+            Try clicking inside the screen with <b>F8</b> toggled or press <b>F10</b> to morph!
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================== INTERACTIVE FUSION SHORTCUT WEB ===================== -->
+    <section class="section fusion-section" id="fusions">
+      <div class="container">
+        <div class="section-head reveal">
+          <span class="kicker">SMART COVERAGE ENGINE</span>
+          <h2>One <span class="accent-magenta">Fusion Droid</span> Can Save Three Slots</h2>
+          <p>
+            Click a Fusion Droid to light up the base Rebirth droids it covers automatically —
+            plus our advisor compares exact upgrade chip costs so you always upgrade the cheapest path.
+          </p>
+        </div>
+
+        <div class="fusion-board panel-glass reveal">
+          <div class="fusion-picks" role="group" aria-label="Fusion Droids">
+            <button type="button" class="fnode active" data-fusion="RIV-3T">
+              <span class="fnode-type">FUSION SHORTCUT</span>
+              <strong>RIV-3T</strong>
+              <span class="fnode-sub">Covers 3 droids</span>
+            </button>
+            <button type="button" class="fnode" data-fusion="LOW-MO">
+              <span class="fnode-type">FUSION RECIPE</span>
+              <strong>LOW-MO</strong>
+              <span class="fnode-sub">Covers 2 base IDs</span>
+            </button>
+            <button type="button" class="fnode" data-fusion="LUG-G">
+              <span class="fnode-type">FUSION RECIPE</span>
+              <strong>LUG-G</strong>
+              <span class="fnode-sub">Covers 3 droids</span>
+            </button>
+            <button type="button" class="fnode" data-fusion="N-UL">
+              <span class="fnode-type">FUSION RECIPE</span>
+              <strong>N-UL</strong>
+              <span class="fnode-sub">Covers 3 droids</span>
+            </button>
+            <button type="button" class="fnode" data-fusion="HV-EE">
+              <span class="fnode-type">FUSION RECIPE</span>
+              <strong>HV-EE</strong>
+              <span class="fnode-sub">Covers 2 base IDs</span>
+            </button>
+          </div>
+
+          <div class="fusion-links-viz" aria-live="polite">
+            <div class="fv-source" id="fv-source">RIV-3T</div>
+            <div class="fv-lines" aria-hidden="true">
+              <span></span><span></span><span></span>
+            </div>
+            <div class="fv-targets" id="fv-targets"></div>
+          </div>
+          <p class="fusion-caption" id="fv-caption">
+            Own <strong>RIV-3T</strong> at the required tier and it satisfies <strong>RIC</strong>,
+            <strong>IG</strong>, and <strong>KX</strong> across Rebirth steps automatically.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================== FEATURES + 30s SETUP ===================== -->
+    <section class="section setup-section" id="setup">
+      <div class="container">
+        <div class="section-head reveal">
+          <span class="kicker">READY IN 30 SECONDS</span>
+          <h2>Install Once. <span class="accent">Walk Your Base.</span> Done.</h2>
+        </div>
+
+        <div class="feature-grid reveal">
+          <article class="fcard">
+            <div class="fcard-num mono">01</div>
+            <h3>Grab the Tiny Installer</h3>
+            <p>
+              Native Rust + Tauri build (~22 MB). OCR models are bundled automatically and
+              future updates install right from inside the app.
+            </p>
+          </article>
+          <article class="fcard">
+            <div class="fcard-num mono">02</div>
+            <h3>Use Windowed Fullscreen</h3>
+            <p>
+              Set Fortnite Display Mode to <strong>Windowed Fullscreen</strong> so the overlay floats
+              cleanly on top with zero black screen.
+            </p>
+          </article>
+          <article class="fcard">
+            <div class="fcard-num mono">03</div>
+            <h3>Open Each Card ~1 Sec</h3>
+            <p>
+              Walk around your base and open each droid&apos;s Info Panel for a second — your tracker
+              builds itself automatically. No typing!
+            </p>
+          </article>
+          <article class="fcard">
+            <div class="fcard-num mono">04</div>
+            <h3>Sync Your Rebirth Path</h3>
+            <p>
+              Open the Rebirth station once to auto-lock onto <strong>Path 1–6</strong> and your
+              exact Rebirth level — plus post-Rebirth &ldquo;Safe to Sell Now&rdquo; alerts!
+            </p>
+          </article>
+        </div>
+
+        <!-- SmartScreen reassurance strip -->
+        <details class="smartscreen-box reveal">
+          <summary>
+            <span>&#128737; First install says &ldquo;Windows protected your PC&rdquo;?</span>
+            <span class="sum-chev">Read why &rarr;</span>
+          </summary>
+          <p>
+            That&apos;s standard Windows SmartScreen for new indie apps without an expensive paid
+            certificate. Droid Tycoon HUD is <strong>100% open source</strong> and built straight from
+            GitHub Actions — just click <strong>More info &rarr; Run anyway</strong>.
+            You can inspect every line of code anytime on
+            <a href="https://github.com/KRAZYsoulzz/droid-tycoon-hud" target="_blank" rel="noopener">GitHub</a>.
+          </p>
+        </details>
+      </div>
+    </section>
+
+    <!-- ===================== BOTTOM CTA & SUPPORT ===================== -->
+    <section class="section final-cta">
+      <div class="container">
+        <div class="cta-panel reveal">
+          <div class="cta-copy">
+            <span class="kicker">FREE COMMUNITY TOOL</span>
+            <h2>Built for Grinders. <span class="accent">Free Forever.</span></h2>
+            <p>
+              Made by <strong>Gage Ewalt (KRAZYsoulzz)</strong> for the Star Wars: Droid Tycoon
+              community. If it saved your Beskar or Kyber rebirth droids, share the link with your
+              lobby — or drop a tip to keep updates rolling.
+            </p>
+            <div class="tip-row">
+              <button type="button" class="tip-pill" data-copy="$GageEwalt" data-copy-label="Chime">
+                <span>Chime</span> <code>$GageEwalt</code>
+              </button>
+              <button type="button" class="tip-pill" data-copy="@GageEwalt" data-copy-label="Venmo">
+                <span>Venmo</span> <code>@GageEwalt</code>
+              </button>
+              <button type="button" class="tip-pill" data-copy="gage.ewalt@gmail.com" data-copy-label="Zelle">
+                <span>Zelle</span> <code>gage.ewalt@gmail.com</code>
+              </button>
+            </div>
+          </div>
+
+          <div class="cta-actions">
+            <a
+              href="https://github.com/KRAZYsoulzz/droid-tycoon-hud/releases/latest"
+              class="btn btn-primary btn-lg js-download-link"
+            >
+              <span class="btn-shine" aria-hidden="true"></span>
+              <span class="btn-main">Download Latest Release</span>
+              <span class="btn-meta" id="cta-download-meta">Windows 10/11 &bull; Free &amp; Open Source</span>
+            </a>
+            <a
+              href="https://github.com/KRAZYsoulzz/droid-tycoon-hud"
+              target="_blank"
+              rel="noopener"
+              class="btn btn-ghost"
+            >
+              View Source on GitHub &rarr;
+            </a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <p>
+        <strong>Droid Tycoon HUD</strong> &bull; Fan-made companion for <em>Star Wars: Droid Tycoon</em>
+        (Map Code: <code>7865-8305-9184</code>). Not affiliated with Epic Games, Disney, or Lucasfilm.
+      </p>
+      <p class="footer-links">
+        <a href="https://github.com/KRAZYsoulzz/droid-tycoon-hud/releases" target="_blank" rel="noopener">All Releases</a>
+        <a href="https://github.com/KRAZYsoulzz/droid-tycoon-hud/issues" target="_blank" rel="noopener">Report a Bug</a>
+        <a href="#top">Back to Top &uarr;</a>
+      </p>
+    </div>
+  </footer>
+
+  <!-- Toast Notification -->
+  <div id="copy-toast" class="copy-toast" role="status" aria-live="polite"></div>
+
+  <script src="./game-data.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
