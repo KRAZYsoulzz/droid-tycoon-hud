@@ -388,7 +388,7 @@ code, .mono {
   z-index: 3;
   flex: 1;
   display: grid;
-  grid-template-columns: 1.15fr 0.85fr;
+  grid-template-columns: 1.02fr 0.98fr;
   align-items: center;
   gap: 36px;
   padding: 42px 0 38px;
@@ -523,7 +523,7 @@ code, .mono {
 
 .holo-card-wrap {
   position: relative;
-  width: min(350px, 100%);
+  width: min(490px, 100%);
 }
 
 .holo-card {
@@ -770,9 +770,51 @@ code, .mono {
   white-space: nowrap;
 }
 
-.float-chip-a { top: 24px; left: -34px; animation-delay: 0s; }
-.float-chip-b { top: 48%; right: -38px; animation-delay: 1.4s; }
-.float-chip-c { bottom: -14px; left: 26px; animation-delay: 2.6s; }
+.holo-card-art-real {
+  aspect-ratio: 1177 / 1007;
+}
+
+.holo-card-art-real img {
+  object-fit: cover;
+  object-position: center;
+}
+
+.ocr-corners-real i:nth-child(3) { bottom: 10px; left: 10px; border-right: 0; border-top: 0; }
+.ocr-corners-real i:nth-child(4) { bottom: 10px; right: 10px; border-left: 0; border-top: 0; }
+
+.holo-real-caption {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 14px;
+  background-color: #050b10;
+  background-image:
+    linear-gradient(to right, rgba(0, 238, 255, 0.08) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(0, 238, 255, 0.08) 1px, transparent 1px);
+  background-size: 16px 16px;
+  border-top: 1.5px solid rgba(0, 238, 255, 0.42);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+.holo-cap-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--emerald);
+  font-family: var(--font-mono);
+}
+
+.holo-cap-right {
+  color: #a9e9f5;
+  white-space: nowrap;
+}
+
+.float-chip-a { top: -14px; left: 18px; animation-delay: 0s; }
+.float-chip-b { top: 52%; right: -22px; animation-delay: 1.4s; }
+.float-chip-c { bottom: -14px; right: 20px; animation-delay: 2.6s; }
 
 @keyframes bob {
   0%, 100% { transform: translateY(0); }
@@ -1932,8 +1974,8 @@ code, .mono {
     align-items: center;
   }
   .hero-cta-row, .trust-row { justify-content: center; }
-  .float-chip-a { left: -6px; }
-  .float-chip-b { right: -6px; }
+  .float-chip-a { left: 10px; }
+  .float-chip-b { right: -4px; }
   .ticker-grid { grid-template-columns: repeat(3, 1fr); }
   .lab-grid, .cta-panel { grid-template-columns: 1fr; }
   .feature-grid { grid-template-columns: repeat(2, 1fr); }
