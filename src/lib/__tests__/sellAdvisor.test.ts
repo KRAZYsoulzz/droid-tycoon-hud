@@ -394,7 +394,9 @@ describe('sellAdvisor', () => {
       variant: 'KYBER',
     });
     expect(dupScan?.kind).toBe('SAFE_TO_SELL');
+    expect(dupScan?.headline).toBe('Extra Copy · Safe to Sell');
     expect(dupScan?.detail).toContain('Extra duplicate');
+    expect(dupScan?.detail).toContain('keep 1!');
   });
 
   it('marks unneeded Scourge variants SAFE_TO_SELL by default while still honoring protectScourge=true', () => {

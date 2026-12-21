@@ -660,6 +660,52 @@ export function App() {
       }
 
       const cardKey = `${droidId}:${variant}`;
+      const nowMs = Date.now();
+
+      // If the player just closed an Upgrade Modal for this droid and opens the upgraded card
+      // before the 2.4s chip-verification timer expires, confirm the upgrade in place instead of
+      // letting auto-add create a ghost duplicate alongside the pending promotion!
+      const pendingUp = pendingUpgradeRef.current;
+      if (
+        hasOwnerControls &&
+        !state.visitingMode &&
+        pendingUp &&
+        pendingUp.droidId === droidId
+      ) {
+        if (pendingUp.toVariant === variant) {
+          if (pendingUp.fallbackTimerId) window.clearTimeout(pendingUp.fallbackTimerId);
+          pendingUpgradeRef.current = null;
+          pendingCardAddRef.current = null;
+          lastCardKeyRef.current = cardKey;
+          recentCardVariantRef.current = { droidId, variant, ts: nowMs };
+          if (state.autoApplyUpgrades) {
+            promoteDroidByNameAndVariant(pendingUp.droidId, pendingUp.fromVariant, pendingUp.toVariant);
+            setUndoNotice({
+              id: `${nowMs}`,
+              kind: 'upgraded',
+              titleLabel: 'Tier Upgraded',
+              source: 'scan',
+              message: `Upgraded ${pendingUp.droidId} to ${VARIANT_STYLES[pendingUp.toVariant].label}`,
+              droidId: pendingUp.droidId,
+              variant: pendingUp.toVariant,
+              prevVariant: pendingUp.fromVariant,
+              timestamp: nowMs,
+            });
+            pushDetection({
+              type: 'upgrade_modal',
+              summary: `Auto-Promoted (Card verified): ${pendingUp.droidId} (${pendingUp.fromVariant} -> ${pendingUp.toVariant})`,
+            });
+          }
+          return;
+        }
+        if (pendingUp.fromVariant !== variant) {
+          // Different tier while an upgrade verification for this droid is still in flight:
+          // don't auto-add a second copy while the promotion timer resolves.
+          lastCardKeyRef.current = cardKey;
+          return;
+        }
+      }
+
       if (
         cardKey === lastCardKeyRef.current &&
         !isManual &&
@@ -685,7 +731,6 @@ export function App() {
       );
       const ownsSameDroidDifferentVariant =
         !alreadyInBase && state.inventory.some((i) => i.droidId === droidId);
-      const nowMs = Date.now();
 
       // Always record the exact droid+variant that just passed so fast flicker on the same open card never logs a second copy.
       const recentlySawDifferentVariantOfSameCard =
@@ -750,8 +795,10 @@ export function App() {
     [
       addDroidFromScan,
       executeSellAction,
+      promoteDroidByNameAndVariant,
       pushDetection,
       state.autoApplyCardAdds,
+      state.autoApplyUpgrades,
       state.inventory,
       state.visitingMode,
     ]

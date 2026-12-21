@@ -96,7 +96,8 @@ export function evaluateScannedCardVerdict(params: {
     if (spareSell && exactMatches.length > 1) {
       return {
         ...spareSell,
-        detail: `Extra duplicate (${exactMatches.length} owned) • ${spareSell.detail}`,
+        headline: 'Extra Copy · Safe to Sell',
+        detail: `Extra duplicate (${exactMatches.length} logged — keep 1!) • ${spareSell.detail}`,
       };
     }
     return verdicts[exactMatches[0].uid] ?? null;
@@ -747,7 +748,7 @@ export function evaluateInventory(
           ? `up to RB ${Math.max(currentRebirth + 1, options.targetRebirth)}`
           : `${remainingSteps.length} checked`;
       const dupNote = directNeed
-        ? `Higher copy already covers RB ${directNeed.firstRb}–${directNeed.maxTierRb}`
+        ? `Kept copy covers RB ${directNeed.firstRb}–${directNeed.maxTierRb}`
         : `Not needed in ${cycleId} (${scopeDesc})`;
 
       verdicts[item.uid] = {

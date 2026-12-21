@@ -118,10 +118,10 @@ export const LiveCardToast: React.FC<LiveCardToastProps> = ({
           <CheckCircle2 className="h-5 w-5 shrink-0 text-[#042419]" strokeWidth={2.75} />
           <div className="min-w-0 leading-tight">
             <div className="font-display pr-1 text-[13.5px] font-black italic uppercase tracking-wide text-[#042419]">
-              SAFE TO SELL
+              {verdict?.headline?.toUpperCase() || 'SAFE TO SELL'}
             </div>
             <div className="text-[10px] font-bold text-[#053b27]">
-              Not needed for upcoming rebirth or fusion
+              {verdict?.detail || 'Not needed for upcoming rebirth or fusion'}
             </div>
           </div>
         </div>
