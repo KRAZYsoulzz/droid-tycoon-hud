@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { extractFormattedMetric, extractVariantFromLines, matchDroidName, parseScannerFrame } from '../ocrParser';
+import {
+  extractFormattedMetric,
+  extractRarityFromLines,
+  extractVariantFromLines,
+  matchDroidName,
+  parseScannerFrame,
+} from '../ocrParser';
 
 describe('ocrParser', () => {
   it('fuzzy-matches OCR artifacts for BB-8 and J09-4MN', () => {
@@ -1087,6 +1093,63 @@ describe('ocrParser', () => {
       expect(upgNoisy.modal.chipCost).toBe(5000);
       expect(upgNoisy.modal.fromVariant).toBe('BESKAR');
       expect(upgNoisy.modal.toVariant).toBe('GALACTIC');
+    }
+  });
+
+  it('requires word boundaries in extractRarityFromLines and never lets stray ICONIC tokens override a non-ICONIC Kyber card', () => {
+    expect(extractRarityFromLines(['BIONICICONICAL'])).toBeNull();
+    expect(extractRarityFromLines(['UNCOMMONLY'])).toBeNull();
+    expect(extractRarityFromLines(['DEFAULTICONIC AA'])).toBe('ICONIC');
+    expect(extractRarityFromLines(['PURPLE KYBER LEGENDARY'])).toBe('LEGENDARY');
+
+    // Non-activated Kyber card with stray ICONIC / ICONNC noise in actions or lower meta lines
+    // must resolve to the real droid + KYBER + kyberColor and NEVER set isIconic: true!
+    const nonActivatedKyber = parseScannerFrame({
+      ok: true,
+      screenKind: 'droid_card',
+      rois: {
+        droid_card_name: ['R7'],
+        droid_card_meta: [
+          'PURPLE KYBER LEGENDARY',
+          '+11 Pickaxe Level',
+          '896.00K/s Astromech',
+          'NOT ACTIVATED · ICONIC DROIDS',
+          '1CONIC',
+        ],
+        droid_card_actions: ['WORK 0/27', 'ICONNC', 'CUSTOMIZE', 'SELL', 'CLOSE'],
+      },
+    });
+    expect(nonActivatedKyber.modal).toMatchObject({
+      kind: 'droid_card',
+      droidId: 'R7',
+      variant: 'KYBER',
+      kyberColor: 'PURPLE',
+      rarity: 'LEGENDARY',
+    });
+    if (nonActivatedKyber.modal?.kind === 'droid_card') {
+      expect(nonActivatedKyber.modal.isIconic).toBeUndefined();
+    }
+
+    // Even if header rarity glitched to ICONIC on a colored/plain Kyber card for a known non-ICONIC droid,
+    // canonical rarity wins and isIconic stays falsy.
+    const glitchedHeaderKyber = parseScannerFrame({
+      ok: true,
+      screenKind: 'droid_card',
+      rois: {
+        droid_card_name: ['LOADLIFTER'],
+        droid_card_meta: ['BLUE KYBER ICONIC', '4.15M/s Worker'],
+        droid_card_actions: ['WORK 12/30', 'SELL', 'CLOSE'],
+      },
+    });
+    expect(glitchedHeaderKyber.modal).toMatchObject({
+      kind: 'droid_card',
+      droidId: 'LOADLIFTER',
+      variant: 'KYBER',
+      kyberColor: 'BLUE',
+      rarity: 'MYTHIC',
+    });
+    if (glitchedHeaderKyber.modal?.kind === 'droid_card') {
+      expect(glitchedHeaderKyber.modal.isIconic).toBeUndefined();
     }
   });
 });

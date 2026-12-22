@@ -1,7 +1,8 @@
 use crate::capture::{
-    capture_rect_rgba, capture_rect_rgba_into, check_fortnite_visibility_on_monitor,
-    encode_rgba_to_jpeg_data_url, get_modal_safe_rect, isolate_hud_text_rgba,
-    isolate_purple_tier_rgba, resize_rgba_bilinear, resolve_monitor,
+    capture_rect_rgba, check_fortnite_visibility_on_monitor, compute_game_crop_regions,
+    convert_bgra_subrect_to_rgba, encode_rgba_to_jpeg_data_url, isolate_hud_text_rgba,
+    isolate_purple_tier_rgba, resize_rgba_bilinear, resolve_monitor, sample_grid_bgra_subrect,
+    with_captured_bgra, SafeRect,
 };
 use crate::ocr::{detect_rgba, OcrDetectResult, OcrTextBox};
 use serde::Serialize;
@@ -124,42 +125,6 @@ fn now_ms() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
-}
-
-fn sample_grid(
-    src: &[u8],
-    src_w: usize,
-    src_h: usize,
-    x0_frac: f32,
-    x_span_frac: f32,
-    y0_frac: f32,
-    y_span_frac: f32,
-    gw: usize,
-    gh: usize,
-    out: &mut [u8],
-) {
-    if src_w == 0 || src_h == 0 || src.len() < src_w * src_h * 4 {
-        return;
-    }
-    let x_start = ((src_w as f32) * x0_frac) as usize;
-    let x_span = (((src_w as f32) * x_span_frac) as usize).max(1);
-    let y_start = ((src_h as f32) * y0_frac) as usize;
-    let y_span = (((src_h as f32) * y_span_frac) as usize).max(1);
-    let mut idx = 0usize;
-    for gy in 0..gh {
-        let py = (y_start + ((gy * 2 + 1) * y_span) / (gh * 2)).min(src_h - 1);
-        let row_off = py * src_w;
-        for gx in 0..gw {
-            let px = (x_start + ((gx * 2 + 1) * x_span) / (gw * 2)).min(src_w - 1);
-            let off = (row_off + px) * 4;
-            let luma = (77u32 * src[off] as u32
-                + 150u32 * src[off + 1] as u32
-                + 29u32 * src[off + 2] as u32)
-                >> 8;
-            out[idx] = luma as u8;
-            idx += 1;
-        }
-    }
 }
 
 fn mean_abs_diff(a: &[u8], b: &[u8]) -> f32 {
@@ -751,12 +716,12 @@ impl WatcherController {
         std::thread::Builder::new()
             .name("rust-live-watcher".into())
             .spawn(move || {
-                let mut full_rgba: Vec<u8> = Vec::new();
                 let mut safe_rgba: Vec<u8> = Vec::new();
                 let mut center_cur = [0u8; CENTER_GRID_W * CENTER_GRID_H];
                 let mut center_prev = [0u8; CENTER_GRID_W * CENTER_GRID_H];
                 let mut hud_cur = [0u8; HUD_GRID_W * HUD_GRID_H];
                 let mut has_prev = false;
+                let mut last_game_rect: Option<SafeRect> = None;
 
                 let mut scene_in_motion = false;
                 let mut trigger_at: Option<Instant> = None;
@@ -855,216 +820,230 @@ impl WatcherController {
                         last_pause_kind = "";
                     }
 
-                    let safe = get_modal_safe_rect(mon.width, mon.height);
+                    let (game, safe, hud_rect, is_game_ultrawide) =
+                        compute_game_crop_regions(mon.width, mon.height, vis.fortnite_rect);
+                    if last_game_rect != Some(game) {
+                        last_game_rect = Some(game);
+                        has_prev = false;
+                        last_center_hash.clear();
+                        last_hud_hash.clear();
+                    }
+                    let safe_in_cap = SafeRect {
+                        x: safe.x - game.x,
+                        y: safe.y - game.y,
+                        w: safe.w,
+                        h: safe.h,
+                    };
+                    let hud_in_cap = SafeRect {
+                        x: hud_rect.x - game.x,
+                        y: hud_rect.y - game.y,
+                        w: hud_rect.w,
+                        h: hud_rect.h,
+                    };
 
-                    if capture_rect_rgba_into(mon.x, mon.y, mon.width, mon.height, &mut full_rgba) {
-                        let cap_ms = tick_start.elapsed().as_secs_f64() * 1000.0;
-                        tick_count += 1;
+                    if let Some(cap_ms) = with_captured_bgra(
+                        mon.x + game.x,
+                        mon.y + game.y,
+                        game.w,
+                        game.h,
+                        |bgra, cap_w, cap_h| {
+                            let cap_ms = tick_start.elapsed().as_secs_f64() * 1000.0;
+                            tick_count += 1;
 
-                        let use_safe_sub =
-                            safe.x != 0 || safe.w != mon.width || safe.h != mon.height;
-                        if use_safe_sub {
-                            let row_bytes = (safe.w as usize) * 4;
-                            safe_rgba.resize((safe.h as usize) * row_bytes, 0);
-                            for row in 0..(safe.h as usize) {
-                                let src_off = ((safe.y as usize + row) * (mon.width as usize)
-                                    + (safe.x as usize))
-                                    * 4;
-                                let dst_off = row * row_bytes;
-                                safe_rgba[dst_off..dst_off + row_bytes]
-                                    .copy_from_slice(&full_rgba[src_off..src_off + row_bytes]);
-                            }
-                        }
-                        let probe_src: &[u8] = if use_safe_sub { &safe_rgba } else { &full_rgba };
-                        // Sample the tiny motion-detection grids directly from native pixels
-                        // (~0.002ms) instead of bilinear-resizing 2M–3.7M pixels every tick!
-                        sample_grid(
-                            probe_src,
-                            safe.w as usize,
-                            safe.h as usize,
-                            0.14,
-                            0.72,
-                            0.10,
-                            0.80,
-                            CENTER_GRID_W,
-                            CENTER_GRID_H,
-                            &mut center_cur,
-                        );
-                        sample_grid(
-                            probe_src,
-                            safe.w as usize,
-                            safe.h as usize,
-                            0.02,
-                            0.40,
-                            0.60,
-                            0.34,
-                            HUD_GRID_W,
-                            HUD_GRID_H,
-                            &mut hud_cur,
-                        );
+                            // Sample the 216 motion-grid pixels directly from raw GDI BGRA memory
+                            // (~0.001ms) BEFORE doing any BGRA->RGBA conversion or frame copy!
+                            sample_grid_bgra_subrect(
+                                bgra,
+                                cap_w,
+                                cap_h,
+                                safe_in_cap,
+                                0.14,
+                                0.72,
+                                0.10,
+                                0.80,
+                                CENTER_GRID_W,
+                                CENTER_GRID_H,
+                                &mut center_cur,
+                            );
+                            sample_grid_bgra_subrect(
+                                bgra,
+                                cap_w,
+                                cap_h,
+                                safe_in_cap,
+                                0.02,
+                                0.40,
+                                0.60,
+                                0.34,
+                                HUD_GRID_W,
+                                HUD_GRID_H,
+                                &mut hud_cur,
+                            );
 
-                        let frame_diff = if has_prev {
-                            mean_abs_diff(&center_cur, &center_prev)
-                        } else {
-                            255.0
-                        };
-                        center_prev.copy_from_slice(&center_cur);
-                        has_prev = true;
+                            let frame_diff = if has_prev {
+                                mean_abs_diff(&center_cur, &center_prev)
+                            } else {
+                                255.0
+                            };
+                            center_prev.copy_from_slice(&center_cur);
+                            has_prev = true;
 
-                        let c_hash = grid_hash(&center_cur);
-                        let h_hash = grid_hash(&hud_cur);
-                        let now = Instant::now();
-                        let epoch_now = now_ms();
+                            let c_hash = grid_hash(&center_cur);
+                            let h_hash = grid_hash(&hud_cur);
+                            let now = Instant::now();
+                            let epoch_now = now_ms();
 
-                        if frame_diff >= 9.0 {
-                            scene_in_motion = true;
-                            trigger_at = None;
-                        } else if scene_in_motion && frame_diff < 4.5 {
-                            scene_in_motion = false;
-                            trigger_at = Some(now + Duration::from_millis(35));
-                        }
-
-                        if !ocr_busy.load(Ordering::Acquire) {
-                            let manual_req = force_center.swap(false, Ordering::SeqCst);
-                            let deep_req = force_deep.swap(false, Ordering::SeqCst);
-                            let hud_req = force_hud.swap(false, Ordering::SeqCst);
-                            let due_ms = input_due_ms.load(Ordering::Relaxed);
-                            let input_due = due_ms > 0 && epoch_now >= due_ms;
-                            let modal_active = modal_open.load(Ordering::Relaxed);
-
-                            let hash_changed = c_hash != last_center_hash;
-                            if hash_changed {
-                                same_center_hash_scans = 0;
-                            }
-                            let settle_due = !scene_in_motion
-                                && trigger_at.map(|t| now >= t).unwrap_or(false)
-                                && hash_changed;
-
-                            let card_already_resolved = !hash_changed
-                                && resolved_card_hash
-                                    .lock()
-                                    .map(|g| !g.is_empty() && *g == c_hash)
-                                    .unwrap_or(false);
-
-                            let modal_retry_due = modal_active
-                                && !hash_changed
-                                && !card_already_resolved
-                                && same_center_hash_scans < 2
-                                && now.duration_since(last_center_at) >= Duration::from_millis(620);
-
-                            let world_heartbeat_ms = if scene_in_motion { 1300 } else { 900 };
-                            let heartbeat_due = modal_retry_due
-                                || (hash_changed
-                                    && now.duration_since(last_center_at)
-                                        >= Duration::from_millis(world_heartbeat_ms));
-
-                            let hud_changed = h_hash != last_hud_hash;
-                            let hud_due = vis.hud_visible
-                                && (hud_req
-                                    || (!modal_active
-                                        && ((hud_changed
-                                            && now.duration_since(last_hud_at)
-                                                >= Duration::from_millis(850))
-                                            || now.duration_since(last_hud_at)
-                                                >= Duration::from_millis(3000))));
-
-                            let center_due = vis.center_visible
-                                && (manual_req || deep_req || input_due || settle_due || heartbeat_due);
-
-                            if center_due {
-                                input_due_ms.store(0, Ordering::Relaxed);
+                            if frame_diff >= 9.0 {
+                                scene_in_motion = true;
                                 trigger_at = None;
-                                last_center_at = now;
-                                last_center_hash = c_hash.clone();
-                                same_center_hash_scans = same_center_hash_scans.saturating_add(1);
+                            } else if scene_in_motion && frame_diff < 4.5 {
+                                scene_in_motion = false;
+                                trigger_at = Some(now + Duration::from_millis(35));
+                            }
 
-                                let target_w = if deep_req {
-                                    960
-                                } else if manual_req {
-                                    768
-                                } else {
-                                    640
-                                };
-                                let dw = target_w.min(safe.w as usize);
-                                let dh = (((safe.h as f64) * (dw as f64) / (safe.w as f64)).round()
-                                    as usize)
-                                    .max(64);
-                                let crop = resize_rgba_bilinear(
-                                    probe_src,
-                                    safe.w as usize,
-                                    safe.h as usize,
-                                    dw,
-                                    dh,
-                                );
-                                // Fast memcpy of native-res header band (~0.08ms vs ~8ms full 1152x648 resize!)
-                                let header = slice_header_band(
-                                    probe_src,
-                                    safe.w as usize,
-                                    safe.h as usize,
-                                );
+                            if !ocr_busy.load(Ordering::Acquire) {
+                                let manual_req = force_center.swap(false, Ordering::SeqCst);
+                                let deep_req = force_deep.swap(false, Ordering::SeqCst);
+                                let hud_req = force_hud.swap(false, Ordering::SeqCst);
+                                let due_ms = input_due_ms.load(Ordering::Relaxed);
+                                let input_due = due_ms > 0 && epoch_now >= due_ms;
+                                let modal_active = modal_open.load(Ordering::Relaxed);
 
-                                ocr_busy.store(true, Ordering::Release);
-                                if tx
-                                    .try_send(OcrJob::Center {
-                                        crop,
+                                let hash_changed = c_hash != last_center_hash;
+                                if hash_changed {
+                                    same_center_hash_scans = 0;
+                                }
+                                let settle_due = !scene_in_motion
+                                    && trigger_at.map(|t| now >= t).unwrap_or(false)
+                                    && hash_changed;
+
+                                let card_already_resolved = !hash_changed
+                                    && resolved_card_hash
+                                        .lock()
+                                        .map(|g| !g.is_empty() && *g == c_hash)
+                                        .unwrap_or(false);
+
+                                let modal_retry_due = modal_active
+                                    && !hash_changed
+                                    && !card_already_resolved
+                                    && same_center_hash_scans < 2
+                                    && now.duration_since(last_center_at)
+                                        >= Duration::from_millis(620);
+
+                                let world_heartbeat_ms = if scene_in_motion { 1300 } else { 900 };
+                                let heartbeat_due = modal_retry_due
+                                    || (hash_changed
+                                        && now.duration_since(last_center_at)
+                                            >= Duration::from_millis(world_heartbeat_ms));
+
+                                let hud_changed = h_hash != last_hud_hash;
+                                let hud_due = vis.hud_visible
+                                    && (hud_req
+                                        || (!modal_active
+                                            && ((hud_changed
+                                                && now.duration_since(last_hud_at)
+                                                    >= Duration::from_millis(850))
+                                                || now.duration_since(last_hud_at)
+                                                    >= Duration::from_millis(3000))));
+
+                                let center_due = vis.center_visible
+                                    && (manual_req
+                                        || deep_req
+                                        || input_due
+                                        || settle_due
+                                        || heartbeat_due);
+
+                                if center_due
+                                    && convert_bgra_subrect_to_rgba(
+                                        bgra,
+                                        cap_w,
+                                        cap_h,
+                                        safe_in_cap,
+                                        &mut safe_rgba,
+                                    )
+                                {
+                                    input_due_ms.store(0, Ordering::Relaxed);
+                                    trigger_at = None;
+                                    last_center_at = now;
+                                    last_center_hash = c_hash.clone();
+                                    same_center_hash_scans =
+                                        same_center_hash_scans.saturating_add(1);
+
+                                    let target_w = if deep_req {
+                                        960
+                                    } else if manual_req {
+                                        768
+                                    } else {
+                                        640
+                                    };
+                                    let dw = target_w.min(safe.w as usize);
+                                    let dh = (((safe.h as f64) * (dw as f64) / (safe.w as f64))
+                                        .round()
+                                        as usize)
+                                        .max(64);
+                                    let crop = resize_rgba_bilinear(
+                                        &safe_rgba,
+                                        safe.w as usize,
+                                        safe.h as usize,
                                         dw,
                                         dh,
-                                        header,
-                                        c_hash,
-                                        monitor_label: mon.label.clone(),
-                                        is_manual: manual_req,
-                                        is_deep: deep_req,
-                                    })
-                                    .is_err()
-                                {
-                                    ocr_busy.store(false, Ordering::Release);
-                                }
-                            } else if hud_due {
-                                last_hud_at = now;
-                                last_hud_hash = h_hash.clone();
+                                    );
+                                    let header = slice_header_band(
+                                        &safe_rgba,
+                                        safe.w as usize,
+                                        safe.h as usize,
+                                    );
 
-                                let is_ultrawide =
-                                    (mon.width as f64) / (mon.height.max(1) as f64) > 1.85;
-                                let sx = if is_ultrawide { 0 } else { safe.x } as usize;
-                                let sy =
-                                    (safe.y + ((safe.h as f64) * 0.66).floor() as i32) as usize;
-                                let sw = if is_ultrawide {
-                                    ((safe.x as usize) + ((safe.w as f64) * 0.36).ceil() as usize)
-                                        .min((mon.width as usize).saturating_sub(sx))
-                                } else {
-                                    (((safe.w as f64) * 0.40).ceil() as usize)
-                                        .min((mon.width as usize).saturating_sub(sx))
-                                }
-                                .max(64);
-                                let sh = (((safe.h as f64) * 0.26).ceil() as usize)
-                                    .min((mon.height as usize).saturating_sub(sy))
-                                    .max(64);
+                                    ocr_busy.store(true, Ordering::Release);
+                                    if tx
+                                        .try_send(OcrJob::Center {
+                                            crop,
+                                            dw,
+                                            dh,
+                                            header,
+                                            c_hash,
+                                            monitor_label: mon.label.clone(),
+                                            is_manual: manual_req,
+                                            is_deep: deep_req,
+                                        })
+                                        .is_err()
+                                    {
+                                        ocr_busy.store(false, Ordering::Release);
+                                    }
+                                } else if hud_due {
+                                    let sw = hud_in_cap.w as usize;
+                                    let sh = hud_in_cap.h as usize;
+                                    let mut hud_sub = Vec::with_capacity(sw * sh * 4);
+                                    if convert_bgra_subrect_to_rgba(
+                                        bgra,
+                                        cap_w,
+                                        cap_h,
+                                        hud_in_cap,
+                                        &mut hud_sub,
+                                    ) {
+                                        last_hud_at = now;
+                                        last_hud_hash = h_hash.clone();
 
-                                let mut hud_sub = vec![0u8; sw * sh * 4];
-                                for row in 0..sh {
-                                    let s_off = ((sy + row) * (mon.width as usize) + sx) * 4;
-                                    let d_off = row * sw * 4;
-                                    hud_sub[d_off..d_off + sw * 4]
-                                        .copy_from_slice(&full_rgba[s_off..s_off + sw * 4]);
-                                }
-
-                                ocr_busy.store(true, Ordering::Release);
-                                if tx
-                                    .try_send(OcrJob::Hud {
-                                        hud_sub,
-                                        sw,
-                                        sh,
-                                        is_ultrawide,
-                                        h_hash,
-                                        monitor_label: mon.label.clone(),
-                                        is_manual: hud_req,
-                                    })
-                                    .is_err()
-                                {
-                                    ocr_busy.store(false, Ordering::Release);
+                                        ocr_busy.store(true, Ordering::Release);
+                                        if tx
+                                            .try_send(OcrJob::Hud {
+                                                hud_sub,
+                                                sw,
+                                                sh,
+                                                is_ultrawide: is_game_ultrawide,
+                                                h_hash,
+                                                monitor_label: mon.label.clone(),
+                                                is_manual: hud_req,
+                                            })
+                                            .is_err()
+                                        {
+                                            ocr_busy.store(false, Ordering::Release);
+                                        }
+                                    }
                                 }
                             }
-                        }
+                            cap_ms
+                        },
+                    ) {
 
                         if last_metrics_at.elapsed() >= Duration::from_millis(1000) {
                             let secs = last_metrics_at.elapsed().as_secs_f64().max(0.1);
@@ -1207,8 +1186,10 @@ pub fn inspect_vision_snapshot(monitor_index: i32) -> Value {
     };
     let capture_ms = (t_cap.elapsed().as_secs_f64() * 10000.0).round() / 10.0;
 
-    let safe = get_modal_safe_rect(mon.width, mon.height);
-    let use_safe_sub = safe.x != 0 || safe.w != mon.width || safe.h != mon.height;
+    let (_game, safe, hud_rect, is_ultrawide) =
+        compute_game_crop_regions(mon.width, mon.height, vis.fortnite_rect);
+    let use_safe_sub =
+        safe.x != 0 || safe.y != 0 || safe.w != mon.width || safe.h != mon.height;
     let mut safe_rgba: Vec<u8> = Vec::new();
     if use_safe_sub {
         let row_bytes = (safe.w as usize) * 4;
@@ -1231,19 +1212,10 @@ pub fn inspect_vision_snapshot(monitor_index: i32) -> Value {
     let center_res = extract_center_boxes(&center_crop, cw, ch, header.as_ref());
     let center_preview_url = encode_rgba_to_jpeg_data_url(&center_crop, cw, ch, 82);
 
-    let is_ultrawide = (mon.width as f64) / (mon.height.max(1) as f64) > 1.85;
-    let sx = if is_ultrawide { 0 } else { safe.x } as usize;
-    let sy = (safe.y + ((safe.h as f64) * 0.66).floor() as i32) as usize;
-    let sw = if is_ultrawide {
-        ((safe.x as usize) + ((safe.w as f64) * 0.36).ceil() as usize)
-            .min((mon.width as usize).saturating_sub(sx))
-    } else {
-        (((safe.w as f64) * 0.40).ceil() as usize).min((mon.width as usize).saturating_sub(sx))
-    }
-    .max(64);
-    let sh = (((safe.h as f64) * 0.26).ceil() as usize)
-        .min((mon.height as usize).saturating_sub(sy))
-        .max(64);
+    let sx = hud_rect.x as usize;
+    let sy = hud_rect.y as usize;
+    let sw = hud_rect.w as usize;
+    let sh = hud_rect.h as usize;
 
     let mut hud_sub = vec![0u8; sw * sh * 4];
     for row in 0..sh {

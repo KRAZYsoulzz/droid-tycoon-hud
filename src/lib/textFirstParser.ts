@@ -626,12 +626,13 @@ function assignBottomRowTokens(hud: ParsedHudUpdate, rawBotTokens: string[]): vo
       : rawBotTokens;
   const cleanKyber = (tok: string) => tok.replace(/^0+(\d+)$/, '$1');
 
-  // Only assign rebirthLevel when BOTH Rebirth and Kyber (2+ tokens) are present on the bottom row.
-  // At RB 0, the game hides the green Rebirth icon so only Kyber is shown — never mistake Kyber for RB!
+  // Bottom row now has up to 3 icons: RB | Kyber | Syndicate Tokens (e.g. 25 | 48 | 2.56K).
+  // Only assign rebirthLevel when 2+ tokens are present (at RB 0, the green RB icon is hidden so only Kyber shows).
+  // Always read Kyber from tokens[1] so Syndicate Tokens in tokens[2] never overwrite Kyber!
   if (tokens.length >= 2) {
     const rbVal = parseHudRebirthToken(tokens[0]);
     if (rbVal !== null) hud.rebirthLevel = rbVal;
-    hud.kyberCrystalsText = cleanKyber(tokens[tokens.length - 1]);
+    hud.kyberCrystalsText = cleanKyber(tokens[1]);
   } else if (tokens.length === 1) {
     hud.kyberCrystalsText = cleanKyber(tokens[0]);
   }

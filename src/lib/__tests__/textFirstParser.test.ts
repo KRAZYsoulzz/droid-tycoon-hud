@@ -526,16 +526,17 @@ describe('Text-First PaddleOCR ONNX Parser & PS5 Controller Triggers', () => {
     const bottomNoiseCases: Array<{ bot: string; rb: number; ky: string }> = [
       { bot: '340646', rb: 40, ky: '46' },
       { bot: '540646', rb: 40, ky: '46' },
-      { bot: 'C 40 7 46', rb: 40, ky: '46' },
-      { bot: 'C 40 49 46', rb: 40, ky: '46' },
+      { bot: '25 48 2.56K', rb: 25, ky: '48' },
+      { bot: 'C 40 46 2.56K', rb: 40, ky: '46' },
       { bot: '0 20 20', rb: 20, ky: '20' },
+      { bot: '0 25 48 2.56K', rb: 25, ky: '48' },
       { bot: 'C9 018', rb: 9, ky: '18' },
     ];
     for (const c of bottomNoiseCases) {
       const hud = parseHudCropFromTextBoxes(
         [
           box(30, 80, 420, 115, '543.25T 16.09K 453'),
-          box(180, 125, 380, 155, c.bot),
+          box(180, 125, 430, 155, c.bot),
         ],
         840,
         280
@@ -543,6 +544,23 @@ describe('Text-First PaddleOCR ONNX Parser & PS5 Controller Triggers', () => {
       expect(hud.rebirthLevel, `bot="${c.bot}" rb`).toBe(c.rb);
       expect(hud.kyberCrystalsText, `bot="${c.bot}" ky`).toBe(c.ky);
     }
+
+    // Separated 3-box bottom row (RB | Kyber | Syndicate Tokens, e.g. 25 | 48 | 2.56K)
+    // must assign 48 to Kyber and ignore 2.56K Syndicate Tokens!
+    const syndicateSepHud = parseHudCropFromTextBoxes(
+      [
+        box(28, 100, 170, 144, '15.26T'),
+        box(190, 102, 270, 120, '74.02K'),
+        box(290, 102, 355, 120, '895'),
+        box(190, 126, 230, 144, '25'),
+        box(260, 126, 305, 144, '48'),
+        box(335, 126, 415, 144, '2.56K'),
+      ],
+      512,
+      220
+    );
+    expect(syndicateSepHud.rebirthLevel).toBe(25);
+    expect(syndicateSepHud.kyberCrystalsText).toBe('48');
   });
 
   it('detects center-screen modal luma jump and stabilizes perceptual hash when static', () => {

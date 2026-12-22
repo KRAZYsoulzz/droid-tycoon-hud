@@ -22,12 +22,14 @@ import {
 import type { LastScanInfo } from '../App';
 import {
   GAME_DATA,
+  KYBER_COLOR_STYLES,
   RARITY_STYLES,
   VARIANT_ORDER,
   VARIANT_RANK,
   VARIANT_STYLES,
   formatChipCost,
   getNextVariant,
+  getVariantLabel,
 } from '../data';
 import { findFriendsNeedingDroid, isValidShareCode, normalizeShareCode } from '../lib/friendSync';
 import {
@@ -41,6 +43,7 @@ import type {
   AdvisorOptions,
   CycleId,
   FriendProfileSnapshot,
+  KyberColor,
   OwnedDroid,
   SellVerdict,
   UndoableNotice,
@@ -62,7 +65,12 @@ interface CompactHudProps {
   updateStatus?: UpdateStatusEvent | null;
   onInstallUpdate?: () => void;
   undoNotice: UndoableNotice | null;
-  activeCardToast?: { droidId: string; variant: VariantId; isIconic?: boolean } | null;
+  activeCardToast?: {
+    droidId: string;
+    variant: VariantId;
+    kyberColor?: KyberColor;
+    isIconic?: boolean;
+  } | null;
   onUndoNotice: () => void;
   onDismissUndo: () => void;
   onToggleMode: () => void;
@@ -560,6 +568,7 @@ export const CompactHud: React.FC<CompactHudProps> = ({
         <LiveCardToast
           droidId={activeCardToast.droidId}
           variant={activeCardToast.variant}
+          kyberColor={activeCardToast.kyberColor}
           verdict={activeCardVerdict}
           timeline={activeCardTimeline}
           friendMatches={activeCardFriendMatches}
@@ -1111,7 +1120,7 @@ export const CompactHud: React.FC<CompactHudProps> = ({
                     <span className="font-display truncate text-[13px] font-bold text-white">
                       {item.droidId}
                     </span>
-                    <VariantBadge variant={item.variant} />
+                    <VariantBadge variant={item.variant} kyberColor={item.kyberColor} />
                     {meta && <RarityBadge rarity={meta.rarity} />}
                   </div>
                   <div className="mt-1 flex items-center gap-2 min-w-0">
@@ -1128,8 +1137,14 @@ export const CompactHud: React.FC<CompactHudProps> = ({
                   {needsHigher && verdict?.targetVariant && (
                     <div className="mt-0.5 flex flex-wrap items-center gap-x-1 gap-y-0.5 text-[11px]">
                       <span className="text-slate-500">Have</span>
-                      <span className={`font-semibold ${VARIANT_STYLES[item.variant].text}`}>
-                        {VARIANT_STYLES[item.variant].label}
+                      <span
+                        className={`font-semibold ${
+                          item.variant === 'KYBER' && item.kyberColor
+                            ? KYBER_COLOR_STYLES[item.kyberColor].text
+                            : VARIANT_STYLES[item.variant].text
+                        }`}
+                      >
+                        {getVariantLabel(item.variant, item.kyberColor)}
                       </span>
                       <span className="text-slate-500" aria-hidden="true">→</span>
                       <span className="text-slate-500">Need</span>

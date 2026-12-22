@@ -2,12 +2,13 @@ import React from 'react';
 import { CheckCircle2, Crown, FlaskConical, Lock, ShieldAlert, Sparkles } from 'lucide-react';
 import { GAME_DATA, VARIANT_STYLES, formatChipCost } from '../data';
 import type { DroidNeedTimeline } from '../lib/sellAdvisor';
-import type { FriendDroidMatch, SellVerdict, VariantId } from '../types/game';
+import type { FriendDroidMatch, KyberColor, SellVerdict, VariantId } from '../types/game';
 import { VariantBadge } from './Badges';
 
 interface LiveCardToastProps {
   droidId: string;
   variant: VariantId;
+  kyberColor?: KyberColor;
   verdict: SellVerdict | null;
   timeline: DroidNeedTimeline;
   friendMatches?: FriendDroidMatch[];
@@ -18,16 +19,17 @@ interface LiveCardToastProps {
 export const LiveCardToast: React.FC<LiveCardToastProps> = ({
   droidId,
   variant,
+  kyberColor,
   verdict,
   timeline,
   friendMatches,
   floating = false,
   isIconic: isIconicProp = false,
 }) => {
-  const isIconic =
-    isIconicProp ||
-    GAME_DATA.droids[droidId]?.rarity === 'ICONIC' ||
-    Boolean(verdict?.headline?.startsWith('Iconic'));
+  const knownRarity = GAME_DATA.droids[droidId]?.rarity;
+  const isIconic = knownRarity
+    ? knownRarity === 'ICONIC'
+    : isIconicProp || Boolean(verdict?.headline?.startsWith('Iconic'));
   const isProtected = !isIconic && verdict?.kind === 'PROTECTED';
   const isSafe = !isIconic && verdict?.kind === 'SAFE_TO_SELL';
   const isFusion = !isIconic && (verdict?.kind === 'KEEP_FUSION' || (!timeline.nextNeed && Boolean(timeline.fusionNeed)));
@@ -80,7 +82,7 @@ export const LiveCardToast: React.FC<LiveCardToastProps> = ({
           <span className="font-display truncate pr-1 text-[15px] font-black italic tracking-tight uppercase text-white drop-shadow-[0_2px_0_rgba(0,0,0,0.8)]">
             {droidId}
           </span>
-          <VariantBadge variant={variant} />
+          <VariantBadge variant={variant} kyberColor={kyberColor} />
         </div>
         <span className="inline-flex items-center gap-1 rounded bg-[#0b1f29] border border-[#00eeff]/50 px-1.5 py-0.5 font-mono-tabular text-[9px] font-extrabold uppercase tracking-wider text-[#7df9ff] shrink-0">
           <span className="h-1.5 w-1.5 rounded-full bg-[#10f0a0] animate-pulse" />

@@ -10,6 +10,7 @@ import {
 import type {
   AdvisorOptions,
   CycleId,
+  KyberColor,
   OwnedDroid,
   RebirthCycle,
   RebirthSlotStatus,
@@ -59,8 +60,9 @@ export function getFusionCoveredBaseIds(droidId: string): string[] {
 }
 
 export function isIconicDroidId(droidId: string, explicitFlag?: boolean): boolean {
-  if (explicitFlag) return true;
-  return GAME_DATA.droids[droidId]?.rarity === 'ICONIC';
+  const known = GAME_DATA.droids[droidId];
+  if (known) return known.rarity === 'ICONIC';
+  return Boolean(explicitFlag);
 }
 
 export function evaluateScannedCardVerdict(params: {
@@ -964,6 +966,7 @@ export interface NewlySellableDroid {
   uid: string;
   droidId: string;
   variant: VariantId;
+  kyberColor?: KyberColor;
   estimatedCredits: number;
   estimatedChips: number;
 }
@@ -994,6 +997,7 @@ export function getNewlySafeToSellAfterRebirth(params: {
         uid: item.uid,
         droidId: item.droidId,
         variant: item.variant,
+        kyberColor: item.kyberColor,
         estimatedCredits: nextVerdict.estimatedCredits,
         estimatedChips: nextVerdict.estimatedChips,
       });

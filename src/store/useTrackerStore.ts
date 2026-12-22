@@ -403,12 +403,27 @@ export function useTrackerStore() {
           variant === 'SCOURGE' && !s.scourgedex.includes(droidId)
             ? [...s.scourgedex, droidId]
             : s.scourgedex;
-        const alreadyExists = s.inventory.some(
+        const existingIdx = s.inventory.findIndex(
           (i) => i.droidId === droidId && i.variant === variant
         );
-        if (alreadyExists) {
-          if (nextDroidex === s.droidex && nextScourge === s.scourgedex) return s;
-          return { ...s, droidex: nextDroidex, scourgedex: nextScourge };
+        if (existingIdx !== -1) {
+          const existing = s.inventory[existingIdx];
+          const shouldBackfillKyber =
+            variant === 'KYBER' && Boolean(kyberColor) && existing.kyberColor !== kyberColor;
+          if (!shouldBackfillKyber && nextDroidex === s.droidex && nextScourge === s.scourgedex) {
+            return s;
+          }
+          const nextInventory = shouldBackfillKyber
+            ? s.inventory.map((item, idx) =>
+                idx === existingIdx ? { ...item, kyberColor, updatedAt: now } : item
+              )
+            : s.inventory;
+          return {
+            ...s,
+            inventory: nextInventory,
+            droidex: nextDroidex,
+            scourgedex: nextScourge,
+          };
         }
         const nextItem: OwnedDroid = {
           uid: uid(),
@@ -443,7 +458,13 @@ export function useTrackerStore() {
           if (variant === 'SCOURGE' && !nextScourge.includes(item.droidId)) {
             nextScourge = [...nextScourge, item.droidId];
           }
-          return { ...item, variant, updatedAt: now, source };
+          return {
+            ...item,
+            variant,
+            kyberColor: variant === 'KYBER' ? item.kyberColor : undefined,
+            updatedAt: now,
+            source,
+          };
         });
         return { ...s, inventory, droidex: nextDroidex, scourgedex: nextScourge };
       });

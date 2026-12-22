@@ -748,7 +748,6 @@ pub fn show_card_toast(app: &AppHandle, state: &Mutex<WindowManagerState>, paylo
     let cur_size = win.outer_size().unwrap_or(PhysicalSize::new(0, 0));
     let moved_or_resized = cur_pos.x != x || cur_pos.y != y || cur_size.width as i32 != w || cur_size.height as i32 != hh;
     if moved_or_resized {
-        apply_rounded_corners(&win, true, 16);
         let _ = win.set_size(PhysicalSize::new(w as u32, hh as u32));
         let _ = win.set_position(PhysicalPosition::new(x, y));
         apply_rounded_corners_for_size(&win, w, hh, 16);
@@ -772,7 +771,6 @@ pub fn mark_toast_ready(app: &AppHandle, state: &Mutex<WindowManagerState>) -> O
         if let Some(win) = app.get_webview_window("toast") {
             let scale = win.scale_factor().unwrap_or(1.0);
             let (x, y, w, hh) = compute_toast_bounds(app, state, mon_idx, h, scale);
-            apply_rounded_corners(&win, true, 16);
             let _ = win.set_size(PhysicalSize::new(w as u32, hh as u32));
             let _ = win.set_position(PhysicalPosition::new(x, y));
             make_toast_non_activating(&win);
@@ -799,7 +797,6 @@ pub fn resize_card_toast(app: &AppHandle, state: &Mutex<WindowManagerState>, hei
         st.last_toast_height = next_h;
     }
     let (x, y, w, h) = compute_toast_bounds(app, state, monitor_index, next_h, scale);
-    apply_rounded_corners(&win, true, 16);
     let _ = win.set_size(PhysicalSize::new(w as u32, h as u32));
     let _ = win.set_position(PhysicalPosition::new(x, y));
     apply_rounded_corners_for_size(&win, w, h, 16);

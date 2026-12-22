@@ -521,19 +521,44 @@ export function extractHudRowTokens(lines: string[]): string[] {
   return tokens;
 }
 
+const TIER_RARITY_GLUE_PREFIX =
+  '(?:DEFAULT|DEFAYLT|GOLD|DIAMOND|RAINBOW|BESKAR|GALACTIC|STELLAR|KYBER|SCOURGE)';
+
 export function extractRarityFromLines(lines: string[]): RarityId | null {
   const upper = lines.join(' ').toUpperCase();
   for (const r of GAME_DATA.rarities) {
-    if (upper.includes(r)) return r;
+    if (new RegExp(`(?:\\b|${TIER_RARITY_GLUE_PREFIX}\\s*)${r}\\b`).test(upper)) return r;
   }
-  if (/ICONNC|1CONIC|IC0NIC|ICONIG|DEFAULTICONIC|DEFAYLTICONIC/.test(upper)) return 'ICONIC';
-  if (/MVTHIC|MYTH1C|MYTNIC|NVTHIC/.test(upper)) return 'MYTHIC';
-  if (/LEGEMDARY|LEGENOARY|LEGEND4RY|LEGFNDARY/.test(upper)) return 'LEGENDARY';
-  if (/\bEP[I1]C\b|(?:DEFAULT|GOLD|DIAMOND|RAINBOW|BESKAR|GALACTIC|STELLAR|KYBER|SCOURGE)\s*EP[I1N0O]C?\b/.test(upper)) {
+  if (
+    new RegExp(
+      `(?:\\b|${TIER_RARITY_GLUE_PREFIX}\\s*)(?:ICONNC|1CONIC|IC0NIC|ICONIG)\\b`
+    ).test(upper)
+  ) {
+    return 'ICONIC';
+  }
+  if (
+    new RegExp(`(?:\\b|${TIER_RARITY_GLUE_PREFIX}\\s*)(?:MVTHIC|MYTH1C|MYTNIC|NVTHIC)\\b`).test(
+      upper
+    )
+  ) {
+    return 'MYTHIC';
+  }
+  if (
+    new RegExp(
+      `(?:\\b|${TIER_RARITY_GLUE_PREFIX}\\s*)(?:LEGEMDARY|LEGENOARY|LEGEND4RY|LEGFNDARY)\\b`
+    ).test(upper)
+  ) {
+    return 'LEGENDARY';
+  }
+  if (new RegExp(`\\bEP[I1]C\\b|${TIER_RARITY_GLUE_PREFIX}\\s*EP[I1N0O]C?\\b`).test(upper)) {
     return 'EPIC';
   }
-  if (/\bR4RE\b|\bRAR[E3]\b/.test(upper)) return 'RARE';
-  if (/\bC0MMON\b|\bCOMM0N\b/.test(upper)) return 'COMMON';
+  if (new RegExp(`(?:\\b|${TIER_RARITY_GLUE_PREFIX}\\s*)(?:R4RE|RAR[E3])\\b`).test(upper)) {
+    return 'RARE';
+  }
+  if (new RegExp(`(?:\\b|${TIER_RARITY_GLUE_PREFIX}\\s*)(?:C0MMON|COMM0N)\\b`).test(upper)) {
+    return 'COMMON';
+  }
   return null;
 }
 
@@ -1237,44 +1262,8 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
         ...cleanCardNameRaw,
         ...cardTierRaw.filter((l) => !isNoiseCardLine(l)),
         ...cardTierAdaptive.filter((l) => !isNoiseCardLine(l)),
-        ...cleanCardMeta.slice(0, 5),
+        ...cleanCardMeta.slice(0, 3),
       ];
-      // Also inspect cleanCardActions with allowBareBase=false so horizontally merged rows like
-      // "DEFAULTICONIC AA SWAP 2/2" still yield explicit tier (BASE) and rarity (ICONIC)!
-      const explicitCardRarity = extractRarityFromLines([
-        ...cardHeaderLines,
-        ...cardAllMeta.filter((l) => !isNoiseCardLine(l)),
-        ...cleanCardActions,
-      ]);
-      const hasUnlistedIconicName = KNOWN_UNLISTED_ICONICS.some((e) =>
-        e.re.test([...cleanCardName, ...cardMeta].join(' '))
-      );
-
-      // Rarity cross-check: if the card header explicitly prints ICONIC (or a known unlisted Iconic like B2EMO),
-      // NEVER accept a fuzzy match onto a non-ICONIC droid (e.g. background "PITA" matching COMMON "PIT")!
-      let matchedName = rawMatchedName;
-      if (
-        matchedName &&
-        (explicitCardRarity === 'ICONIC' || hasUnlistedIconicName) &&
-        GAME_DATA.droids[matchedName]?.rarity !== 'ICONIC'
-      ) {
-        matchedName = null;
-      } else if (
-        matchedName &&
-        explicitCardRarity &&
-        GAME_DATA.droids[matchedName] &&
-        GAME_DATA.droids[matchedName].rarity !== explicitCardRarity
-      ) {
-        // Reject low-confidence fuzzy matches that contradict the explicit rarity printed on the card,
-        // while keeping exact/substring matches intact.
-        const exactUpper = [...cleanCardName, ...cleanCardNameRaw].join(' ').toUpperCase();
-        const normExact = exactUpper.replace(/[-_]+/g, ' ');
-        const normId = matchedName.replace(/[-_]+/g, ' ');
-        if (!exactUpper.includes(matchedName) && !normExact.includes(normId)) {
-          matchedName = null;
-        }
-      }
-
       // Colored Kyber cards print e.g. "PURPLE KYBER LEGENDARY"; if "KYBER" itself is clipped/glitched,
       // an explicit Kyber crystal color word in the card header still identifies KYBER cleanly.
       const headerKyberColor = extractKyberColorFromLines(cardHeaderLines);
@@ -1284,9 +1273,55 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
         (headerKyberColor ? 'KYBER' : null);
       const ocrMetaVariant = extractVariantFromLines([...cleanCardIncome, ...cleanCardMeta], false);
       const ocrVariant = ocrHeaderVariant ?? ocrMetaVariant;
+      const isKyberCard = ocrVariant === 'KYBER' || Boolean(headerKyberColor);
+
+      // Only extract explicit rarity from clean top header lines — never scan noisy cardAllMeta or cleanCardActions
+      // where non-activated card text or background Workshop labels can hallucinate ICONIC.
+      const rawHeaderRarity = extractRarityFromLines(cardHeaderLines);
+      const explicitCardRarity =
+        isKyberCard && rawHeaderRarity === 'ICONIC' ? null : rawHeaderRarity;
+      const hasUnlistedIconicName =
+        !isKyberCard &&
+        KNOWN_UNLISTED_ICONICS.some((e) =>
+          e.re.test([...cleanCardName, ...cleanCardMeta.slice(0, 3)].join(' '))
+        );
+
+      // Rarity cross-check: if the card explicitly prints an unlisted Iconic name (like B2EMO), reject background
+      // fuzzy matches (e.g. "PITA" -> "PIT"). Never let a stray ICONIC token override an exact matched non-ICONIC droid
+      // or any Kyber / colored-Kyber card.
+      let matchedName = rawMatchedName;
+      if (
+        matchedName &&
+        hasUnlistedIconicName &&
+        GAME_DATA.droids[matchedName]?.rarity !== 'ICONIC'
+      ) {
+        matchedName = null;
+      } else if (
+        matchedName &&
+        explicitCardRarity &&
+        !isKyberCard &&
+        GAME_DATA.droids[matchedName] &&
+        GAME_DATA.droids[matchedName].rarity !== explicitCardRarity
+      ) {
+        // Reject low-confidence fuzzy matches (like "PITA" -> "PIT") that contradict the explicit header rarity,
+        // while keeping word-bounded exact matches on known droids intact.
+        const exactUpper = [...cleanCardName, ...cleanCardNameRaw].join(' ').toUpperCase();
+        const normExact = exactUpper.replace(/[-_]+/g, ' ');
+        const normId = matchedName.replace(/[-_]+/g, ' ');
+        const escExact = matchedName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const escNorm = normId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const isExactWordMatch =
+          new RegExp(`\\b${escExact}\\b`).test(exactUpper) ||
+          new RegExp(`\\b${escNorm}\\b`).test(normExact);
+        if (!isExactWordMatch) {
+          matchedName = null;
+        }
+      }
+
       const ocrRarity =
+        (matchedName ? GAME_DATA.droids[matchedName]?.rarity : null) ??
         explicitCardRarity ??
-        (matchedName ? GAME_DATA.droids[matchedName]?.rarity ?? null : null);
+        null;
       const ocrType =
         extractDroidTypeFromLines(cardAllMeta) ??
         (matchedName ? GAME_DATA.droids[matchedName]?.type ?? null : null);
@@ -1339,8 +1374,10 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
         if (resolved) {
           const sellVariant = inferVariantFromSellChips(resolved.droidId, cardActions, cardSellBtn);
           const visualHint = scan.visualVariant ? normalizeVariantToken(scan.visualVariant) : null;
-          const isIconicDroid =
-            GAME_DATA.droids[resolved.droidId]?.rarity === 'ICONIC' || explicitCardRarity === 'ICONIC';
+          const canonicalRarity = GAME_DATA.droids[resolved.droidId]?.rarity;
+          const isIconicDroid = canonicalRarity
+            ? canonicalRarity === 'ICONIC'
+            : explicitCardRarity === 'ICONIC' && !isKyberCard;
           // Priority: explicit header tier text -> exact sell-button value -> stat-verified income match -> meta fallback -> visual color hint -> Iconic BASE default.
           const variant =
             ocrHeaderVariant ??
@@ -1352,9 +1389,10 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
             (isIconicDroid ? 'BASE' : null);
           const kyberColor =
             resolved.kyberColor ??
-            (variant === 'KYBER' ? extractKyberColorFromLines(cardAllMeta) : undefined);
-          const rarity =
-            explicitCardRarity ?? GAME_DATA.droids[resolved.droidId]?.rarity ?? null;
+            (variant === 'KYBER'
+              ? headerKyberColor ?? extractKyberColorFromLines(cardAllMeta)
+              : undefined);
+          const rarity = canonicalRarity ?? explicitCardRarity ?? null;
 
           modal = {
             kind: 'droid_card',

@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import {
   GAME_DATA,
+  KYBER_COLOR_STYLES,
   RARITY_STYLES,
   VARIANT_ORDER,
   VARIANT_RANK,
@@ -20,6 +21,7 @@ import {
   formatChipCost,
   formatCompactNumber,
   getNextVariant,
+  getVariantLabel,
 } from '../../data';
 import type { TrackerState } from '../../store/useTrackerStore';
 import type {
@@ -627,7 +629,7 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
                           >
                             <ChevronLeft className="h-3.5 w-3.5" />
                           </button>
-                          <VariantBadge variant={item.variant} compact />
+                          <VariantBadge variant={item.variant} kyberColor={item.kyberColor} compact />
                           <button
                             type="button"
                             onClick={() => nextVar && onUpgradeDroid(item.uid)}
@@ -645,8 +647,14 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
                         {needsHigher && verdict?.targetVariant && (
                           <div className="mt-0.5 flex flex-wrap items-center gap-x-1 gap-y-0.5 text-[11px]">
                             <span className="text-slate-400">Have</span>
-                            <span className={`font-semibold ${VARIANT_STYLES[item.variant].text}`}>
-                              {VARIANT_STYLES[item.variant].label}
+                            <span
+                              className={`font-semibold ${
+                                item.variant === 'KYBER' && item.kyberColor
+                                  ? KYBER_COLOR_STYLES[item.kyberColor].text
+                                  : VARIANT_STYLES[item.variant].text
+                              }`}
+                            >
+                              {getVariantLabel(item.variant, item.kyberColor)}
                             </span>
                             <span className="text-slate-500" aria-hidden="true">→</span>
                             <span className="text-slate-400">Need</span>
@@ -734,7 +742,7 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
                           <span className="font-display truncate text-sm font-bold text-white">
                             {item.droidId}
                           </span>
-                          <VariantBadge variant={item.variant} compact />
+                          <VariantBadge variant={item.variant} kyberColor={item.kyberColor} compact />
                         </div>
                         <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-400">
                           {meta && <RarityBadge rarity={meta.rarity} compact />}
@@ -775,7 +783,15 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
                         {needsHigher && verdict.targetVariant && (
                           <div className="flex flex-wrap items-center gap-x-1 gap-y-0.5 text-[11px]">
                             <span className="text-slate-400">Have</span>
-                            <span className={`font-semibold ${vStyle.text}`}>{vStyle.label}</span>
+                            <span
+                              className={`font-semibold ${
+                                item.variant === 'KYBER' && item.kyberColor
+                                  ? KYBER_COLOR_STYLES[item.kyberColor].text
+                                  : vStyle.text
+                              }`}
+                            >
+                              {getVariantLabel(item.variant, item.kyberColor)}
+                            </span>
                             <span className="text-slate-500" aria-hidden="true">→</span>
                             <span className="text-slate-400">Need</span>
                             <span className={`font-semibold ${VARIANT_STYLES[verdict.targetVariant].text}`}>
@@ -845,7 +861,11 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
                 <span className="font-display truncate text-xs font-bold text-white">
                   {mostRecentScanned.droidId}
                 </span>
-                <VariantBadge variant={mostRecentScanned.variant} compact />
+                <VariantBadge
+                  variant={mostRecentScanned.variant}
+                  kyberColor={mostRecentScanned.kyberColor}
+                  compact
+                />
               </div>
               <VerdictBadge verdict={recentVerdict} compact />
             </div>

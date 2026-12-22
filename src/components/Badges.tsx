@@ -7,8 +7,8 @@ import {
   Shield,
   Sparkles,
 } from 'lucide-react';
-import { RARITY_STYLES, VARIANT_STYLES } from '../data';
-import type { RarityId, SellVerdict, VariantId } from '../types/game';
+import { KYBER_COLOR_STYLES, RARITY_STYLES, VARIANT_STYLES } from '../data';
+import type { KyberColor, RarityId, SellVerdict, VariantId } from '../types/game';
 
 import gonkEmblemImg from '../assets/images/gonk_emblem_icon_1797089852819.jpg';
 
@@ -29,11 +29,16 @@ export const BrandMark: React.FC<{ size?: number }> = ({ size = 24 }) => (
 /**
  * Clean frosted variant tier indicator with calibrated color swatch + text.
  */
-export const VariantBadge: React.FC<{ variant: VariantId; compact?: boolean; size?: 'sm' | 'md' }> = ({
-  variant,
-  size = 'sm',
-}) => {
-  const st = VARIANT_STYLES[variant] ?? VARIANT_STYLES.BASE;
+export const VariantBadge: React.FC<{
+  variant: VariantId;
+  kyberColor?: KyberColor | null;
+  compact?: boolean;
+  size?: 'sm' | 'md';
+}> = ({ variant, kyberColor, size = 'sm' }) => {
+  const st =
+    variant === 'KYBER' && kyberColor && KYBER_COLOR_STYLES[kyberColor]
+      ? KYBER_COLOR_STYLES[kyberColor]
+      : VARIANT_STYLES[variant] ?? VARIANT_STYLES.BASE;
   return (
     <span
       className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-0.5 font-semibold border backdrop-blur-sm ${st.badgeBg} ${st.border} ${

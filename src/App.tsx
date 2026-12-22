@@ -4,10 +4,23 @@ import { CompactHud } from './components/CompactHud';
 import { MiniHud } from './components/MiniHud';
 import { TopBarHud } from './components/TopBarHud';
 import { FeedbackModal } from './components/FeedbackModal';
+import {
+  CHANGELOG_SEEN_KEY,
+  CURRENT_CHANGELOG_VERSION,
+  ChangelogModal,
+} from './components/ChangelogModal';
 import { RebirthSellModal, type RebirthSellNotice } from './components/RebirthSellModal';
 import { TipCreatorModal } from './components/TipCreatorModal';
 import { TutorialModal } from './components/TutorialModal';
-import { GAME_DATA, VARIANT_RANK, VARIANT_STYLES, getNextVariant, getPreviousVariant, parseCompactNumber } from './data';
+import {
+  GAME_DATA,
+  VARIANT_RANK,
+  VARIANT_STYLES,
+  getNextVariant,
+  getPreviousVariant,
+  getVariantLabel,
+  parseCompactNumber,
+} from './data';
 import { parseScannerFrame, type OcrScanOutput } from './lib/ocrParser';
 import {
   evaluateInventory,
@@ -132,8 +145,16 @@ export function App() {
   const [activeCardToast, setActiveCardToast] = useState<{
     droidId: string;
     variant: VariantId;
+    kyberColor?: KyberColor;
     isIconic?: boolean;
   } | null>(null);
+  const hideCardToastTimerRef = useRef<number | null>(null);
+  const clearHideCardToastTimer = useCallback(() => {
+    if (hideCardToastTimerRef.current !== null) {
+      window.clearTimeout(hideCardToastTimerRef.current);
+      hideCardToastTimerRef.current = null;
+    }
+  }, []);
   const [appVersion, setAppVersion] = useState<string | undefined>(undefined);
   const [friendProfiles, setFriendProfiles] = useState<Record<string, FriendProfileSnapshot>>({});
   const [friendSyncStatus, setFriendSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'error'>('idle');
@@ -165,6 +186,13 @@ export function App() {
       return false;
     }
   });
+  const [showChangelogModal, setShowChangelogModal] = useState(() => {
+    try {
+      return localStorage.getItem(CHANGELOG_SEEN_KEY) !== CURRENT_CHANGELOG_VERSION;
+    } catch {
+      return false;
+    }
+  });
 
   const handleCloseTutorial = useCallback(() => {
     setShowTutorialModal(false);
@@ -173,6 +201,24 @@ export function App() {
     } catch {
       // ignore storage errors
     }
+  }, []);
+
+  const handleCloseChangelog = useCallback(() => {
+    setShowChangelogModal(false);
+    try {
+      localStorage.setItem(CHANGELOG_SEEN_KEY, CURRENT_CHANGELOG_VERSION);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (hideCardToastTimerRef.current !== null) {
+        window.clearTimeout(hideCardToastTimerRef.current);
+        hideCardToastTimerRef.current = null;
+      }
+    };
   }, []);
 
   const sellMachineRef = useRef<SellMachineState>(createInitialSellMachineState());
@@ -623,6 +669,7 @@ export function App() {
       // show a clean "ICONIC · NOT IN REBIRTHS" toast and never pollute Rebirth inventory or arm sells!
       if (iconicCard) {
         if (hasOwnerControls && (isManual || Date.now() - lastCloseCardAtRef.current >= 450)) {
+          clearHideCardToastTimer();
           setActiveCardToast({ droidId, variant, isIconic: true });
         }
         const iconicKey = `ICONIC:${droidId}:${variant}`;
@@ -656,8 +703,19 @@ export function App() {
       }
 
       // Always show the live Droid Info Panel toast while the card is open (even if already in base)
+      const existingKyberColor =
+        variant === 'KYBER'
+          ? kyberColor ??
+            state.inventory.find((i) => i.droidId === droidId && i.variant === 'KYBER')?.kyberColor
+          : undefined;
       if (hasOwnerControls && (isManual || Date.now() - lastCloseCardAtRef.current >= 450)) {
-        setActiveCardToast({ droidId, variant, isIconic: false });
+        clearHideCardToastTimer();
+        setActiveCardToast({
+          droidId,
+          variant,
+          ...(existingKyberColor ? { kyberColor: existingKyberColor } : {}),
+          isIconic: false,
+        });
       }
 
       const cardKey = `${droidId}:${variant}`;
@@ -743,6 +801,9 @@ export function App() {
       if (alreadyInBase) {
         pendingCardAddRef.current = null;
         recentCardVariantRef.current = { droidId, variant, ts: nowMs };
+        if (variant === 'KYBER' && kyberColor) {
+          addDroidFromScan(droidId, variant, detectedLocation, 'ocr-card', kyberColor);
+        }
       } else if (state.autoApplyCardAdds && hasOwnerControls) {
         let shouldAdd = true;
         if (!isManual && ownsSameDroidDifferentVariant) {
@@ -772,7 +833,7 @@ export function App() {
             kind: 'added',
             titleLabel: 'Logged to Base',
             source: 'scan',
-            message: `Logged ${droidId} (${VARIANT_STYLES[variant].label})`,
+            message: `Logged ${droidId} (${getVariantLabel(variant, kyberColor)})`,
             droidId,
             variant,
             timestamp: nowMs,
@@ -795,6 +856,7 @@ export function App() {
     },
     [
       addDroidFromScan,
+      clearHideCardToastTimer,
       executeSellAction,
       promoteDroidByNameAndVariant,
       pushDetection,
@@ -1587,6 +1649,7 @@ export function App() {
           ny: ev.ny,
         });
         if (ev.action === 'close_card' || ev.action === 'confirm_sell') {
+          clearHideCardToastTimer();
           lastCloseCardAtRef.current = Date.now();
           setActiveCardToast(null);
         }
@@ -1607,7 +1670,20 @@ export function App() {
           tpl: ev.usedTemplate,
           ...(ev.diagnostics ? { diag: ev.diagnostics } : {}),
         });
-        if (ev.screenKind !== 'droid_card') {
+        if (ev.screenKind === 'droid_card') {
+          clearHideCardToastTimer();
+        } else if (ev.screenKind === 'hud') {
+          // ~400ms grace period before clearing on noisy OCR transition to 'hud' so a single
+          // dropped frame while viewing a card never flashes/re-shows the floating toast.
+          if (hideCardToastTimerRef.current === null) {
+            hideCardToastTimerRef.current = window.setTimeout(() => {
+              hideCardToastTimerRef.current = null;
+              setActiveCardToast(null);
+            }, 400);
+          }
+        } else {
+          // Instant clear on sell_modal, droid_sold, upgrade_modal, rebirth_modal, super_rebirth_modal
+          clearHideCardToastTimer();
           setActiveCardToast(null);
         }
         if (ev.screenKind === 'hud') {
@@ -1710,6 +1786,7 @@ export function App() {
       }
     },
     [
+      clearHideCardToastTimer,
       executeSellAction,
       paddleStatus?.ready,
       processScanResult,
@@ -2724,6 +2801,7 @@ export function App() {
           return {
             droidId: activeCardToast.droidId,
             variant: activeCardToast.variant,
+            ...(activeCardToast.kyberColor ? { kyberColor: activeCardToast.kyberColor } : {}),
             verdict,
             timeline,
             isIconic: Boolean(activeCardToast.isIconic),
@@ -2735,6 +2813,7 @@ export function App() {
     const nextKey = [
       cardPayload?.droidId ?? '',
       cardPayload?.variant ?? '',
+      cardPayload?.kyberColor ?? '',
       cardPayload?.verdict?.kind ?? '',
       cardPayload?.friendMatches?.map((m) => `${m.shareCode}:${m.firstNeededRb}:${m.viaShortcutFor ?? ''}`).join(',') ?? '',
       flashToast?.id ?? '',
@@ -2862,6 +2941,9 @@ export function App() {
             onClose={handleCloseTutorial}
             onOpenTip={() => setShowTipModal(true)}
           />
+        )}
+        {!showTutorialModal && showChangelogModal && (
+          <ChangelogModal onClose={handleCloseChangelog} />
         )}
         {showTipModal && <TipCreatorModal onClose={() => setShowTipModal(false)} />}
         {showFeedbackModal && (
@@ -3002,6 +3084,9 @@ export function App() {
           onClose={handleCloseTutorial}
           onOpenTip={() => setShowTipModal(true)}
         />
+      )}
+      {!showTutorialModal && showChangelogModal && (
+        <ChangelogModal onClose={handleCloseChangelog} />
       )}
       {showTipModal && <TipCreatorModal onClose={() => setShowTipModal(false)} />}
       {showFeedbackModal && (

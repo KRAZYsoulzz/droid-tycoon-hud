@@ -82,7 +82,7 @@ export const RebirthSellModal: React.FC<RebirthSellModalProps> = ({
                 <span className="font-display truncate text-[12px] font-bold text-white">
                   {item.droidId}
                 </span>
-                <VariantBadge variant={item.variant} />
+                <VariantBadge variant={item.variant} kyberColor={item.kyberColor} />
               </div>
               <div className="shrink-0 text-right font-mono-tabular text-[10px] font-semibold text-emerald-200">
                 {item.estimatedCredits > 0

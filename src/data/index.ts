@@ -1,5 +1,5 @@
 import rawData from './gameData.json';
-import type { GameData, VariantId, RarityId } from '../types/game';
+import type { GameData, KyberColor, RarityId, VariantId } from '../types/game';
 
 export const GAME_DATA = rawData as unknown as GameData;
 
@@ -142,6 +142,58 @@ export const VARIANT_STYLES: Record<
     glow: '',
   },
 };
+
+export const KYBER_COLOR_STYLES: Record<
+  KyberColor,
+  {
+    label: string;
+    short: string;
+    badgeBg: string;
+    border: string;
+    text: string;
+    swatch: string;
+  }
+> = {
+  GREEN: {
+    label: 'Green Kyber',
+    short: 'Green Kyber',
+    badgeBg: 'bg-emerald-500/16',
+    border: 'border-emerald-400/45',
+    text: 'text-emerald-300',
+    swatch: 'bg-emerald-400',
+  },
+  BLUE: {
+    label: 'Blue Kyber',
+    short: 'Blue Kyber',
+    badgeBg: 'bg-sky-500/16',
+    border: 'border-sky-400/45',
+    text: 'text-sky-300',
+    swatch: 'bg-sky-400',
+  },
+  PURPLE: {
+    label: 'Purple Kyber',
+    short: 'Purple Kyber',
+    badgeBg: 'bg-purple-500/18',
+    border: 'border-purple-400/45',
+    text: 'text-purple-300',
+    swatch: 'bg-purple-400',
+  },
+  YELLOW: {
+    label: 'Yellow Kyber',
+    short: 'Yellow Kyber',
+    badgeBg: 'bg-yellow-400/16',
+    border: 'border-yellow-300/45',
+    text: 'text-yellow-200',
+    swatch: 'bg-yellow-300',
+  },
+};
+
+export function getVariantLabel(variant: VariantId, kyberColor?: KyberColor | null): string {
+  if (variant === 'KYBER' && kyberColor && KYBER_COLOR_STYLES[kyberColor]) {
+    return KYBER_COLOR_STYLES[kyberColor].label;
+  }
+  return VARIANT_STYLES[variant]?.label ?? variant;
+}
 
 export const RARITY_STYLES: Record<RarityId, { label: string; text: string; dot: string; pill: string }> = {
   COMMON: { label: 'Common', text: 'text-slate-400', dot: 'bg-slate-400', pill: 'text-slate-400' },

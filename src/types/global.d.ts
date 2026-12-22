@@ -320,6 +320,7 @@ export interface CardToastPayload {
   card?: {
     droidId: string;
     variant: string;
+    kyberColor?: string;
     verdict: unknown;
     timeline: unknown;
     isIconic?: boolean;

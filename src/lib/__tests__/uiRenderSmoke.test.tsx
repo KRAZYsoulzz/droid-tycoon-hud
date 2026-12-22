@@ -1,5 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { VariantBadge } from '../../components/Badges';
+import { CURRENT_CHANGELOG_VERSION, ChangelogModal } from '../../components/ChangelogModal';
 import { CommandDeck } from '../../components/CommandDeck';
 import { CompactHud } from '../../components/CompactHud';
 import { LiveCardToast } from '../../components/LiveCardToast';
@@ -193,5 +195,144 @@ describe('UI Modes & LiveCardToast Render Smoke Suite', () => {
     expect(deckWatcherHtml).toContain('Feedback');
     expect(deckWatcherHtml).not.toContain('Legacy WinRT Fallback Tools');
     expect(deckWatcherHtml).not.toContain('WGC GPU Capture');
+  });
+
+  it('renders Kyber crystal colors in CompactHud, CommandDeck Overview, LiveCardToast, and renders v2.0.15 ChangelogModal', () => {
+    const now = Date.now();
+    const kyberState = {
+      ...baseState,
+      inventory: [
+        {
+          uid: 'kyber-r7',
+          droidId: 'R7',
+          variant: 'KYBER' as const,
+          kyberColor: 'PURPLE' as const,
+          location: 'work' as const,
+          addedAt: now,
+          updatedAt: now,
+          source: 'ocr-card' as const,
+        },
+        ...baseState.inventory,
+      ],
+    };
+    const kyberVerdicts = evaluateInventory(
+      kyberState.inventory,
+      kyberState.cycleId,
+      kyberState.currentRebirth,
+      kyberState.advisorOptions
+    );
+
+    expect(renderToStaticMarkup(<VariantBadge variant="KYBER" kyberColor="PURPLE" />)).toContain(
+      'Purple Kyber'
+    );
+    expect(renderToStaticMarkup(<VariantBadge variant="KYBER" kyberColor="YELLOW" />)).toContain(
+      'Yellow Kyber'
+    );
+    expect(renderToStaticMarkup(<VariantBadge variant="KYBER" />)).toContain('>Kyber<');
+
+    const compactListHtml = renderToStaticMarkup(
+      <CompactHud
+        state={kyberState}
+        verdicts={kyberVerdicts}
+        isClickThrough={false}
+        isScanning={false}
+        lastScanInfo={null}
+        streamMetrics={null}
+        undoNotice={null}
+        activeCardToast={{
+          droidId: 'R7',
+          variant: 'KYBER',
+          kyberColor: 'PURPLE',
+          isIconic: false,
+        }}
+        onUndoNotice={noop}
+        onDismissUndo={noop}
+        onToggleMode={noop}
+        onToggleClickThrough={noop}
+        onScanNow={noop}
+        onToggleAutoScan={noop}
+        onToggleVisitingMode={noop}
+        onChangeCycle={noop}
+        onChangeRebirth={noop}
+        onCompleteRebirth={noop}
+        onUpdateAdvisorOptions={noop}
+        onAddDroid={noop}
+        onFulfillRebirthReq={noop}
+        onUpgradeDroid={noop}
+        onRemoveDroid={noop}
+        onSellAllSafe={noop}
+        onMinimize={noop}
+        onClose={noop}
+        onOpenTutorial={noop}
+        onOpenTip={noop}
+        onOpenFeedback={noop}
+        friendProfiles={{}}
+        onAddFriend={() => true}
+        onRemoveFriend={noop}
+      />
+    );
+    expect(compactListHtml).toContain('Purple Kyber');
+    expect(compactListHtml).not.toContain('ICONIC · NOT IN REBIRTHS');
+
+    const deckOverviewHtml = renderToStaticMarkup(
+      <CommandDeck
+        state={kyberState}
+        verdicts={kyberVerdicts}
+        activeTab="inventory"
+        isScanning={false}
+        monitors={[{ index: 0, label: 'Display 1 (2560x1440) · Primary' }]}
+        hasGeminiKey={false}
+        lastScanInfo={null}
+        streamMetrics={null}
+        calibrationSummary={{}}
+        calibratingAnchor={null}
+        undoNotice={null}
+        onUndoNotice={noop}
+        onDismissUndo={noop}
+        onTabChange={noop}
+        onToggleMode={noop}
+        onMinimize={noop}
+        onClose={noop}
+        onChangeCycle={noop}
+        onChangeRebirth={noop}
+        onCompleteRebirth={noop}
+        onUpdateSuperRebirth={noop}
+        onPerformSuperRebirth={noop}
+        onAddDroid={noop}
+        onFulfillRebirthReq={noop}
+        onUpdateVariant={noop}
+        onUpdateLocation={noop}
+        onUpgradeDroid={noop}
+        onRemoveDroid={noop}
+        onSellAllSafe={noop}
+        onToggleDroidex={noop}
+        onUpdateAdvisorOptions={noop}
+        onScanNow={noop}
+        onTestScreenshot={noop}
+        onCalibrateAnchor={noop}
+        onResetCalibration={noop}
+        onToggleAutoScan={noop}
+        onToggleVisitingMode={noop}
+        onSetScannerConfig={noop}
+        onLoadDemo={noop}
+        onClearInventory={noop}
+        onOpenTutorial={noop}
+        onOpenTip={noop}
+        onOpenFeedback={noop}
+        friendProfiles={{}}
+        friendSyncStatus="idle"
+        friendSyncError={null}
+        onUpdateFriendSync={noop}
+        onAddFriend={() => true}
+        onRemoveFriend={noop}
+        onRefreshFriends={noop}
+      />
+    );
+    expect(deckOverviewHtml).toContain('Purple Kyber');
+
+    const changelogHtml = renderToStaticMarkup(<ChangelogModal onClose={noop} />);
+    expect(changelogHtml).toContain(`v${CURRENT_CHANGELOG_VERSION}`);
+    expect(changelogHtml).toContain('Kyber Crystal Colors');
+    expect(changelogHtml).toContain('Syndicate Tokens');
   });
 });

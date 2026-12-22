@@ -4,20 +4,20 @@ use image::ExtendedColorType;
 use serde::Serialize;
 
 #[cfg(windows)]
-use windows::Win32::Foundation::{BOOL, HWND, LPARAM, RECT};
+use windows::Win32::Foundation::{BOOL, HWND, LPARAM, POINT, RECT};
 #[cfg(windows)]
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 #[cfg(windows)]
 use windows::Win32::Graphics::Gdi::{
-    BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, EnumDisplayMonitors,
-    GetDC, GetMonitorInfoW, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
-    DIB_RGB_COLORS, HDC, HMONITOR, MONITORINFO, SRCCOPY,
+    BitBlt, ClientToScreen, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject,
+    EnumDisplayMonitors, GetDC, GetMonitorInfoW, ReleaseDC, SelectObject, BITMAPINFO,
+    BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HDC, HMONITOR, MONITORINFO, SRCCOPY,
 };
 #[cfg(windows)]
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 #[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetClassNameW, GetWindowLongW, GetWindowRect, GetWindowTextW,
+    EnumWindows, GetClassNameW, GetClientRect, GetWindowLongW, GetWindowRect, GetWindowTextW,
     GetWindowThreadProcessId, IsIconic, IsWindowVisible, GWL_EXSTYLE, WS_EX_TOOLWINDOW,
     WS_EX_TRANSPARENT,
 };
@@ -136,7 +136,7 @@ pub fn resolve_monitor(monitor_index: i32) -> MonitorInfo {
         .unwrap_or_else(|| mons[0].clone())
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct SafeRect {
     pub x: i32,
     pub y: i32,
@@ -144,7 +144,7 @@ pub struct SafeRect {
     pub h: i32,
 }
 
-/// Computes the centered 16:9 safe modal viewport inside any monitor (handles 16:9, 16:10, 21:9, 32:9).
+/// Computes the centered 16:9 safe modal viewport inside any viewport (handles 16:9, 16:10, 21:9, 32:9).
 pub fn get_modal_safe_rect(w: i32, h: i32) -> SafeRect {
     let aspect = (w as f64) / (h.max(1) as f64);
     if aspect > 1.85 {
@@ -158,6 +158,160 @@ pub fn get_modal_safe_rect(w: i32, h: i32) -> SafeRect {
         };
     }
     SafeRect { x: 0, y: 0, w, h }
+}
+
+/// Resolves the monitor-relative `(game_rect, center_safe_rect, hud_rect, is_game_ultrawide)`
+/// anchored to Fortnite's actual window rect on `mon` when known (falling back to the full monitor).
+/// Fixes 49" 5120x1440 ultrawide monitors playing centered 2560x1440 so HUD crops start at `game.x`
+/// instead of hardcoding `sx = 0` from the monitor's 32:9 aspect ratio.
+pub fn compute_game_crop_regions(
+    mon_w: i32,
+    mon_h: i32,
+    fn_local: Option<SafeRect>,
+) -> (SafeRect, SafeRect, SafeRect, bool) {
+    let mw = mon_w.max(64);
+    let mh = mon_h.max(64);
+    let game = match fn_local {
+        Some(r) => {
+            let gx = r.x.clamp(0, mw - 1);
+            let gy = r.y.clamp(0, mh - 1);
+            let gw = r.w.clamp(64.min(mw - gx), mw - gx);
+            let gh = r.h.clamp(64.min(mh - gy), mh - gy);
+            SafeRect {
+                x: gx,
+                y: gy,
+                w: gw,
+                h: gh,
+            }
+        }
+        None => SafeRect {
+            x: 0,
+            y: 0,
+            w: mw,
+            h: mh,
+        },
+    };
+
+    let inner_safe = get_modal_safe_rect(game.w, game.h);
+    let safe = SafeRect {
+        x: game.x + inner_safe.x,
+        y: game.y + inner_safe.y,
+        w: inner_safe.w,
+        h: inner_safe.h,
+    };
+
+    let is_game_ultrawide = (game.w as f64) / (game.h.max(1) as f64) > 1.85;
+    let hud_x = if is_game_ultrawide { game.x } else { safe.x };
+    let hud_y = (safe.y + ((safe.h as f64) * 0.66).floor() as i32).clamp(0, mh - 1);
+    let max_hud_w = (game.x + game.w - hud_x).max(1).min((mw - hud_x).max(1));
+    let raw_hud_w = if is_game_ultrawide {
+        inner_safe.x + ((safe.w as f64) * 0.36).ceil() as i32
+    } else {
+        ((safe.w as f64) * 0.40).ceil() as i32
+    };
+    let hud_w = raw_hud_w.min(max_hud_w).max(64.min(max_hud_w));
+
+    let max_hud_h = (game.y + game.h - hud_y).max(1).min((mh - hud_y).max(1));
+    let hud_h = (((safe.h as f64) * 0.26).ceil() as i32)
+        .min(max_hud_h)
+        .max(64.min(max_hud_h));
+
+    let hud_rect = SafeRect {
+        x: hud_x,
+        y: hud_y,
+        w: hud_w,
+        h: hud_h,
+    };
+
+    (game, safe, hud_rect, is_game_ultrawide)
+}
+
+/// Samples a small BT.601 luma grid directly from a native Win32 top-down `BGRA` buffer
+/// within `sub` (`~0.001ms`, zero heap allocations, zero full-frame BGRA->RGBA conversion!).
+pub fn sample_grid_bgra_subrect(
+    bgra: &[u8],
+    stride_w: usize,
+    stride_h: usize,
+    sub: SafeRect,
+    x0_frac: f32,
+    x_span_frac: f32,
+    y0_frac: f32,
+    y_span_frac: f32,
+    gw: usize,
+    gh: usize,
+    out: &mut [u8],
+) {
+    if stride_w == 0
+        || stride_h == 0
+        || sub.w <= 0
+        || sub.h <= 0
+        || bgra.len() < stride_w * stride_h * 4
+        || out.len() < gw * gh
+    {
+        return;
+    }
+    let sub_x = (sub.x.max(0) as usize).min(stride_w - 1);
+    let sub_y = (sub.y.max(0) as usize).min(stride_h - 1);
+    let sub_w = (sub.w as usize).min(stride_w - sub_x).max(1);
+    let sub_h = (sub.h as usize).min(stride_h - sub_y).max(1);
+
+    let x_start = ((sub_w as f32) * x0_frac) as usize;
+    let x_span = (((sub_w as f32) * x_span_frac) as usize).max(1);
+    let y_start = ((sub_h as f32) * y0_frac) as usize;
+    let y_span = (((sub_h as f32) * y_span_frac) as usize).max(1);
+
+    let mut idx = 0usize;
+    for gy in 0..gh {
+        let py_local = (y_start + ((gy * 2 + 1) * y_span) / (gh * 2)).min(sub_h - 1);
+        let row_off = (sub_y + py_local) * stride_w;
+        for gx in 0..gw {
+            let px_local = (x_start + ((gx * 2 + 1) * x_span) / (gw * 2)).min(sub_w - 1);
+            let off = (row_off + sub_x + px_local) * 4;
+            let b = bgra[off] as u32;
+            let g = bgra[off + 1] as u32;
+            let r = bgra[off + 2] as u32;
+            let luma = (77u32 * r + 150u32 * g + 29u32 * b) >> 8;
+            out[idx] = luma as u8;
+            idx += 1;
+        }
+    }
+}
+
+/// Converts ONLY the requested `sub` rectangle from a Win32 `BGRA` buffer into packed `RGBA` bytes.
+pub fn convert_bgra_subrect_to_rgba(
+    bgra: &[u8],
+    stride_w: usize,
+    stride_h: usize,
+    sub: SafeRect,
+    dst_rgba: &mut Vec<u8>,
+) -> bool {
+    if stride_w == 0 || stride_h == 0 || sub.w <= 0 || sub.h <= 0 {
+        return false;
+    }
+    if bgra.len() < stride_w * stride_h * 4 {
+        return false;
+    }
+    let sx = sub.x.max(0) as usize;
+    let sy = sub.y.max(0) as usize;
+    let sw = sub.w as usize;
+    let sh = sub.h as usize;
+    if sx + sw > stride_w || sy + sh > stride_h {
+        return false;
+    }
+    dst_rgba.resize(sw * sh * 4, 0);
+    for row in 0..sh {
+        let src_off = ((sy + row) * stride_w + sx) * 4;
+        let dst_off = row * sw * 4;
+        let src_row = &bgra[src_off..src_off + sw * 4];
+        let dst_row = &mut dst_rgba[dst_off..dst_off + sw * 4];
+        for (s, d) in src_row.chunks_exact(4).zip(dst_row.chunks_exact_mut(4)) {
+            d[0] = s[2];
+            d[1] = s[1];
+            d[2] = s[0];
+            d[3] = 255;
+        }
+    }
+    true
 }
 
 /// Reusable thread-local Win32 GDI DIB/DC cache so 15–30 FPS polling never allocates
@@ -194,34 +348,34 @@ thread_local! {
     static GDI_CACHE: std::cell::RefCell<Option<CachedGdiCapture>> = const { std::cell::RefCell::new(None) };
 }
 
-/// Fast native Win32 GDI BitBlt capture writing top-down RGBA bytes into a reusable buffer.
+/// Captures `(x, y, width, height)` via cached thread-local Win32 GDI `BitBlt` into raw top-down `BGRA`
+/// memory and invokes `f(bgra_slice, width, height)` WITHOUT copying or converting full-frame pixels.
 #[cfg(windows)]
-pub fn capture_rect_rgba_into(
-    x: i32,
-    y: i32,
-    width: i32,
-    height: i32,
-    rgba: &mut Vec<u8>,
-) -> bool {
+pub fn with_captured_bgra<R, F>(x: i32, y: i32, width: i32, height: i32, f: F) -> Option<R>
+where
+    F: FnOnce(&[u8], usize, usize) -> R,
+{
     if width <= 0 || height <= 0 {
-        return false;
+        return None;
     }
     unsafe {
         let screen_dc = GetDC(None);
         if screen_dc.is_invalid() {
-            return false;
+            return None;
         }
-        let blt_ok = GDI_CACHE.with(|cell| {
+        let out = GDI_CACHE.with(|cell| {
             let mut slot = cell.borrow_mut();
             let needs_recreate = match slot.as_ref() {
-                Some(c) => c.width != width || c.height != height || c.mem_dc.is_invalid() || c.bits.is_null(),
+                Some(c) => {
+                    c.width != width || c.height != height || c.mem_dc.is_invalid() || c.bits.is_null()
+                }
                 None => true,
             };
             if needs_recreate {
                 *slot = None;
                 let mem_dc = CreateCompatibleDC(screen_dc);
                 if mem_dc.is_invalid() {
-                    return false;
+                    return None;
                 }
                 let bmi = BITMAPINFO {
                     bmiHeader: BITMAPINFOHEADER {
@@ -240,7 +394,7 @@ pub fn capture_rect_rgba_into(
                     Ok(h) if !h.is_invalid() && !bits.is_null() => h,
                     _ => {
                         let _ = DeleteDC(mem_dc);
-                        return false;
+                        return None;
                     }
                 };
                 let old_obj = SelectObject(mem_dc, hbm);
@@ -253,38 +407,51 @@ pub fn capture_rect_rgba_into(
                     height,
                 });
             }
-            let Some(cache) = slot.as_ref() else {
-                return false;
-            };
+            let cache = slot.as_ref()?;
             let ok = BitBlt(cache.mem_dc, 0, 0, width, height, screen_dc, x, y, SRCCOPY).is_ok();
-            if ok {
-                let byte_len = (width as usize) * (height as usize) * 4;
-                let src = std::slice::from_raw_parts(cache.bits as *const u8, byte_len);
-                rgba.resize(byte_len, 0);
-                // Convert BGRA -> RGBA in a tight linear loop
-                for (s, d) in src.chunks_exact(4).zip(rgba.chunks_exact_mut(4)) {
-                    d[0] = s[2];
-                    d[1] = s[1];
-                    d[2] = s[0];
-                    d[3] = 255;
-                }
+            if !ok {
+                return None;
             }
-            ok
+            let byte_len = (width as usize) * (height as usize) * 4;
+            let src = std::slice::from_raw_parts(cache.bits as *const u8, byte_len);
+            Some(f(src, width as usize, height as usize))
         });
         let _ = ReleaseDC(None, screen_dc);
-        blt_ok
+        out
     }
 }
 
 #[cfg(not(windows))]
+pub fn with_captured_bgra<R, F>(_x: i32, _y: i32, _width: i32, _height: i32, _f: F) -> Option<R>
+where
+    F: FnOnce(&[u8], usize, usize) -> R,
+{
+    None
+}
+
+/// Fast native Win32 GDI BitBlt capture writing top-down RGBA bytes into a reusable buffer.
 pub fn capture_rect_rgba_into(
-    _x: i32,
-    _y: i32,
-    _width: i32,
-    _height: i32,
-    _rgba: &mut Vec<u8>,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    rgba: &mut Vec<u8>,
 ) -> bool {
-    false
+    with_captured_bgra(x, y, width, height, |bgra, w, h| {
+        convert_bgra_subrect_to_rgba(
+            bgra,
+            w,
+            h,
+            SafeRect {
+                x: 0,
+                y: 0,
+                w: w as i32,
+                h: h as i32,
+            },
+            rgba,
+        )
+    })
+    .unwrap_or(false)
 }
 
 /// Fast native Win32 GDI BitBlt capture returning top-down RGBA bytes (4 bytes/pixel).
@@ -444,6 +611,7 @@ pub struct MonitorVisibility {
     pub fortnite_on_monitor: bool,
     pub center_visible: bool,
     pub hud_visible: bool,
+    pub fortnite_rect: Option<SafeRect>,
 }
 
 #[cfg(windows)]
@@ -547,8 +715,23 @@ unsafe extern "system" fn visibility_enum_proc(hwnd: HWND, lparam: LPARAM) -> BO
     }
 
     if is_fortnite_hwnd(hwnd) {
+        let mut game_rect = rect;
+        let mut client = RECT::default();
+        let mut pt = POINT { x: 0, y: 0 };
+        if GetClientRect(hwnd, &mut client).is_ok()
+            && (client.right - client.left) >= 640
+            && (client.bottom - client.top) >= 480
+            && ClientToScreen(hwnd, &mut pt).as_bool()
+        {
+            game_rect = RECT {
+                left: pt.x,
+                top: pt.y,
+                right: pt.x + (client.right - client.left),
+                bottom: pt.y + (client.bottom - client.top),
+            };
+        }
         ctx.fortnite_found = true;
-        ctx.fortnite_rect = Some(rect);
+        ctx.fortnite_rect = Some(game_rect);
         // Stop enumerating once we reach Fortnite in top-to-bottom Z-order;
         // anything below Fortnite cannot occlude it!
         return BOOL(0);
@@ -616,6 +799,7 @@ pub fn check_fortnite_visibility_on_monitor(mon: &MonitorInfo) -> MonitorVisibil
                 fortnite_on_monitor: false,
                 center_visible: false,
                 hud_visible: false,
+                fortnite_rect: None,
             };
         };
 
@@ -625,18 +809,36 @@ pub fn check_fortnite_visibility_on_monitor(mon: &MonitorInfo) -> MonitorVisibil
             right: mon.x + mon.width,
             bottom: mon.y + mon.height,
         };
-        let mon_area = rect_area(&mon_rect).max(1);
+        let fn_area = rect_area(&fn_rect).max(1);
         let fn_overlap = rect_intersection_area(&fn_rect, &mon_rect);
-        if (fn_overlap as f64) < (mon_area as f64) * 0.40 {
+        let ix0 = fn_rect.left.max(mon_rect.left);
+        let iy0 = fn_rect.top.max(mon_rect.top);
+        let ix1 = fn_rect.right.min(mon_rect.right);
+        let iy1 = fn_rect.bottom.min(mon_rect.bottom);
+        let iw = ix1 - ix0;
+        let ih = iy1 - iy0;
+
+        // Require majority of Fortnite's window (>= 50% of fn_area) and at least 640x480 visible on `mon`
+        // so windowed 1920x1080 or centered 2560x1440 on a 49" 5120x1440 display is always recognized!
+        if (fn_overlap as f64) < (fn_area as f64) * 0.50 || iw < 640 || ih < 480 {
             return MonitorVisibility {
                 fortnite_found: true,
                 fortnite_on_monitor: false,
                 center_visible: false,
                 hud_visible: false,
+                fortnite_rect: None,
             };
         }
 
-        let safe = get_modal_safe_rect(mon.width, mon.height);
+        let fn_local = SafeRect {
+            x: ix0 - mon.x,
+            y: iy0 - mon.y,
+            w: iw,
+            h: ih,
+        };
+        let (_game, safe, hud_rect, _is_game_ultrawide) =
+            compute_game_crop_regions(mon.width, mon.height, Some(fn_local));
+
         let sx0 = mon.x + safe.x;
         let sy0 = mon.y + safe.y;
 
@@ -646,18 +848,11 @@ pub fn check_fortnite_visibility_on_monitor(mon: &MonitorInfo) -> MonitorVisibil
             right: sx0 + ((safe.w as f64) * 0.78).round() as i32,
             bottom: sy0 + ((safe.h as f64) * 0.82).round() as i32,
         };
-        let is_ultrawide = (mon.width as f64) / (mon.height.max(1) as f64) > 1.85;
-        let hx0 = if is_ultrawide { mon.x } else { sx0 };
-        let hw = if is_ultrawide {
-            safe.x + ((safe.w as f64) * 0.36).round() as i32
-        } else {
-            ((safe.w as f64) * 0.38).round() as i32
-        };
         let hud_zone = RECT {
-            left: hx0,
-            top: sy0 + ((safe.h as f64) * 0.68).round() as i32,
-            right: (hx0 + hw).min(mon.x + mon.width),
-            bottom: (sy0 + ((safe.h as f64) * 0.94).round() as i32).min(mon.y + mon.height),
+            left: mon.x + hud_rect.x,
+            top: mon.y + hud_rect.y,
+            right: (mon.x + hud_rect.x + hud_rect.w).min(mon.x + mon.width),
+            bottom: (mon.y + hud_rect.y + hud_rect.h).min(mon.y + mon.height),
         };
 
         let center_area = rect_area(&center_zone).max(1) as f64;
@@ -679,6 +874,7 @@ pub fn check_fortnite_visibility_on_monitor(mon: &MonitorInfo) -> MonitorVisibil
             fortnite_on_monitor: true,
             center_visible: (center_occ / center_area) < 0.25,
             hud_visible: (hud_occ / hud_area) < 0.18,
+            fortnite_rect: Some(fn_local),
         }
     }
     #[cfg(not(windows))]
@@ -689,6 +885,115 @@ pub fn check_fortnite_visibility_on_monitor(mon: &MonitorInfo) -> MonitorVisibil
             fortnite_on_monitor: true,
             center_visible: true,
             hud_visible: true,
+            fortnite_rect: None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn centered_2560x1440_on_49in_5120x1440_anchors_hud_to_fortnite_window() {
+        let fn_centered = SafeRect {
+            x: 1280,
+            y: 0,
+            w: 2560,
+            h: 1440,
+        };
+        let (game, safe, hud, is_uw) =
+            compute_game_crop_regions(5120, 1440, Some(fn_centered));
+        assert_eq!(game, fn_centered);
+        assert!(!is_uw, "2560x1440 window on 5120x1440 monitor is 16:9, not ultrawide");
+        assert_eq!(safe.x, 1280);
+        assert_eq!(safe.w, 2560);
+        assert_eq!(hud.x, 1280, "HUD crop must start at Fortnite's left edge (1280), never 0");
+        assert_eq!(hud.w, 1024);
+
+        // Fullscreen 5120x1440 still preserves ultrawide left-edge HUD expansion
+        let fn_full = SafeRect {
+            x: 0,
+            y: 0,
+            w: 5120,
+            h: 1440,
+        };
+        let (_g2, safe2, hud2, is_uw2) = compute_game_crop_regions(5120, 1440, Some(fn_full));
+        assert!(is_uw2);
+        assert_eq!(safe2.x, 1280);
+        assert_eq!(hud2.x, 0);
+        assert_eq!(hud2.w, 1280 + ((2560.0f64 * 0.36).ceil() as i32));
+    }
+
+    #[test]
+    fn bgra_direct_grid_sampling_and_subrect_conversion_match_rgba_luma() {
+        let w = 64usize;
+        let h = 48usize;
+        let mut bgra = vec![0u8; w * h * 4];
+        for y in 0..h {
+            for x in 0..w {
+                let off = (y * w + x) * 4;
+                let r = ((x * 3 + y) & 0xFF) as u8;
+                let g = ((x + y * 5) & 0xFF) as u8;
+                let b = ((x * 7 + y * 2) & 0xFF) as u8;
+                bgra[off] = b;
+                bgra[off + 1] = g;
+                bgra[off + 2] = r;
+                bgra[off + 3] = 255;
+            }
+        }
+        let sub = SafeRect {
+            x: 8,
+            y: 6,
+            w: 40,
+            h: 30,
+        };
+        let mut grid_direct = [0u8; 16 * 9];
+        sample_grid_bgra_subrect(
+            &bgra,
+            w,
+            h,
+            sub,
+            0.14,
+            0.72,
+            0.10,
+            0.80,
+            16,
+            9,
+            &mut grid_direct,
+        );
+
+        let mut sub_rgba = Vec::new();
+        assert!(convert_bgra_subrect_to_rgba(&bgra, w, h, sub, &mut sub_rgba));
+        assert_eq!(sub_rgba.len(), 40 * 30 * 4);
+
+        // Verify converted RGBA pixel (0, 0) equals original BGRA pixel (8, 6)
+        let orig_off = (6 * w + 8) * 4;
+        assert_eq!(sub_rgba[0], bgra[orig_off + 2]); // R
+        assert_eq!(sub_rgba[1], bgra[orig_off + 1]); // G
+        assert_eq!(sub_rgba[2], bgra[orig_off]); // B
+        assert_eq!(sub_rgba[3], 255);
+
+        // Compute RGBA reference luma grid over sub_rgba and confirm 100% identical bytes
+        let sw = 40usize;
+        let sh = 30usize;
+        let x_start = ((sw as f32) * 0.14) as usize;
+        let x_span = (((sw as f32) * 0.72) as usize).max(1);
+        let y_start = ((sh as f32) * 0.10) as usize;
+        let y_span = (((sh as f32) * 0.80) as usize).max(1);
+        let mut idx = 0usize;
+        for gy in 0..9 {
+            let py = (y_start + ((gy * 2 + 1) * y_span) / 18).min(sh - 1);
+            for gx in 0..16 {
+                let px = (x_start + ((gx * 2 + 1) * x_span) / 32).min(sw - 1);
+                let off = (py * sw + px) * 4;
+                let luma = (77u32 * sub_rgba[off] as u32
+                    + 150u32 * sub_rgba[off + 1] as u32
+                    + 29u32 * sub_rgba[off + 2] as u32)
+                    >> 8;
+                assert_eq!(grid_direct[idx], luma as u8);
+                idx += 1;
+            }
         }
     }
 }
