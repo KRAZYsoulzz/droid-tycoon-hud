@@ -28,6 +28,17 @@ pub struct ScourgedexCellScan {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct DroidexCellScan {
+    pub index: usize,
+    pub owned: bool,
+    pub luma_max: u8,
+    pub bright_pct: f32,
+    pub flawless: bool,
+    pub selected: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SelectDroidSlotScan {
     pub index: usize,
     pub lines: Vec<String>,
@@ -52,6 +63,10 @@ pub struct NativeBoxesEvent {
     pub glare_img_h: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scourgedex_cells: Option<Vec<ScourgedexCellScan>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub droidex_cells: Option<Vec<DroidexCellScan>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub droidex_active_tab: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub select_droid_slots: Option<Vec<SelectDroidSlotScan>>,
     pub elapsed_ms: u64,
@@ -386,6 +401,166 @@ pub fn scan_scourgedex_grid(hdr: &HeaderSlice) -> Vec<ScourgedexCellScan> {
     out
 }
 
+/// Scans the 5x4 DROIDEX grid (20 tiles/page, 115 total across pages 1/6-6/6) directly from
+/// native-res pixels in <0.5ms with zero per-tile OCR.
+/// Verified against real screenshots: locked silhouettes & locked fusion icons (including hovered
+/// rarity-colored fusion icons!) are dimmed to luma_max <= 80 / 0.00% bright pixels, while every
+/// owned 3D portrait (including dark Scourge Prime) reaches luma_max >= 225 / >= 1.85% bright px.
+pub fn scan_droidex_grid(hdr: &HeaderSlice) -> Vec<DroidexCellScan> {
+    const COL_X0: [f64; 5] = [0.1793, 0.2439, 0.3085, 0.3731, 0.4377];
+    const COL_W: f64 = 0.0552;
+    const ROW_Y0: [f64; 4] = [0.2271, 0.3605, 0.4940, 0.6274];
+    const ROW_H: f64 = 0.1122;
+
+    let mut out = Vec::with_capacity(20);
+    for i in 0..20usize {
+        let r = i / 5;
+        let c = i % 5;
+        let x0 = COL_X0[c];
+        let y0 = ROW_Y0[r];
+
+        // Sample inner portrait (skipping top-left sparkle, top-right unread dot, bottom rarity pill)
+        let mut luma_max: u8 = 0;
+        let mut bright_px = 0u32;
+        let mut total_px = 0u32;
+        if let Some((port, pw, ph)) = slice_norm_from_header(
+            hdr,
+            x0 + COL_W * 0.12,
+            y0 + ROW_H * 0.18,
+            x0 + COL_W * 0.88,
+            y0 + ROW_H * 0.72,
+        ) {
+            let mut y = 0usize;
+            while y < ph {
+                let mut x = 0usize;
+                while x < pw {
+                    let o = (y * pw + x) * 4;
+                    let luma = (77u32 * port[o] as u32
+                        + 150u32 * port[o + 1] as u32
+                        + 29u32 * port[o + 2] as u32)
+                        >> 8;
+                    let lu = luma as u8;
+                    if lu > luma_max {
+                        luma_max = lu;
+                    }
+                    if lu >= 115 {
+                        bright_px += 1;
+                    }
+                    total_px += 1;
+                    x += 2;
+                }
+                y += 2;
+            }
+        }
+        let bright_pct = (bright_px as f32) * 100.0 / (total_px.max(1) as f32);
+        let owned = luma_max >= 150 && bright_pct >= 0.7;
+
+        // Detect bright white 4-point Flawless sparkle in top-left interior corner
+        let mut flawless = false;
+        if owned {
+            if let Some((sp, sw, sh)) = slice_norm_from_header(
+                hdr,
+                x0 + COL_W * 0.04,
+                y0 + ROW_H * 0.04,
+                x0 + COL_W * 0.24,
+                y0 + ROW_H * 0.22,
+            ) {
+                let mut white_px = 0u32;
+                let mut sp_total = 0u32;
+                for y in 0..sh {
+                    for x in 0..sw {
+                        let o = (y * sw + x) * 4;
+                        sp_total += 1;
+                        if sp[o] > 220 && sp[o + 1] > 220 && sp[o + 2] > 220 {
+                            white_px += 1;
+                        }
+                    }
+                }
+                let ratio = (white_px as f32) / (sp_total.max(1) as f32);
+                flawless = ratio >= 0.035 && ratio <= 0.45;
+            }
+        }
+
+        // Detect orange highlight border (selected tile) so right-panel "FUSION DROID / ???"
+        // acts as a second safety net against hovered rarity-colored locked fusions.
+        let mut selected = false;
+        if let Some((top_b, bw, bh)) = slice_norm_from_header(
+            hdr,
+            x0 + COL_W * 0.10,
+            (y0 - 0.004).max(0.12),
+            x0 + COL_W * 0.90,
+            y0 + 0.005,
+        ) {
+            let mut orange_px = 0u32;
+            let mut b_total = 0u32;
+            for y in 0..bh {
+                for x in 0..bw {
+                    let o = (y * bw + x) * 4;
+                    b_total += 1;
+                    let pr = top_b[o];
+                    let pg = top_b[o + 1];
+                    let pb = top_b[o + 2];
+                    if pr >= 200 && pg >= 60 && pg <= 175 && pb <= 65 {
+                        orange_px += 1;
+                    }
+                }
+            }
+            selected = (orange_px as f32) / (b_total.max(1) as f32) >= 0.25;
+        }
+
+        out.push(DroidexCellScan {
+            index: i,
+            owned,
+            luma_max,
+            bright_pct: (bright_pct * 100.0).round() / 100.0,
+            flawless,
+            selected,
+        });
+    }
+    out
+}
+
+/// Detects the active left-sidebar variant tab on the Droidex screen via its orange bottom bar.
+pub fn scan_droidex_active_tab(hdr: &HeaderSlice) -> Option<String> {
+    const TABS: [(&str, f64); 9] = [
+        ("BASE", 0.270),
+        ("GOLD", 0.324),
+        ("DIAMOND", 0.379),
+        ("RAINBOW", 0.433),
+        ("BESKAR", 0.488),
+        ("GALACTIC", 0.543),
+        ("STELLAR", 0.597),
+        ("KYBER", 0.652),
+        ("SCOURGE", 0.706),
+    ];
+    let mut best: Option<(&str, f32)> = None;
+    for &(variant, y_bar) in &TABS {
+        if let Some((strip, sw, sh)) =
+            slice_norm_from_header(hdr, 0.030, y_bar - 0.008, 0.132, y_bar + 0.008)
+        {
+            let mut orange = 0u32;
+            let mut total = 0u32;
+            for y in 0..sh {
+                for x in 0..sw {
+                    let o = (y * sw + x) * 4;
+                    total += 1;
+                    let pr = strip[o];
+                    let pg = strip[o + 1];
+                    let pb = strip[o + 2];
+                    if pr >= 190 && pg >= 55 && pg <= 165 && pb <= 60 {
+                        orange += 1;
+                    }
+                }
+            }
+            let ratio = (orange as f32) / (total.max(1) as f32);
+            if ratio >= 0.08 && best.map(|(_, b)| ratio > b).unwrap_or(true) {
+                best = Some((variant, ratio));
+            }
+        }
+    }
+    best.map(|(v, _)| v.to_string())
+}
+
 /// Scans all 10 slots of the 5x2 SELECT DROID modal grid (used by Syndicate & Scourgedex turn-ins)
 /// via a single vertical strip OCR pass and returns each card's OCR lines + clickable screen rect.
 pub fn scan_select_droid_grid(hdr: &HeaderSlice) -> Vec<SelectDroidSlotScan> {
@@ -471,6 +646,8 @@ struct CenterOcrOutput {
     res: OcrDetectResult,
     looks_like_modal: bool,
     scourgedex_cells: Option<Vec<ScourgedexCellScan>>,
+    droidex_cells: Option<Vec<DroidexCellScan>>,
+    droidex_active_tab: Option<String>,
     select_droid_slots: Option<Vec<SelectDroidSlotScan>>,
 }
 
@@ -497,6 +674,13 @@ fn extract_center_boxes(
         || upper_joined.contains("ADD TO SCOURGE")
         || upper_joined.contains("DROIDS SUBMITTED")
         || upper_joined.contains("SCOURGE BASE PAINT");
+    let looks_like_droidex = !looks_like_scourgedex
+        && (upper_joined.contains("DROIDEX") || upper_joined.contains("DR0IDEX"))
+        && (upper_joined.contains("VARIANT")
+            || upper_joined.contains("COLLECT")
+            || upper_joined.contains("/115")
+            || upper_joined.contains("/923")
+            || upper_joined.contains("/6"));
     let looks_like_reputation = upper_joined.contains("REPUTATION")
         || upper_joined.contains("ACTIVE CONTRACT")
         || upper_joined.contains("TURN IN DROID");
@@ -505,8 +689,10 @@ fn extract_center_boxes(
         || upper_joined.contains("HAND IN THIS DROID");
     let looks_like_select_droid = !looks_like_reputation
         && !looks_like_scourgedex
+        && !looks_like_droidex
         && (upper_joined.contains("SELECT DROID") || upper_joined.contains("SELECTDROID"));
     let looks_like_card = !looks_like_scourgedex
+        && !looks_like_droidex
         && !looks_like_select_droid
         && !looks_like_hand_in
         && !looks_like_reputation
@@ -519,6 +705,7 @@ fn extract_center_boxes(
                 && (upper_joined.contains("SELL") || upper_joined.contains("RETURN"))));
     let looks_like_modal = looks_like_card
         || looks_like_scourgedex
+        || looks_like_droidex
         || looks_like_select_droid
         || looks_like_hand_in
         || looks_like_reputation
@@ -532,6 +719,11 @@ fn extract_center_boxes(
         header.map(scan_scourgedex_grid)
     } else {
         None
+    };
+    let (droidex_cells, droidex_active_tab) = if looks_like_droidex {
+        (header.map(scan_droidex_grid), header.and_then(scan_droidex_active_tab))
+    } else {
+        (None, None)
     };
     let select_droid_slots = if looks_like_select_droid {
         header.map(scan_select_droid_grid)
@@ -676,6 +868,8 @@ fn extract_center_boxes(
         res,
         looks_like_modal,
         scourgedex_cells,
+        droidex_cells,
+        droidex_active_tab,
         select_droid_slots,
     })
 }
@@ -848,6 +1042,8 @@ fn run_center_ocr(
             glare_img_w: None,
             glare_img_h: None,
             scourgedex_cells: out.scourgedex_cells,
+            droidex_cells: out.droidex_cells,
+            droidex_active_tab: out.droidex_active_tab,
             select_droid_slots: out.select_droid_slots,
             elapsed_ms: out.res.elapsed_ms,
             frame_hash: c_hash,
@@ -930,6 +1126,8 @@ fn run_hud_ocr(
             glare_img_w,
             glare_img_h,
             scourgedex_cells: None,
+            droidex_cells: None,
+            droidex_active_tab: None,
             select_droid_slots: None,
             elapsed_ms: total_elapsed,
             frame_hash: h_hash,
@@ -1580,16 +1778,18 @@ pub fn inspect_vision_snapshot(monitor_index: i32) -> Value {
 
     let ocr_ms = t_ocr.elapsed().as_millis() as u64;
 
-    let (center_texts, center_img_w, center_img_h, scourgedex_cells, select_droid_slots) =
+    let (center_texts, center_img_w, center_img_h, scourgedex_cells, droidex_cells, droidex_active_tab, select_droid_slots) =
         match center_res {
             Some(out) => (
                 out.res.texts,
                 out.res.resized_image_width,
                 out.res.resized_image_height,
                 out.scourgedex_cells,
+                out.droidex_cells,
+                out.droidex_active_tab,
                 out.select_droid_slots,
             ),
-            None => (Vec::new(), cw, ch, None, None),
+            None => (Vec::new(), cw, ch, None, None, None, None),
         };
 
     json!({
@@ -1604,6 +1804,8 @@ pub fn inspect_vision_snapshot(monitor_index: i32) -> Value {
         "centerW": center_img_w,
         "centerH": center_img_h,
         "scourgedexCells": scourgedex_cells,
+        "droidexCells": droidex_cells,
+        "droidexActiveTab": droidex_active_tab,
         "selectDroidSlots": select_droid_slots,
         "hudTexts": hud_pass1.texts,
         "hudW": hud_pass1.resized_image_width,
@@ -1656,5 +1858,75 @@ mod tests {
         let hdr2 = slice_header_band(img2.as_raw(), w2 as usize, h2 as usize).expect("header2");
         let slots = scan_select_droid_grid(&hdr2);
         assert_eq!(slots.len(), 8, "expected 8 Select Droid cards, got {:?}", slots);
+    }
+
+    #[test]
+    #[ignore = "requires local Droidex screenshot fixtures under ~/.gemini/antigravity/brain"]
+    fn droidex_real_screenshots_scan_75_of_75_exact() {
+        let user_dir = std::env::var("USERPROFILE").unwrap_or_default();
+        let brain = std::path::PathBuf::from(user_dir)
+            .join(".gemini/antigravity/brain/d9fc823c-1e95-494f-a168-98714f88eb2a/.user_uploaded");
+
+        let cases: Vec<(&str, &[bool])> = vec![
+            (
+                "media_1797975305330_43cf6095.jpg", // Page 1/6 (DEFAULT)
+                &[
+                    true, true, true, false, true,
+                    true, true, true, false, true,
+                    true, true, true, false, true,
+                    true, true, true, true, true,
+                ],
+            ),
+            (
+                "media_1797975305374_1c445e7b.jpg", // Page 2/6 (DEFAULT, WHL-EX bright blue fusion selected!)
+                &[
+                    false, true, true, true, true,
+                    true, false, true, true, true,
+                    true, false, true, true, true,
+                    true, true, true, true, false,
+                ],
+            ),
+            (
+                "media_1797975305334_04eea35b.jpg", // Page 5/6 (DEFAULT, IG selected)
+                &[
+                    true, true, true, false, false,
+                    false, true, true, true, true,
+                    false, true, false, false, true,
+                    true, false, false, false, false,
+                ],
+            ),
+            (
+                "media_1797975305357_78a2d304.jpg", // Page 6/6 (DEFAULT, KL-NK + 14 Iconics incl. Scourge Prime)
+                &[
+                    false, true, true, true, true,
+                    true, true, true, false, true,
+                    true, true, false, true, true,
+                ],
+            ),
+        ];
+
+        for (fname, expected) in cases {
+            let p = brain.join(fname);
+            assert!(p.exists(), "missing {:?}", p);
+            let img = image::open(&p).expect("open droidex").to_rgba8();
+            let (w, h) = img.dimensions();
+            let hdr = slice_header_band(img.as_raw(), w as usize, h as usize).expect("header");
+            let cells = scan_droidex_grid(&hdr);
+            assert_eq!(cells.len(), 20);
+            for (i, &exp) in expected.iter().enumerate() {
+                assert_eq!(
+                    cells[i].owned, exp,
+                    "{fname} slot #{} mismatch: got {:?}, expected {}",
+                    i + 1,
+                    cells[i],
+                    exp
+                );
+            }
+            assert_eq!(
+                scan_droidex_active_tab(&hdr).as_deref(),
+                Some("BASE"),
+                "{fname} active tab mismatch"
+            );
+        }
     }
 }

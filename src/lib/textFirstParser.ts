@@ -20,6 +20,57 @@ export interface ScourgedexCellScan {
   purplePct: number;
 }
 
+export interface DroidexCellScan {
+  index: number;
+  owned: boolean;
+  lumaMax: number;
+  brightPct: number;
+  flawless?: boolean;
+  selected?: boolean;
+}
+
+/**
+ * Verified 1:1 Droidex 5x4 page-and-slot map (115 total: 101 normal + 14 Iconic/Event on Page 6).
+ * Matches in-game screenshots pixel-for-pixel across pages 1/6-6/6.
+ */
+export const DROIDEX_PAGE_SLOTS: Record<number, string[]> = {
+  1: [
+    'MOUSE', 'PIT', 'GONK', 'ION PROBE', 'CB',
+    'R3', 'R5', 'R8', 'QUAD SENTRY', 'IMPERIAL PROBE',
+    'B1 BATTLE', 'DRK-1 PROBE', 'ID10', 'LFT-3R', 'BDX EXPLORER',
+    'ARG', 'SENATE HOVERCAM', 'B-U4D', 'BAL-CORE', 'ROLL-R',
+  ],
+  2: [
+    'WHL-EX', 'EG-58', '2BB', 'A-LT', 'R4',
+    'R9', 'ZRO-TEC', 'B1 SECURITY', 'NAV-EX', 'VECT-ARM',
+    'HOV-R', 'BTL-R', 'SA-5', 'GROUNDMECH', 'LO',
+    'AMP WALKER', 'SEN-TRI', 'OPTI-POD', 'GUNRUNNER', 'N-UL',
+  ],
+  3: [
+    'EGL', 'KT', 'STRD-3', 'BB', 'R2',
+    'R6', 'TRAK-R', 'ORB-WALKER', 'UTIL-TEC', 'SCRP-R',
+    'MPH', 'BI-BIT', 'B1 HEAVY', 'B2 SUPER', 'B2 HEAVY',
+    'STRIKE-ORB', 'HAUL-R', 'LNG-SHOT', 'ARM-CORE', 'OPT-AR',
+  ],
+  4: [
+    'LOM', 'PROTO-ROLLER', 'MECHA-DROID', 'MONO-WLKR', 'RO-TOR',
+    'FUS-3', 'J09-4MN', 'PLNK', 'BB9', 'R7',
+    'QIK-BIT', 'HV-EE', 'B2-RP', 'CYCLO-GRAV', 'OPTI-STRK',
+    'ORB-XL', 'TOR-Q', 'PZ', 'SNOW MOUSE', 'RIC',
+  ],
+  5: [
+    'LOADLIFTER', 'LEP', 'RIC-1200', 'RIV-3T', 'LUG-G',
+    'LOW-MO', 'DRFT-R', 'CYCLENS', 'MO-TRAK', 'TRI-TEK',
+    'AXI-POD', 'ECG', 'MO-TRO', 'SKM-MR', 'IG',
+    'KX', 'SRV-O', 'X-ONK', 'AX-L', 'TDA',
+  ],
+  6: [
+    'KL-NK', 'B2EMO', 'DJ-R3X', 'D-0', 'BB-8',
+    'CB-23', 'R2-D2', 'CHOPPER', 'BOSS B9', 'MISTER BONES',
+    'IG-11 MARSHAL', 'WG-22', 'B1 MERCENARY', 'C-3P0', 'SCOURGE PRIME',
+  ],
+};
+
 export interface SelectDroidSlotScan {
   index: number;
   lines: string[];
@@ -59,6 +110,7 @@ export interface TextFirstBuildResult {
     | 'rebirth_modal'
     | 'super_rebirth_modal'
     | 'scourgedex_modal'
+    | 'droidex_modal'
     | 'select_droid_modal'
     | 'hand_in_modal'
     | 'hud';
@@ -172,6 +224,8 @@ export function parseTextFirstFrame(
     monitorLabel?: string;
     visualVariant?: string;
     scourgedexCells?: ScourgedexCellScan[];
+    droidexCells?: DroidexCellScan[];
+    droidexActiveTab?: string;
     selectDroidSlots?: SelectDroidSlotScan[];
   } = {}
 ): TextFirstBuildResult {
@@ -383,6 +437,114 @@ export function parseTextFirstFrame(
     };
   }
 
+  // 3a2. DROIDEX SCREEN ("DROIDEX", "VARIANT", "DEFAULT 82/115", "1/6"-"6/6", 5x4 grid)
+  const isDroidexScreen =
+    /DR[O0][I1]DEX/.test(fullUpper) &&
+    (/VAR[I1]ANT|C[O0]LLECT|\/\s*115|\/\s*923|\b[1-6]\s*\/\s*6\b/.test(fullUpper) ||
+      (meta.droidexCells?.length ?? 0) > 0);
+  if (isDroidexScreen) {
+    let page: number | null = null;
+    let totalPages: number | null = null;
+    let collectedCount: number | null = null;
+    let totalCount: number | null = null;
+    type DroidexVariant =
+      | 'BASE' | 'GOLD' | 'DIAMOND' | 'RAINBOW' | 'BESKAR'
+      | 'GALACTIC' | 'STELLAR' | 'KYBER' | 'SCOURGE';
+    let variant: DroidexVariant | null = null;
+
+    const variantMap: Array<[RegExp, DroidexVariant]> = [
+      [/\bSCOURGE\b/, 'SCOURGE'],
+      [/\bKYBER\b/, 'KYBER'],
+      [/\bSTELLAR\b/, 'STELLAR'],
+      [/\bGALACTIC\b/, 'GALACTIC'],
+      [/\bBESKAR\b/, 'BESKAR'],
+      [/\bRAINBOW\b/, 'RAINBOW'],
+      [/\bDIAMOND\b/, 'DIAMOND'],
+      [/\bGOLD\b/, 'GOLD'],
+      [/\bDEFAULT\b/, 'BASE'],
+    ];
+
+    for (const line of lines) {
+      const up = line.cleanText.toUpperCase();
+      if (line.cy >= 0.14 && line.cy <= 0.25 && line.cx >= 0.15 && line.cx <= 0.45) {
+        for (const [re, v] of variantMap) {
+          if (re.test(up)) {
+            variant = v;
+            break;
+          }
+        }
+        const mCnt = up.match(/\b(\d{1,3})\s*\/\s*(\d{2,3})\b/);
+        if (mCnt) {
+          const c = Number(mCnt[1]);
+          const t = Number(mCnt[2]);
+          if (t >= 95 && t <= 130 && c >= 0 && c <= t) {
+            collectedCount = c;
+            totalCount = t;
+          }
+        }
+      }
+      if (line.cy >= 0.72 && line.cy <= 0.90 && page === null) {
+        const mPg = up.match(/\b([1-6])\s*\/\s*(6)\b/);
+        if (mPg) {
+          page = Number(mPg[1]);
+          totalPages = Number(mPg[2]);
+        }
+      }
+    }
+
+    if (!variant && meta.droidexActiveTab) {
+      const tab = meta.droidexActiveTab.toUpperCase();
+      if (
+        tab === 'BASE' || tab === 'GOLD' || tab === 'DIAMOND' || tab === 'RAINBOW' ||
+        tab === 'BESKAR' || tab === 'GALACTIC' || tab === 'STELLAR' || tab === 'KYBER' ||
+        tab === 'SCOURGE'
+      ) {
+        variant = tab;
+      }
+    }
+
+    const rightPanelSaysFusionLocked =
+      /FUS[I1][O0]N\s+DR[O0][I1]D/.test(fullUpper) && /\?\?\?/.test(fullUpper);
+    const slots = page ? DROIDEX_PAGE_SLOTS[page] : undefined;
+    const entries: Array<{ droidId: string; owned: boolean; flawless?: boolean }> = [];
+    if (slots && variant && meta.droidexCells) {
+      for (const cell of meta.droidexCells) {
+        const droidId = slots[cell.index];
+        if (!droidId) continue;
+        // Double safety net: if the right side displays "FUSION DROID / ???", force the highlighted tile to locked!
+        const owned = rightPanelSaysFusionLocked && cell.selected ? false : Boolean(cell.owned);
+        entries.push({
+          droidId,
+          owned,
+          ...(cell.flawless ? { flawless: true } : {}),
+        });
+      }
+    }
+
+    const scan: OcrScanOutput = {
+      ok: true,
+      elapsedMs: meta.elapsedMs ?? 0,
+      screenKind: 'droidex_modal',
+      frameHash: meta.frameHash,
+      monitorLabel: meta.monitorLabel,
+      rois: {},
+      droidex: {
+        variant,
+        page,
+        totalPages,
+        collectedCount,
+        totalCount,
+        entries,
+      },
+    };
+    return {
+      screenKind: 'droidex_modal',
+      scan,
+      parsed: parseScannerFrame(scan),
+      matchedControls: ['DROIDEX'],
+    };
+  }
+
   // 3b. HAND IN DROID? confirmation modal (Syndicate contract hand-in)
   if (
     /\bHAND\s*IN\s*DR[O0][I1]D\b/.test(fullUpper) ||
@@ -464,9 +626,9 @@ export function parseTextFirstFrame(
     };
   }
 
-  // 3e. Ignore Workshop / Core Upgrades / Shop / Droidex / Slot-buy menus so they never parse as a Droid Card
+  // 3e. Ignore Workshop / Core Upgrades / Shop / Slot-buy menus so they never parse as a Droid Card
   if (
-    /(?:CORE\s*UP[GD]RADES|CRAFTING\s*SPEED|BLUEPRINT\s*(?:STORAGE|VENDOR|SCRAP)|UPGRADE\s*CHIP\s*(?:STATION|SCRAP)|TRAIT\s*AUTO\s*REROLLER|KYBER\s*AUTO\s*REROLLER|REBIRTH\s*DROID\s*ALERT|LOBBY\s*BOOSTS|FUSION\s*(?:SPEED|PACK)|ICONIC\s*DR[O0]ID[S9]|DROIDEX|HUYANG\s*HOLOGRAM|BUY\s*UPGR)/.test(
+    /(?:CORE\s*UP[GD]RADES|CRAFTING\s*SPEED|BLUEPRINT\s*(?:STORAGE|VENDOR|SCRAP)|UPGRADE\s*CHIP\s*(?:STATION|SCRAP)|TRAIT\s*AUTO\s*REROLLER|KYBER\s*AUTO\s*REROLLER|REBIRTH\s*DROID\s*ALERT|LOBBY\s*BOOSTS|FUSION\s*(?:SPEED|PACK)|ICONIC\s*DR[O0]ID[S9]|HUYANG\s*HOLOGRAM|BUY\s*UPGR)/.test(
       fullUpper
     )
   ) {

@@ -9,6 +9,7 @@ import {
   parseTextFirstFrame,
   type OcrTextBox,
   type ScourgedexCellScan,
+  type DroidexCellScan,
   type SelectDroidSlotScan,
 } from './textFirstParser';
 import type { ParsedHudUpdate, ParsedSelectDroidCard } from './ocrParser';
@@ -29,6 +30,8 @@ interface NativeBoxesEvent {
   glareImgW?: number;
   glareImgH?: number;
   scourgedexCells?: ScourgedexCellScan[];
+  droidexCells?: DroidexCellScan[];
+  droidexActiveTab?: string;
   selectDroidSlots?: SelectDroidSlotScan[];
   elapsedMs: number;
   frameHash: string;
@@ -55,6 +58,8 @@ interface NativeVisionInspectPayload {
   centerW?: number;
   centerH?: number;
   scourgedexCells?: ScourgedexCellScan[];
+  droidexCells?: DroidexCellScan[];
+  droidexActiveTab?: string;
   selectDroidSlots?: SelectDroidSlotScan[];
   hudTexts?: OcrTextBox[];
   hudW?: number;
@@ -273,6 +278,8 @@ export function installTauriBridgeIfPresent(): void {
         elapsedMs: raw.ocrMs ?? 0,
         monitorLabel: raw.monitorLabel,
         scourgedexCells: raw.scourgedexCells,
+        droidexCells: raw.droidexCells,
+        droidexActiveTab: raw.droidexActiveTab,
         selectDroidSlots: raw.selectDroidSlots,
       });
       const hud = combineHudPasses(
@@ -340,6 +347,8 @@ export function installTauriBridgeIfPresent(): void {
         elapsedMs: raw.ocrMs ?? 0,
         monitorLabel: raw.monitorLabel,
         scourgedexCells: raw.scourgedexCells,
+        droidexCells: raw.droidexCells,
+        droidexActiveTab: raw.droidexActiveTab,
         selectDroidSlots: raw.selectDroidSlots,
       });
       const hud = combineHudPasses(
@@ -560,6 +569,8 @@ export function installTauriBridgeIfPresent(): void {
             frameHash: msg.frameHash,
             monitorLabel: msg.monitorLabel,
             scourgedexCells: msg.scourgedexCells,
+            droidexCells: msg.droidexCells,
+            droidexActiveTab: msg.droidexActiveTab,
             selectDroidSlots: msg.selectDroidSlots,
           });
           const rawKind = parsed.screenKind || 'hud';

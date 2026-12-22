@@ -822,4 +822,68 @@ describe('Text-First PaddleOCR ONNX Parser & PS5 Controller Triggers', () => {
     expect(handInBuilt.screenKind).toBe('hand_in_modal');
     expect(handInBuilt.parsed.modal).toEqual({ kind: 'hand_in_modal' });
   });
+
+  it('parses DROIDEX pages 2/6 and 6/6 with exact 115-slot mapping, tab fallback, and FUSION DROID ??? guard', () => {
+    const p2Cells = Array.from({ length: 20 }, (_, i) => ({
+      index: i,
+      // Pretend slot 0 (WHL-EX) looked bright enough while hovered as blue fusion!
+      owned: i === 0 ? true : i !== 6 && i !== 11 && i !== 19,
+      lumaMax: i === 6 || i === 11 || i === 19 ? 78 : 235,
+      brightPct: i === 6 || i === 11 || i === 19 ? 0 : 12.5,
+      selected: i === 0,
+    }));
+    const p2Built = parseTextFirstFrame(
+      [
+        box(12, 16, 210, 48, 'DROIDEX'),
+        box(12, 62, 100, 82, 'VARIANT'),
+        box(112, 62, 225, 82, '82/115'), // OCR missed "DEFAULT" -> must use droidexActiveTab!
+        box(205, 285, 240, 305, '2/6'),
+        box(420, 290, 580, 315, 'FUSION DROID'),
+        box(480, 320, 520, 340, '???'),
+      ],
+      640,
+      360,
+      { droidexCells: p2Cells, droidexActiveTab: 'BASE' }
+    );
+    expect(p2Built.screenKind).toBe('droidex_modal');
+    expect(p2Built.parsed.modal?.kind).toBe('droidex_modal');
+    if (p2Built.parsed.modal?.kind === 'droidex_modal') {
+      expect(p2Built.parsed.modal.variant).toBe('BASE');
+      expect(p2Built.parsed.modal.page).toBe(2);
+      expect(p2Built.parsed.modal.totalPages).toBe(6);
+      expect(p2Built.parsed.modal.collectedCount).toBe(82);
+      expect(p2Built.parsed.modal.totalCount).toBe(115);
+      // WHL-EX forced locked by FUSION DROID / ??? safety net!
+      expect(p2Built.parsed.modal.entries[0]).toEqual({ droidId: 'WHL-EX', owned: false });
+      expect(p2Built.parsed.modal.entries[1]).toEqual({ droidId: 'EG-58', owned: true });
+      expect(p2Built.parsed.modal.entries[19]).toEqual({ droidId: 'N-UL', owned: false });
+    }
+
+    const p6Cells = Array.from({ length: 15 }, (_, i) => ({
+      index: i,
+      owned: i !== 0 && i !== 8 && i !== 12,
+      lumaMax: i === 0 || i === 8 || i === 12 ? 78 : 240,
+      brightPct: i === 0 || i === 8 || i === 12 ? 0 : 18.0,
+    }));
+    const p6Built = parseTextFirstFrame(
+      [
+        box(12, 16, 210, 48, 'DROIDEX'),
+        box(112, 62, 240, 82, 'DEFAULT 82/115'),
+        box(205, 285, 240, 305, '6/6'),
+      ],
+      640,
+      360,
+      { droidexCells: p6Cells }
+    );
+    expect(p6Built.parsed.modal?.kind).toBe('droidex_modal');
+    if (p6Built.parsed.modal?.kind === 'droidex_modal') {
+      expect(p6Built.parsed.modal.entries.map((e) => e.droidId)).toContain('B2EMO');
+      expect(p6Built.parsed.modal.entries.map((e) => e.droidId)).toContain('BOSS B9');
+      expect(p6Built.parsed.modal.entries.map((e) => e.droidId)).toContain('B1 MERCENARY');
+      expect(p6Built.parsed.modal.entries.map((e) => e.droidId)).toContain('SCOURGE PRIME');
+      expect(p6Built.parsed.modal.entries.find((e) => e.droidId === 'BOSS B9')?.owned).toBe(false);
+      expect(p6Built.parsed.modal.entries.find((e) => e.droidId === 'B1 MERCENARY')?.owned).toBe(false);
+      expect(p6Built.parsed.modal.entries.find((e) => e.droidId === 'SCOURGE PRIME')?.owned).toBe(true);
+    }
+  });
 });

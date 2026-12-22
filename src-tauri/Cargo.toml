@@ -1,6 +1,6 @@
 [package]
 name = "droid-tycoon-hud"
-version = "2.0.16"
+version = "2.0.17"
 description = "Ultra-lightweight native Rust + Tauri v2 tactical HUD overlay and live PaddleOCR companion for Star Wars: Droid Tycoon"
 authors = ["KRAZYsoulzz"]
 edition = "2021"

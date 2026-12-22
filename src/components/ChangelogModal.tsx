@@ -1,8 +1,8 @@
 import React, { useEffect } from 'react';
-import { Check, Gem, HandHelping, Info, ScanSearch, ShieldCheck, Sparkles, X } from 'lucide-react';
+import { Check, Gem, HandHelping, ScanSearch, ShieldCheck, Sparkles, X } from 'lucide-react';
 import { BrandMark } from './Badges';
 
-export const CURRENT_CHANGELOG_VERSION = '2.0.16';
+export const CURRENT_CHANGELOG_VERSION = '2.0.17';
 export const CHANGELOG_SEEN_KEY = 'droid_hud_changelog_seen_version';
 
 interface ChangelogModalProps {
@@ -18,37 +18,37 @@ interface ChangelogEntry {
 
 const CHANGELOG_ITEMS: ChangelogEntry[] = [
   {
+    title: 'Instant 115-Slot Droidex Auto-Scanner',
+    detail:
+      'Open Droidex and flip through pages 1/6–6/6 across any variant tab to auto-sync all 115 droids in <1ms per page (no per-tile OCR) — locked fusions stay locked even when hovered in any rarity color.',
+    icon: ScanSearch,
+    accent: 'text-sky-300 bg-sky-500/15 border-sky-400/35',
+  },
+  {
+    title: '4 New Event Iconics Added (115 Total)',
+    detail:
+      'Updated the database to the full 115-droid roster (101 normal + 14 Iconic) by adding B2EMO, BOSS B9, B1 MERCENARY, and SCOURGE PRIME on Page 6.',
+    icon: Sparkles,
+    accent: 'text-amber-300 bg-amber-500/15 border-amber-400/35',
+  },
+  {
     title: 'Live Scourgedex Scanner & Auto-Remove',
     detail:
-      'Open Scourgedex and flip through pages 1/5–5/5 (Q/E) to auto-sync submitted purple droids into your Scourgedex — and automatically remove submitted Scourge copies from Base.',
-    icon: ScanSearch,
+      'Flip through Scourgedex pages 1/5–5/5 (Q/E) to auto-sync submitted purple droids and auto-remove turned-in Scourge copies from Base.',
+    icon: ShieldCheck,
     accent: 'text-purple-300 bg-purple-500/15 border-purple-400/35',
   },
   {
     title: 'Select Droid & Hand-In Confirmation Flow',
     detail:
-      'Added recognition for the Select Droid and Hand In Droid? screens so PC mouse-click hand-ins can remove the turned-in droid cleanly (with instant Undo).',
+      'Recognizes Select Droid and Hand In Droid? screens so PC mouse-click hand-ins remove turned-in droids cleanly (with instant Undo).',
     icon: HandHelping,
     accent: 'text-emerald-300 bg-emerald-500/15 border-emerald-400/35',
   },
   {
-    title: 'Deactivated Kyber IG Card Fix',
+    title: 'Kyber Colors, 49" Ultrawide & FPS Fixes',
     detail:
-      'Tightened short 2-letter droid matching (IG, R2–R9, CB, BB) and perk cross-checks so deactivated Kyber cards never flicker as Iconic D-0 or MO-TRAK.',
-    icon: ShieldCheck,
-    accent: 'text-sky-300 bg-sky-500/15 border-sky-400/35',
-  },
-  {
-    title: 'Syndicate Contracts Heads-Up',
-    detail:
-      'Handing a droid in to the Syndicate may not auto-remove on controllers or rapid clicks yet — just tap the trashcan icon next to it in Base until full Syndicate scanning is added.',
-    icon: Info,
-    accent: 'text-amber-300 bg-amber-500/15 border-amber-400/35',
-  },
-  {
-    title: 'Includes All v2.0.15 Polish',
-    detail:
-      'Kyber crystal colors in lists & popups, Syndicate Tokens excluded from Kyber count, 49" ultrawide windowed HUD support, steady non-flashing toast, and direct BGRA frame sampling.',
+      'Includes Kyber color badges, Syndicate Token separation, 49" centered windowed support, steady non-flashing toast, and direct BGRA frame sampling.',
     icon: Gem,
     accent: 'text-cyan-300 bg-cyan-500/15 border-cyan-400/35',
   },

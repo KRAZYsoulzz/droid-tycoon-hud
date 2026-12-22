@@ -25,6 +25,7 @@ export interface OcrScanOutput {
     rebirthNeed?: Array<'met' | 'missing' | 'unknown'>;
   };
   scourgedex?: Omit<ParsedScourgedexModal, 'kind'>;
+  droidex?: Omit<ParsedDroidexModal, 'kind'>;
   selectDroid?: Omit<ParsedSelectDroidModal, 'kind'>;
 }
 
@@ -105,6 +106,22 @@ export interface ParsedScourgedexModal {
   entries: ParsedScourgedexEntry[];
 }
 
+export interface ParsedDroidexEntry {
+  droidId: string;
+  owned: boolean;
+  flawless?: boolean;
+}
+
+export interface ParsedDroidexModal {
+  kind: 'droidex_modal';
+  variant: VariantId | null;
+  page: number | null;
+  totalPages: number | null;
+  collectedCount: number | null;
+  totalCount: number | null;
+  entries: ParsedDroidexEntry[];
+}
+
 export interface ParsedSelectDroidCard {
   index: number;
   droidId: string;
@@ -133,6 +150,7 @@ export interface ParsedFrameResult {
     | ParsedRebirthModal
     | ParsedSuperRebirthModal
     | ParsedScourgedexModal
+    | ParsedDroidexModal
     | ParsedSelectDroidModal
     | ParsedHandInModal
     | null;
@@ -1133,6 +1151,15 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
     const subCount = scan.scourgedex.entries.filter((e) => e.submitted).length;
     rawSummary.push(
       `Scourgedex${scan.scourgedex.page && scan.scourgedex.totalPages ? ` ${scan.scourgedex.page}/${scan.scourgedex.totalPages}` : ''}: ${subCount}/${scan.scourgedex.entries.length} submitted`
+    );
+  } else if (scan.droidex) {
+    modal = {
+      kind: 'droidex_modal',
+      ...scan.droidex,
+    };
+    const ownedCount = scan.droidex.entries.filter((e) => e.owned).length;
+    rawSummary.push(
+      `Droidex${scan.droidex.variant ? ` ${scan.droidex.variant}` : ''}${scan.droidex.page && scan.droidex.totalPages ? ` ${scan.droidex.page}/${scan.droidex.totalPages}` : ''}: ${ownedCount}/${scan.droidex.entries.length} owned`
     );
   } else if (scan.selectDroid) {
     modal = {

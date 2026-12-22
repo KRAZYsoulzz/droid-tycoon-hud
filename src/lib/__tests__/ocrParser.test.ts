@@ -349,7 +349,6 @@ describe('ocrParser', () => {
       variant: 'BASE',
       rarity: 'ICONIC',
       isIconic: true,
-      unlistedIconic: true,
     });
 
     const beskarWithIncomeHatNoise = parseScannerFrame({
@@ -899,7 +898,6 @@ describe('ocrParser', () => {
       variant: 'BASE',
       rarity: 'ICONIC',
       isIconic: true,
-      unlistedIconic: true,
     });
     expect(b2emoCompanion.cardDiagnostic).toBeUndefined();
   });
@@ -936,7 +934,6 @@ describe('ocrParser', () => {
       variant: 'BASE',
       rarity: 'ICONIC',
       isIconic: true,
-      unlistedIconic: true,
       workUsed: undefined,
       workMax: undefined,
       loungeUsed: undefined,

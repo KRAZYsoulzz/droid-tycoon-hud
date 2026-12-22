@@ -106,6 +106,7 @@ export function App() {
     promoteDroidByNameAndVariant,
     toggleDroidexVariant,
     syncScourgedexPage,
+    syncDroidexPage,
     updateAdvisorOptions,
     updateTelemetry,
     pushAlert,
@@ -253,6 +254,7 @@ export function App() {
   const scourgedexSessionRef = useRef<Map<string, boolean>>(new Map());
   const lastScourgedexCountRef = useRef<number | null>(null);
   const lastScourgedexLogKeyRef = useRef<string | null>(null);
+  const lastDroidexLogKeyRef = useRef<string | null>(null);
   const recentlyRemovedScourgeRef = useRef<Map<string, number>>(new Map());
   const pendingTurnInRef = useRef<{ droidId: string; variant: VariantId | null; ts: number } | null>(null);
   const scanInFlightRef = useRef(false);
@@ -1373,6 +1375,21 @@ export function App() {
             });
           }
         }
+      } else if (parsed.modal?.kind === 'droidex_modal') {
+        lastCardKeyRef.current = null;
+        const dx = parsed.modal;
+        if (dx.variant && dx.entries.length >= 5 && !state.visitingMode) {
+          syncDroidexPage(dx.variant, dx.entries);
+          const ownedOnPage = dx.entries.filter((e) => e.owned).length;
+          const dxKey = `${dx.variant}:${dx.page ?? '?'}/${dx.totalPages ?? '?'}:${dx.collectedCount ?? '?'}:${ownedOnPage}/${dx.entries.length}`;
+          if (dxKey !== lastDroidexLogKeyRef.current || isManual) {
+            lastDroidexLogKeyRef.current = dxKey;
+            pushDetection({
+              type: 'hud',
+              summary: `Droidex ${VARIANT_STYLES[dx.variant]?.label ?? dx.variant}${dx.page && dx.totalPages ? ` ${dx.page}/${dx.totalPages}` : ''} synced (${ownedOnPage}/${dx.entries.length} owned${typeof dx.collectedCount === 'number' && typeof dx.totalCount === 'number' ? ` · ${dx.collectedCount}/${dx.totalCount} total` : ''})`,
+            });
+          }
+        }
       } else if (parsed.modal?.kind === 'select_droid_modal' || parsed.modal?.kind === 'hand_in_modal') {
         lastCardKeyRef.current = null;
       } else if (parsed.modal?.kind === 'super_rebirth_modal') {
@@ -1671,6 +1688,7 @@ export function App() {
       state.telemetry.upgradeChipsText,
       state.visitingMode,
       syncScourgedexPage,
+      syncDroidexPage,
       upcomingNeeds,
       updateSuperRebirth,
       updateTelemetry,

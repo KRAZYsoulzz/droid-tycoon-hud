@@ -613,6 +613,39 @@ export function useTrackerStore() {
     []
   );
 
+  const syncDroidexPage = useCallback(
+    (variant: VariantId, entries: Array<{ droidId: string; owned: boolean }>) => {
+      if (entries.length === 0) return;
+      if (variant === 'SCOURGE') {
+        syncScourgedexPage(entries.map((e) => ({ droidId: e.droidId, submitted: e.owned })));
+        return;
+      }
+      setState((s) => {
+        let nextDroidex = s.droidex;
+        let changed = false;
+        for (const entry of entries) {
+          const cur = nextDroidex[entry.droidId] ?? [];
+          const has = cur.includes(variant);
+          if (entry.owned && !has) {
+            if (nextDroidex === s.droidex) nextDroidex = { ...s.droidex };
+            nextDroidex[entry.droidId] = [...cur, variant];
+            changed = true;
+          } else if (!entry.owned && has) {
+            if (nextDroidex === s.droidex) nextDroidex = { ...s.droidex };
+            nextDroidex[entry.droidId] = cur.filter((v) => v !== variant);
+            changed = true;
+          }
+        }
+        if (!changed) return s;
+        return {
+          ...s,
+          droidex: nextDroidex,
+        };
+      });
+    },
+    [syncScourgedexPage]
+  );
+
   const updateAdvisorOptions = useCallback((patch: Partial<AdvisorOptions>) => {
     setState((s) => ({
       ...s,
@@ -877,6 +910,7 @@ export function useTrackerStore() {
     promoteDroidByNameAndVariant,
     toggleDroidexVariant,
     syncScourgedexPage,
+    syncDroidexPage,
     updateAdvisorOptions,
     updateTelemetry,
     pushAlert,
