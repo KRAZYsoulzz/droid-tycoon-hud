@@ -8,7 +8,8 @@ Always-on-top live companion overlay for **Star Wars: Droid Tycoon** (Fortnite C
 3. Set Fortnite Display Mode to **Windowed Fullscreen** so the overlay floats cleanly on top.
 4. **Initial Base Sync:** Your tracker starts completely empty. Walk around your base and open each droid's **Info Panel** for **~1 second** to log it automatically (zero manual typing).
 5. **Logging & Selling Tip:** Whenever you log a new droid or sell one, leave its **Info Panel** open for **~1 second** to ensure a clean capture.
-6. **Sync Rebirth Path:** Open your in-game Rebirth screen once to lock onto your exact Path (1–6) and Rebirth level.
+6. **Sync Rebirth Path & Scourgedex:** Open your in-game Rebirth screen once to lock onto your Path (1–6) and Rebirth level. Open **Scourgedex** and flip through pages `1/5`–`5/5` (`Q`/`E`) to auto-sync your Scourgedex and auto-remove submitted Scourge copies from Base.
+7. **Syndicate Contracts Note:** Giving a droid to the Syndicate may not auto-remove it from Base on all setups (especially controllers) — if a handed-in droid stays listed in Base, just click the **trashcan** icon next to it until full Syndicate turn-in scanning is added.
 
 > **Note:** On first install, Windows SmartScreen may show a "Windows protected your PC" prompt because this is an indie community app. Click **More info → Run anyway**.
 

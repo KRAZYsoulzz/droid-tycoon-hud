@@ -49,18 +49,27 @@ export interface ModalTransitionEvent {
 export interface InputSignalEvent {
   push: true;
   event: 'input_signal';
-  action: 'click_sell' | 'confirm_sell' | 'cancel_sell' | 'close_card';
+  action:
+    | 'click_sell'
+    | 'confirm_sell'
+    | 'cancel_sell'
+    | 'close_card'
+    | 'select_droid_click'
+    | 'confirm_hand_in'
+    | 'cancel_hand_in';
   source: string;
   nx: number;
   ny: number;
   screenKind: string;
+  droidId?: string;
+  variant?: string | null;
   ts: number;
 }
 
 export interface RawInputEvent {
   push: true;
   event: 'raw_input';
-  kind: 'lbutton_down' | 'key_e' | 'key_f' | 'key_enter' | 'key_space' | 'key_esc';
+  kind: 'lbutton_down' | 'key_q' | 'key_e' | 'key_f' | 'key_enter' | 'key_space' | 'key_esc';
   x: number;
   y: number;
   ts: number;

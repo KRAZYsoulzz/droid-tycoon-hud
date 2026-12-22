@@ -4,6 +4,7 @@ import {
   extractRarityFromLines,
   extractVariantFromLines,
   matchDroidName,
+  matchScourgedexDroidName,
   parseScannerFrame,
 } from '../ocrParser';
 
@@ -1151,6 +1152,57 @@ describe('ocrParser', () => {
     if (glitchedHeaderKyber.modal?.kind === 'droid_card') {
       expect(glitchedHeaderKyber.modal.isIconic).toBeUndefined();
     }
+  });
+
+  it('prevents deactivated Kyber IG cards from misreading as D-0 (Iconic) or MO-TRAK', () => {
+    // D-0 requires an explicit dash; "D 0", "D0", and "DEACTIVATED 0" must never match D-0
+    expect(matchDroidName('D-0')).toBe('D-0');
+    expect(matchDroidName('D 0')).toBeNull();
+    expect(matchDroidName('D0')).toBeNull();
+    expect(matchDroidName('DEACTIVATED 0')).toBeNull();
+    expect(matchDroidName('IG DEACTIVATED')).toBe('IG');
+    expect(matchDroidName('IG ACTIVATE')).toBe('IG');
+    expect(matchDroidName('IG PURPLE KYBER')).toBe('IG');
+    expect(matchScourgedexDroidName('EXPLORER BDX')).toBe('BDX EXPLORER');
+
+    // Full deactivated Kyber IG card with "DEACTIVATED 0" + colored-Kyber ~990K/s income (near MO-TRAK's 990K/s)
+    const deactivatedKyberIg = parseScannerFrame({
+      ok: true,
+      screenKind: 'droid_card',
+      rois: {
+        droid_card_name: ['IG DEACTIVATED'],
+        droid_card_meta: [
+          'PURPLE KYBER MYTHIC',
+          'DEACTIVATED 0',
+          '+380 Max Health',
+          '996.88K/s Battle',
+        ],
+        droid_card_actions: ['WORK 0/33', 'LOUNGE 5/11', 'CUSTOMIZE', 'SELL', 'CLOSE'],
+      },
+    });
+    expect(deactivatedKyberIg.modal).toMatchObject({
+      kind: 'droid_card',
+      droidId: 'IG',
+      variant: 'KYBER',
+      kyberColor: 'PURPLE',
+      rarity: 'MYTHIC',
+    });
+    if (deactivatedKyberIg.modal?.kind === 'droid_card') {
+      expect(deactivatedKyberIg.modal.isIconic).toBeUndefined();
+    }
+
+    // Even if the 2-letter IG title temporarily drops out on a frame, "+380 Max Health" contradicts
+    // MO-TRAK's "+12 Pickaxe Level" so colored-Kyber ~990K/s must NEVER falsely resolve to MO-TRAK!
+    const namelessColoredKyberIg = parseScannerFrame({
+      ok: true,
+      screenKind: 'droid_card',
+      rois: {
+        droid_card_name: ['DEACTIVATED 0'],
+        droid_card_meta: ['PURPLE KYBER MYTHIC', '+380 Max Health', '990.00K/s'],
+        droid_card_actions: ['WORK 0/33', 'CUSTOMIZE', 'SELL', 'CLOSE'],
+      },
+    });
+    expect(namelessColoredKyberIg.modal).toBeNull();
   });
 });
 

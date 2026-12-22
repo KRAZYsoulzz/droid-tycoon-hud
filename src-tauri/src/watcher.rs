@@ -19,6 +19,26 @@ const HUD_GRID_H: usize = 6;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ScourgedexCellScan {
+    pub index: usize,
+    pub label: String,
+    pub submitted: bool,
+    pub purple_pct: f32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SelectDroidSlotScan {
+    pub index: usize,
+    pub lines: Vec<String>,
+    pub x0: f32,
+    pub y0: f32,
+    pub x1: f32,
+    pub y1: f32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct NativeBoxesEvent {
     pub kind: &'static str, // "center" | "hud"
     pub texts: Vec<OcrTextBox>,
@@ -30,6 +50,10 @@ pub struct NativeBoxesEvent {
     pub glare_img_w: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub glare_img_h: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scourgedex_cells: Option<Vec<ScourgedexCellScan>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub select_droid_slots: Option<Vec<SelectDroidSlotScan>>,
     pub elapsed_ms: u64,
     pub frame_hash: String,
     pub monitor_label: String,
@@ -151,10 +175,10 @@ fn slice_header_band(probe_src: &[u8], full_w: usize, full_h: usize) -> Option<H
     }
     let x0 = 0usize;
     let y0 = ((full_h as f64) * 0.12).floor() as usize;
-    let w = (((full_w as f64) * 0.70).ceil() as usize)
+    let w = (((full_w as f64) * 0.84).ceil() as usize)
         .min(full_w.saturating_sub(x0))
         .max(32);
-    let h = (((full_h as f64) * 0.48).ceil() as usize)
+    let h = (((full_h as f64) * 0.66).ceil() as usize)
         .min(full_h.saturating_sub(y0))
         .max(32);
     let mut rgba = vec![0u8; w * h * 4];
@@ -174,12 +198,288 @@ fn slice_header_band(probe_src: &[u8], full_w: usize, full_h: usize) -> Option<H
     })
 }
 
+fn slice_norm_from_header(
+    hdr: &HeaderSlice,
+    nx0: f64,
+    ny0: f64,
+    nx1: f64,
+    ny1: f64,
+) -> Option<(Vec<u8>, usize, usize)> {
+    let gx0 = ((hdr.full_w as f64) * nx0).floor().max(0.0) as usize;
+    let gy0 = ((hdr.full_h as f64) * ny0).floor().max(0.0) as usize;
+    let gx1 = (((hdr.full_w as f64) * nx1).ceil() as usize).min(hdr.full_w);
+    let gy1 = (((hdr.full_h as f64) * ny1).ceil() as usize).min(hdr.full_h);
+    let rx0 = gx0.saturating_sub(hdr.x0).min(hdr.w.saturating_sub(1));
+    let ry0 = gy0.saturating_sub(hdr.y0).min(hdr.h.saturating_sub(1));
+    let rx1 = gx1.saturating_sub(hdr.x0).min(hdr.w);
+    let ry1 = gy1.saturating_sub(hdr.y0).min(hdr.h);
+    if rx1 <= rx0 + 4 || ry1 <= ry0 + 4 {
+        return None;
+    }
+    let rw = rx1 - rx0;
+    let rh = ry1 - ry0;
+    let mut out = vec![0u8; rw * rh * 4];
+    for row in 0..rh {
+        let s_off = ((ry0 + row) * hdr.w + rx0) * 4;
+        let d_off = row * rw * 4;
+        out[d_off..d_off + rw * 4].copy_from_slice(&hdr.rgba[s_off..s_off + rw * 4]);
+    }
+    Some((out, rw, rh))
+}
+
+fn blit_rgba_into(
+    dst: &mut [u8],
+    dst_w: usize,
+    src: &[u8],
+    src_w: usize,
+    src_h: usize,
+    ox: usize,
+    oy: usize,
+) {
+    for row in 0..src_h {
+        let s_off = row * src_w * 4;
+        let d_off = ((oy + row) * dst_w + ox) * 4;
+        dst[d_off..d_off + src_w * 4].copy_from_slice(&src[s_off..s_off + src_w * 4]);
+    }
+}
+
+/// Scans all 21 cells of the 7x3 SCOURGEDEX grid directly from the native-res HeaderSlice:
+/// - Samples each cell's portrait right above its label (bright purple art = submitted, flat dark-grey = missing).
+/// - Packs all 21 label crops into 2 single-column vertical strips so PaddleOCR never merges adjacent columns.
+pub fn scan_scourgedex_grid(hdr: &HeaderSlice) -> Vec<ScourgedexCellScan> {
+    const COL_CENTERS: [f64; 7] = [0.244, 0.330, 0.415, 0.500, 0.585, 0.671, 0.756];
+    const ROW_PORT_TOP: [f64; 3] = [0.312, 0.445, 0.585];
+    const ROW_PORT_BOT: [f64; 3] = [0.398, 0.542, 0.688];
+    const ROW_LBL_TOP: [f64; 3] = [0.398, 0.538, 0.678];
+    const ROW_LBL_BOT: [f64; 3] = [0.448, 0.592, 0.742];
+
+    let mut cell_submitted = [false; 21];
+    let mut cell_purple_pct = [0.0f32; 21];
+
+    for i in 0..21usize {
+        let r = i / 7;
+        let c = i % 7;
+        let cx = COL_CENTERS[c];
+
+        // Sample portrait purple chroma right above the droid label
+        let mut purple_px = 0u32;
+        let mut total_px = 0u32;
+        if let Some((port, pw, ph)) =
+            slice_norm_from_header(hdr, cx - 0.036, ROW_PORT_TOP[r], cx + 0.036, ROW_PORT_BOT[r])
+        {
+            let mut y = 0usize;
+            while y < ph {
+                let mut x = 0usize;
+                while x < pw {
+                    let o = (y * pw + x) * 4;
+                    let pr = port[o];
+                    let pg = port[o + 1];
+                    let pb = port[o + 2];
+                    total_px += 1;
+                    if pr.min(pb) >= pg.saturating_add(14) && pb >= 32 {
+                        purple_px += 1;
+                    }
+                    x += 2;
+                }
+                y += 2;
+            }
+        }
+        let purple_pct = (purple_px as f32) * 100.0 / (total_px.max(1) as f32);
+
+        // Submitted droids also print crisp pure-white labels while missing droids print dim-grey labels
+        let mut white_px = 0u32;
+        let mut lbl_total = 0u32;
+        if let Some((lbl, _lw, _lh)) =
+            slice_norm_from_header(hdr, cx - 0.043, ROW_LBL_TOP[r], cx + 0.043, ROW_LBL_BOT[r])
+        {
+            for px in lbl.chunks_exact(4) {
+                lbl_total += 1;
+                if px[0] > 180 && px[1] > 180 && px[2] > 180 {
+                    white_px += 1;
+                }
+            }
+        }
+        let white_ratio = (white_px as f32) / (lbl_total.max(1) as f32);
+        cell_purple_pct[i] = (purple_pct * 10.0).round() / 10.0;
+        cell_submitted[i] = purple_pct >= 7.0 || (purple_pct >= 4.0 && white_ratio >= 0.015);
+    }
+
+    // OCR all 21 cell labels via 2 single-column vertical strips (cells 0..11 and 11..21)
+    const CELL_W: usize = 190;
+    const CELL_H: usize = 54;
+    const PAD_X: usize = 16;
+    const PAD_Y: usize = 18;
+    let mut cell_labels: Vec<String> = vec![String::new(); 21];
+
+    for &(start, end) in &[(0usize, 11usize), (11usize, 21usize)] {
+        let count = end - start;
+        let sheet_w = CELL_W + PAD_X * 2;
+        let sheet_h = count * (CELL_H + PAD_Y) + PAD_Y;
+        let mut sheet = vec![0u8; sheet_w * sheet_h * 4];
+        for px in sheet.chunks_exact_mut(4) {
+            px[3] = 255;
+        }
+        for i in start..end {
+            let r = i / 7;
+            let c = i % 7;
+            let cx = COL_CENTERS[c];
+            if let Some((lbl, lw, lh)) =
+                slice_norm_from_header(hdr, cx - 0.043, ROW_LBL_TOP[r], cx + 0.043, ROW_LBL_BOT[r])
+            {
+                let resized = resize_rgba_bilinear(&lbl, lw, lh, CELL_W, CELL_H);
+                let slot = i - start;
+                blit_rgba_into(
+                    &mut sheet,
+                    sheet_w,
+                    &resized,
+                    CELL_W,
+                    CELL_H,
+                    PAD_X,
+                    PAD_Y + slot * (CELL_H + PAD_Y),
+                );
+            }
+        }
+        let ocr_res = detect_rgba(&sheet, sheet_w, sheet_h);
+        if ocr_res.ok {
+            let y_scale = (sheet_h as f32) / (ocr_res.resized_image_height.max(1) as f32);
+            let mut buckets: Vec<Vec<(f32, String)>> = vec![Vec::new(); count];
+            for tb in ocr_res.texts {
+                let y0 = tb.bbox[0][1].min(tb.bbox[1][1]) * y_scale;
+                let y1 = tb.bbox[2][1].max(tb.bbox[3][1]) * y_scale;
+                let cy = (y0 + y1) * 0.5;
+                let slot_f = (cy - (PAD_Y as f32) * 0.5) / ((CELL_H + PAD_Y) as f32);
+                if slot_f >= 0.0 {
+                    let slot = slot_f as usize;
+                    if slot < count {
+                        let cleaned = tb.text.trim().to_string();
+                        if !cleaned.is_empty() {
+                            buckets[slot].push((y0, cleaned));
+                        }
+                    }
+                }
+            }
+            for (slot, mut parts) in buckets.into_iter().enumerate() {
+                if parts.is_empty() {
+                    continue;
+                }
+                parts.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+                cell_labels[start + slot] = parts
+                    .into_iter()
+                    .map(|(_, s)| s)
+                    .collect::<Vec<_>>()
+                    .join(" ");
+            }
+        }
+    }
+
+    let mut out = Vec::new();
+    for i in 0..21usize {
+        if !cell_labels[i].is_empty() {
+            out.push(ScourgedexCellScan {
+                index: i,
+                label: cell_labels[i].clone(),
+                submitted: cell_submitted[i],
+                purple_pct: cell_purple_pct[i],
+            });
+        }
+    }
+    out
+}
+
+/// Scans all 10 slots of the 5x2 SELECT DROID modal grid (used by Syndicate & Scourgedex turn-ins)
+/// via a single vertical strip OCR pass and returns each card's OCR lines + clickable screen rect.
+pub fn scan_select_droid_grid(hdr: &HeaderSlice) -> Vec<SelectDroidSlotScan> {
+    const COLS: [f64; 5] = [0.242, 0.371, 0.500, 0.629, 0.758];
+    const ROW_LBL: [(f64, f64); 2] = [(0.435, 0.515), (0.680, 0.760)];
+    const ROW_CLICK: [(f64, f64); 2] = [(0.255, 0.520), (0.500, 0.765)];
+    const CELL_W: usize = 220;
+    const CELL_H: usize = 74;
+    const PAD_X: usize = 16;
+    const PAD_Y: usize = 18;
+
+    let sheet_w = CELL_W + PAD_X * 2;
+    let sheet_h = 10 * (CELL_H + PAD_Y) + PAD_Y;
+    let mut sheet = vec![0u8; sheet_w * sheet_h * 4];
+    for px in sheet.chunks_exact_mut(4) {
+        px[3] = 255;
+    }
+
+    for i in 0..10usize {
+        let r = i / 5;
+        let c = i % 5;
+        let cx = COLS[c];
+        if let Some((lbl, lw, lh)) =
+            slice_norm_from_header(hdr, cx - 0.062, ROW_LBL[r].0, cx + 0.062, ROW_LBL[r].1)
+        {
+            let resized = resize_rgba_bilinear(&lbl, lw, lh, CELL_W, CELL_H);
+            blit_rgba_into(
+                &mut sheet,
+                sheet_w,
+                &resized,
+                CELL_W,
+                CELL_H,
+                PAD_X,
+                PAD_Y + i * (CELL_H + PAD_Y),
+            );
+        }
+    }
+
+    let ocr_res = detect_rgba(&sheet, sheet_w, sheet_h);
+    if !ocr_res.ok {
+        return Vec::new();
+    }
+    let y_scale = (sheet_h as f32) / (ocr_res.resized_image_height.max(1) as f32);
+    let mut buckets: Vec<Vec<(f32, String)>> = vec![Vec::new(); 10];
+    for tb in ocr_res.texts {
+        let y0 = tb.bbox[0][1].min(tb.bbox[1][1]) * y_scale;
+        let y1 = tb.bbox[2][1].max(tb.bbox[3][1]) * y_scale;
+        let cy = (y0 + y1) * 0.5;
+        let slot_f = (cy - (PAD_Y as f32) * 0.5) / ((CELL_H + PAD_Y) as f32);
+        if slot_f >= 0.0 {
+            let slot = slot_f as usize;
+            if slot < 10 {
+                let cleaned = tb.text.trim().to_string();
+                if !cleaned.is_empty() {
+                    buckets[slot].push((y0, cleaned));
+                }
+            }
+        }
+    }
+
+    let mut out = Vec::new();
+    for (i, mut parts) in buckets.into_iter().enumerate() {
+        if parts.is_empty() {
+            continue;
+        }
+        parts.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        let r = i / 5;
+        let c = i % 5;
+        let cx = COLS[c] as f32;
+        out.push(SelectDroidSlotScan {
+            index: i,
+            lines: parts.into_iter().map(|(_, s)| s).collect(),
+            x0: (cx - 0.062).max(0.0),
+            y0: ROW_CLICK[r].0 as f32,
+            x1: (cx + 0.062).min(1.0),
+            y1: ROW_CLICK[r].1 as f32,
+        });
+    }
+    out
+}
+
+struct CenterOcrOutput {
+    res: OcrDetectResult,
+    looks_like_modal: bool,
+    scourgedex_cells: Option<Vec<ScourgedexCellScan>>,
+    select_droid_slots: Option<Vec<SelectDroidSlotScan>>,
+}
+
 fn extract_center_boxes(
     crop: &[u8],
     dw: usize,
     dh: usize,
     header: Option<&HeaderSlice>,
-) -> Option<(OcrDetectResult, bool)> {
+) -> Option<CenterOcrOutput> {
     let mut res = detect_rgba(crop, dw, dh);
     if !res.ok {
         return None;
@@ -191,19 +491,53 @@ fn extract_center_boxes(
         .map(|t| t.text.to_uppercase())
         .collect::<Vec<_>>()
         .join(" ");
-    let looks_like_card = upper_joined.contains("CUSTOMIZE")
-        || upper_joined.contains("CUSTOMNZE")
-        || upper_joined.contains("LOUNGE")
-        || upper_joined.contains("LOLINGE")
-        || upper_joined.contains("SWAP")
-        || ((upper_joined.contains("WORK") || upper_joined.contains("WAORK"))
-            && (upper_joined.contains("SELL") || upper_joined.contains("RETURN")));
+    let looks_like_scourgedex = upper_joined.contains("SCOURGEDEX")
+        || upper_joined.contains("SCOURCEDEX")
+        || upper_joined.contains("SCOURGEBEX")
+        || upper_joined.contains("ADD TO SCOURGE")
+        || upper_joined.contains("DROIDS SUBMITTED")
+        || upper_joined.contains("SCOURGE BASE PAINT");
+    let looks_like_reputation = upper_joined.contains("REPUTATION")
+        || upper_joined.contains("ACTIVE CONTRACT")
+        || upper_joined.contains("TURN IN DROID");
+    let looks_like_hand_in = upper_joined.contains("HAND IN DROID")
+        || upper_joined.contains("HANDINDROID")
+        || upper_joined.contains("HAND IN THIS DROID");
+    let looks_like_select_droid = !looks_like_reputation
+        && !looks_like_scourgedex
+        && (upper_joined.contains("SELECT DROID") || upper_joined.contains("SELECTDROID"));
+    let looks_like_card = !looks_like_scourgedex
+        && !looks_like_select_droid
+        && !looks_like_hand_in
+        && !looks_like_reputation
+        && (upper_joined.contains("CUSTOMIZE")
+            || upper_joined.contains("CUSTOMNZE")
+            || upper_joined.contains("LOUNGE")
+            || upper_joined.contains("LOLINGE")
+            || upper_joined.contains("SWAP")
+            || ((upper_joined.contains("WORK") || upper_joined.contains("WAORK"))
+                && (upper_joined.contains("SELL") || upper_joined.contains("RETURN"))));
     let looks_like_modal = looks_like_card
+        || looks_like_scourgedex
+        || looks_like_select_droid
+        || looks_like_hand_in
+        || looks_like_reputation
         || upper_joined.contains("REBIRTH")
         || upper_joined.contains("UPGRADE")
         || upper_joined.contains("SELL DROID")
         || upper_joined.contains("SELLDROID")
         || upper_joined.contains("DROID SOLD");
+
+    let scourgedex_cells = if looks_like_scourgedex {
+        header.map(scan_scourgedex_grid)
+    } else {
+        None
+    };
+    let select_droid_slots = if looks_like_select_droid {
+        header.map(scan_select_droid_grid)
+    } else {
+        None
+    };
 
     let has_explicit_tier = [
         "DEFAULT", "DEFAYLT", "GOLD", "G0LD", "DIAMOND", "D1AMOND", "RAINBOW", "RA1NBOW",
@@ -338,7 +672,12 @@ fn extract_center_boxes(
         }
     }
 
-    Some((res, looks_like_modal))
+    Some(CenterOcrOutput {
+        res,
+        looks_like_modal,
+        scourgedex_cells,
+        select_droid_slots,
+    })
 }
 
 static LAST_REBIRTH_ACTIVATED_MS: AtomicU64 = AtomicU64::new(0);
@@ -492,23 +831,25 @@ fn run_center_ocr(
     is_manual: bool,
     is_deep: bool,
 ) {
-    let Some((res, looks_like_modal)) = extract_center_boxes(crop, dw, dh, header) else {
+    let Some(out) = extract_center_boxes(crop, dw, dh, header) else {
         return;
     };
-    modal_open.store(looks_like_modal, Ordering::Relaxed);
-    maybe_emit_rebirth_activated(app, &res.texts, "center");
+    modal_open.store(out.looks_like_modal, Ordering::Relaxed);
+    maybe_emit_rebirth_activated(app, &out.res.texts, "center");
 
     let _ = app.emit(
         "tauri:paddle-boxes",
         NativeBoxesEvent {
             kind: "center",
-            texts: res.texts,
-            img_w: res.resized_image_width,
-            img_h: res.resized_image_height,
+            texts: out.res.texts,
+            img_w: out.res.resized_image_width,
+            img_h: out.res.resized_image_height,
             glare_texts: None,
             glare_img_w: None,
             glare_img_h: None,
-            elapsed_ms: res.elapsed_ms,
+            scourgedex_cells: out.scourgedex_cells,
+            select_droid_slots: out.select_droid_slots,
+            elapsed_ms: out.res.elapsed_ms,
             frame_hash: c_hash,
             monitor_label,
             is_manual,
@@ -588,6 +929,8 @@ fn run_hud_ocr(
             glare_texts,
             glare_img_w,
             glare_img_h,
+            scourgedex_cells: None,
+            select_droid_slots: None,
             elapsed_ms: total_elapsed,
             frame_hash: h_hash,
             monitor_label,
@@ -1237,10 +1580,17 @@ pub fn inspect_vision_snapshot(monitor_index: i32) -> Value {
 
     let ocr_ms = t_ocr.elapsed().as_millis() as u64;
 
-    let (center_texts, center_img_w, center_img_h) = match center_res {
-        Some((r, _)) => (r.texts, r.resized_image_width, r.resized_image_height),
-        None => (Vec::new(), cw, ch),
-    };
+    let (center_texts, center_img_w, center_img_h, scourgedex_cells, select_droid_slots) =
+        match center_res {
+            Some(out) => (
+                out.res.texts,
+                out.res.resized_image_width,
+                out.res.resized_image_height,
+                out.scourgedex_cells,
+                out.select_droid_slots,
+            ),
+            None => (Vec::new(), cw, ch, None, None),
+        };
 
     json!({
         "ok": true,
@@ -1253,6 +1603,8 @@ pub fn inspect_vision_snapshot(monitor_index: i32) -> Value {
         "centerTexts": center_texts,
         "centerW": center_img_w,
         "centerH": center_img_h,
+        "scourgedexCells": scourgedex_cells,
+        "selectDroidSlots": select_droid_slots,
         "hudTexts": hud_pass1.texts,
         "hudW": hud_pass1.resized_image_width,
         "hudH": hud_pass1.resized_image_height,
@@ -1262,4 +1614,47 @@ pub fn inspect_vision_snapshot(monitor_index: i32) -> Value {
         "centerPreviewUrl": center_preview_url.unwrap_or_default(),
         "hudPreviewUrl": hud_preview_url.unwrap_or_default(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires local screenshot fixtures under ~/.gemini/antigravity/brain"]
+    fn scourgedex_and_select_droid_real_screenshots_scan_100_percent() {
+        let user_dir = std::env::var("USERPROFILE").unwrap_or_default();
+        let brain = std::path::PathBuf::from(user_dir)
+            .join(".gemini/antigravity/brain/2542b7d9-2672-41f2-8e6a-792040b70ec2/.user_uploaded");
+        let scourge_path = brain.join("media_1797973268620_97d7e75d.jpg");
+        let select_path = brain.join("media_1797973268696_a93a8291.jpg");
+        assert!(scourge_path.exists(), "missing {:?}", scourge_path);
+        assert!(select_path.exists(), "missing {:?}", select_path);
+
+        // 1. SCOURGEDEX 7x3 grid: verify 21/21 cells + 12 submitted / 9 missing
+        let img = image::open(&scourge_path).expect("open scourgedex").to_rgba8();
+        let (w, h) = img.dimensions();
+        let hdr = slice_header_band(img.as_raw(), w as usize, h as usize).expect("header");
+        let cells = scan_scourgedex_grid(&hdr);
+        assert_eq!(cells.len(), 21, "expected all 21 Scourgedex cells, got {:?}", cells);
+        let expected_sub = [
+            true, true, true, false, true, false, true,
+            true, false, true, true, true, true, false,
+            false, false, false, true, false, true, false,
+        ];
+        for (cell, &exp) in cells.iter().zip(expected_sub.iter()) {
+            assert_eq!(
+                cell.submitted, exp,
+                "cell #{} ({:?}, purple={}%) mismatch",
+                cell.index, cell.label, cell.purple_pct
+            );
+        }
+
+        // 2. SELECT DROID 5x2 grid: verify all 8 populated cards + 0 phantom slots
+        let img2 = image::open(&select_path).expect("open select_droid").to_rgba8();
+        let (w2, h2) = img2.dimensions();
+        let hdr2 = slice_header_band(img2.as_raw(), w2 as usize, h2 as usize).expect("header2");
+        let slots = scan_select_droid_grid(&hdr2);
+        assert_eq!(slots.len(), 8, "expected 8 Select Droid cards, got {:?}", slots);
+    }
 }

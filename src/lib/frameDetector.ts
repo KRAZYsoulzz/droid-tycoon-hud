@@ -53,7 +53,7 @@ export interface ProbeDetection {
 }
 
 export interface RawInputEventData {
-  kind: 'lbutton_down' | 'key_e' | 'key_f' | 'key_enter' | 'key_space' | 'key_esc';
+  kind: 'lbutton_down' | 'key_q' | 'key_e' | 'key_f' | 'key_enter' | 'key_space' | 'key_esc';
   x: number;
   y: number;
   ts: number;

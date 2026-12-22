@@ -155,7 +155,8 @@ unsafe extern "system" fn keyboard_hook_proc(code: i32, wparam: WPARAM, lparam: 
             0x77 | 0x78 | 0x79 => {}
             _ if GAME_HOOKS_ACTIVE.load(Ordering::Relaxed) => {
                 let kind = match info.vkCode {
-                    0x45 => Some("key_e"),      // E
+                    0x51 => Some("key_q"),      // Q (Scourgedex prev page)
+                    0x45 => Some("key_e"),      // E (Interact / Scourgedex next page)
                     0x46 => Some("key_f"),      // F
                     0x0D => Some("key_enter"),  // Enter
                     0x20 => Some("key_space"),  // Space

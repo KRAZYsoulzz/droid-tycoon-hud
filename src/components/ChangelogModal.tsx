@@ -1,8 +1,8 @@
 import React, { useEffect } from 'react';
-import { Check, Cpu, Gem, Monitor, ShieldCheck, Sparkles, X, Zap } from 'lucide-react';
+import { Check, Gem, HandHelping, Info, ScanSearch, ShieldCheck, Sparkles, X } from 'lucide-react';
 import { BrandMark } from './Badges';
 
-export const CURRENT_CHANGELOG_VERSION = '2.0.15';
+export const CURRENT_CHANGELOG_VERSION = '2.0.16';
 export const CHANGELOG_SEEN_KEY = 'droid_hud_changelog_seen_version';
 
 interface ChangelogModalProps {
@@ -18,46 +18,39 @@ interface ChangelogEntry {
 
 const CHANGELOG_ITEMS: ChangelogEntry[] = [
   {
-    title: 'Kyber Crystal Colors in Lists & Popups',
+    title: 'Live Scourgedex Scanner & Auto-Remove',
     detail:
-      'Owned Kyber droids now show their exact crystal color (Green, Blue, Purple, or Yellow Kyber) in Compact HUD, Command Deck, and the live card popup.',
-    icon: Gem,
+      'Open Scourgedex and flip through pages 1/5–5/5 (Q/E) to auto-sync submitted purple droids into your Scourgedex — and automatically remove submitted Scourge copies from Base.',
+    icon: ScanSearch,
     accent: 'text-purple-300 bg-purple-500/15 border-purple-400/35',
   },
   {
-    title: 'Syndicate Tokens Excluded from Kyber Count',
+    title: 'Select Droid & Hand-In Confirmation Flow',
     detail:
-      'Updated bottom-row HUD parsing for the new 3-currency bar (Rebirth | Kyber | Syndicate Tokens) so Syndicate Tokens never overwrite your Kyber count.',
-    icon: Sparkles,
+      'Added recognition for the Select Droid and Hand In Droid? screens so PC mouse-click hand-ins can remove the turned-in droid cleanly (with instant Undo).',
+    icon: HandHelping,
     accent: 'text-emerald-300 bg-emerald-500/15 border-emerald-400/35',
   },
   {
-    title: 'Non-Activated Kyber Card OCR Fix',
+    title: 'Deactivated Kyber IG Card Fix',
     detail:
-      'Hardened card header rarity matching with strict word boundaries so non-activated Kyber cards never show a false Iconic popup.',
+      'Tightened short 2-letter droid matching (IG, R2–R9, CB, BB) and perk cross-checks so deactivated Kyber cards never flicker as Iconic D-0 or MO-TRAK.',
     icon: ShieldCheck,
     accent: 'text-sky-300 bg-sky-500/15 border-sky-400/35',
   },
   {
-    title: '49" Ultrawide Centered-Window Support',
+    title: 'Syndicate Contracts Heads-Up',
     detail:
-      'Center and bottom-left HUD crops now lock onto Fortnite’s actual window bounds (like centered 2560×1440 on 5120×1440) so Credits, Chips, and Nova stay aligned.',
-    icon: Monitor,
-    accent: 'text-cyan-300 bg-cyan-500/15 border-cyan-400/35',
-  },
-  {
-    title: 'Rock-Steady Floating Sell/Keep Popup',
-    detail:
-      'Added a 400ms frame-flicker grace buffer and streamlined corner clipping so the floating card verdict stays steady without flashing.',
-    icon: Zap,
+      'Handing a droid in to the Syndicate may not auto-remove on controllers or rapid clicks yet — just tap the trashcan icon next to it in Base until full Syndicate scanning is added.',
+    icon: Info,
     accent: 'text-amber-300 bg-amber-500/15 border-amber-400/35',
   },
   {
-    title: 'Smoother FPS on Lower-End PCs',
+    title: 'Includes All v2.0.15 Polish',
     detail:
-      'Live motion detection now samples raw GDI pixels directly before converting frames, cutting background CPU and memory spikes.',
-    icon: Cpu,
-    accent: 'text-rose-300 bg-rose-500/15 border-rose-400/35',
+      'Kyber crystal colors in lists & popups, Syndicate Tokens excluded from Kyber count, 49" ultrawide windowed HUD support, steady non-flashing toast, and direct BGRA frame sampling.',
+    icon: Gem,
+    accent: 'text-cyan-300 bg-cyan-500/15 border-cyan-400/35',
   },
 ];
 

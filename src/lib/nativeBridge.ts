@@ -1,15 +1,17 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { resolveRawInputToAction } from './frameDetector';
+import { getModalSafeRect, resolveRawInputToAction } from './frameDetector';
 import {
   hudUpdateToRois,
   mergeHudUpdates,
   parseHudCropFromTextBoxes,
   parseTextFirstFrame,
   type OcrTextBox,
+  type ScourgedexCellScan,
+  type SelectDroidSlotScan,
 } from './textFirstParser';
-import type { ParsedHudUpdate } from './ocrParser';
+import type { ParsedHudUpdate, ParsedSelectDroidCard } from './ocrParser';
 import type {
   CardToastPayload,
   DroidHudBridge,
@@ -26,6 +28,8 @@ interface NativeBoxesEvent {
   glareTexts?: OcrTextBox[];
   glareImgW?: number;
   glareImgH?: number;
+  scourgedexCells?: ScourgedexCellScan[];
+  selectDroidSlots?: SelectDroidSlotScan[];
   elapsedMs: number;
   frameHash: string;
   monitorLabel: string;
@@ -50,6 +54,8 @@ interface NativeVisionInspectPayload {
   centerTexts?: OcrTextBox[];
   centerW?: number;
   centerH?: number;
+  scourgedexCells?: ScourgedexCellScan[];
+  selectDroidSlots?: SelectDroidSlotScan[];
   hudTexts?: OcrTextBox[];
   hudW?: number;
   hudH?: number;
@@ -196,6 +202,7 @@ export function installTauriBridgeIfPresent(): void {
   let prevCenterKind = 'hud';
   let lastCardSeenAtMs = 0;
   let lastClickSellAtMs = 0;
+  let lastSelectDroidCards: ParsedSelectDroidCard[] = [];
   let activeMonitorBounds = {
     x: 0,
     y: 0,
@@ -265,6 +272,8 @@ export function installTauriBridgeIfPresent(): void {
       const parsedCenter = parseTextFirstFrame(cTexts, cw, ch, {
         elapsedMs: raw.ocrMs ?? 0,
         monitorLabel: raw.monitorLabel,
+        scourgedexCells: raw.scourgedexCells,
+        selectDroidSlots: raw.selectDroidSlots,
       });
       const hud = combineHudPasses(
         raw.hudTexts ?? [],
@@ -330,6 +339,8 @@ export function installTauriBridgeIfPresent(): void {
       const parsedCenter = parseTextFirstFrame(cTexts, cw, ch, {
         elapsedMs: raw.ocrMs ?? 0,
         monitorLabel: raw.monitorLabel,
+        scourgedexCells: raw.scourgedexCells,
+        selectDroidSlots: raw.selectDroidSlots,
       });
       const hud = combineHudPasses(
         hTexts,
@@ -437,6 +448,72 @@ export function installTauriBridgeIfPresent(): void {
         const payload = ev.payload;
         if (payload.event === 'raw_input') {
           const raw = payload as RawInputEvent;
+
+          // Normalize pointer position against the centered 16:9 safe modal viewport on the active monitor
+          const safe = getModalSafeRect(activeMonitorBounds.w, activeMonitorBounds.h);
+          const nx = (raw.x - (activeMonitorBounds.x + safe.x)) / Math.max(1, safe.w);
+          const ny = (raw.y - (activeMonitorBounds.y + safe.y)) / Math.max(1, safe.h);
+
+          // 1. SELECT DROID card click (records exact clicked droid + tier before HAND IN / SUBMIT confirmation)
+          if (
+            lastCenterKind === 'select_droid_modal' &&
+            raw.kind === 'lbutton_down' &&
+            lastSelectDroidCards.length > 0
+          ) {
+            const hit = lastSelectDroidCards.find(
+              (c) => nx >= c.x0 && nx <= c.x1 && ny >= c.y0 && ny <= c.y1
+            );
+            if (hit) {
+              cb({
+                push: true,
+                event: 'input_signal',
+                action: 'select_droid_click',
+                source: 'mouse_select_droid',
+                nx,
+                ny,
+                screenKind: lastCenterKind,
+                droidId: hit.droidId,
+                variant: hit.variant,
+                ts: raw.ts || Date.now(),
+              });
+              return;
+            }
+          }
+
+          // 2. HAND IN DROID? confirm / cancel
+          if (lastCenterKind === 'hand_in_modal') {
+            const isCloseClick =
+              raw.kind === 'lbutton_down' && nx >= 0.30 && nx <= 0.495 && ny >= 0.58 && ny <= 0.69;
+            const isConfirmClick =
+              raw.kind === 'lbutton_down' && nx >= 0.505 && nx <= 0.70 && ny >= 0.58 && ny <= 0.69;
+            if (raw.kind === 'key_esc' || isCloseClick) {
+              cb({
+                push: true,
+                event: 'input_signal',
+                action: 'cancel_hand_in',
+                source: raw.kind === 'key_esc' ? 'key_esc' : 'mouse_hand_in_close',
+                nx,
+                ny,
+                screenKind: lastCenterKind,
+                ts: raw.ts || Date.now(),
+              });
+              return;
+            }
+            if (raw.kind === 'key_enter' || raw.kind === 'key_space' || isConfirmClick) {
+              cb({
+                push: true,
+                event: 'input_signal',
+                action: 'confirm_hand_in',
+                source: isConfirmClick ? 'mouse_hand_in_confirm' : raw.kind,
+                nx,
+                ny,
+                screenKind: lastCenterKind,
+                ts: raw.ts || Date.now(),
+              });
+              return;
+            }
+          }
+
           const resolved = resolveRawInputToAction(raw, {
             screenKind: lastCenterKind,
             prevScreenKind: prevCenterKind,
@@ -482,9 +559,16 @@ export function installTauriBridgeIfPresent(): void {
             elapsedMs: msg.elapsedMs,
             frameHash: msg.frameHash,
             monitorLabel: msg.monitorLabel,
+            scourgedexCells: msg.scourgedexCells,
+            selectDroidSlots: msg.selectDroidSlots,
           });
           const rawKind = parsed.screenKind || 'hud';
           const modal = parsed.parsed.modal;
+          if (modal?.kind === 'select_droid_modal' && modal.cards.length > 0) {
+            lastSelectDroidCards = modal.cards;
+          } else if (rawKind !== 'select_droid_modal' && rawKind !== 'hand_in_modal') {
+            lastSelectDroidCards = [];
+          }
           const isVerifiedOwnerCard =
             rawKind === 'droid_card' &&
             modal?.kind === 'droid_card' &&

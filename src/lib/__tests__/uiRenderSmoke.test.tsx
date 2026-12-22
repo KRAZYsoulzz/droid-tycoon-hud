@@ -332,7 +332,7 @@ describe('UI Modes & LiveCardToast Render Smoke Suite', () => {
 
     const changelogHtml = renderToStaticMarkup(<ChangelogModal onClose={noop} />);
     expect(changelogHtml).toContain(`v${CURRENT_CHANGELOG_VERSION}`);
-    expect(changelogHtml).toContain('Kyber Crystal Colors');
-    expect(changelogHtml).toContain('Syndicate Tokens');
+    expect(changelogHtml).toContain('Scourgedex');
+    expect(changelogHtml).toContain('Syndicate');
   });
 });

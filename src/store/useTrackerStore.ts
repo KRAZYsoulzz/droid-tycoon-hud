@@ -588,6 +588,31 @@ export function useTrackerStore() {
     });
   }, []);
 
+  const syncScourgedexPage = useCallback(
+    (entries: Array<{ droidId: string; submitted: boolean }>) => {
+      if (entries.length === 0) return;
+      setState((s) => {
+        const currentSet = new Set(s.scourgedex);
+        let changed = false;
+        for (const entry of entries) {
+          if (entry.submitted && !currentSet.has(entry.droidId)) {
+            currentSet.add(entry.droidId);
+            changed = true;
+          } else if (!entry.submitted && currentSet.has(entry.droidId)) {
+            currentSet.delete(entry.droidId);
+            changed = true;
+          }
+        }
+        if (!changed) return s;
+        return {
+          ...s,
+          scourgedex: Array.from(currentSet),
+        };
+      });
+    },
+    []
+  );
+
   const updateAdvisorOptions = useCallback((patch: Partial<AdvisorOptions>) => {
     setState((s) => ({
       ...s,
@@ -851,6 +876,7 @@ export function useTrackerStore() {
     restoreDroids,
     promoteDroidByNameAndVariant,
     toggleDroidexVariant,
+    syncScourgedexPage,
     updateAdvisorOptions,
     updateTelemetry,
     pushAlert,

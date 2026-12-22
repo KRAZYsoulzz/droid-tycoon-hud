@@ -24,6 +24,8 @@ export interface OcrScanOutput {
   badges?: {
     rebirthNeed?: Array<'met' | 'missing' | 'unknown'>;
   };
+  scourgedex?: Omit<ParsedScourgedexModal, 'kind'>;
+  selectDroid?: Omit<ParsedSelectDroidModal, 'kind'>;
 }
 
 export interface ParsedUpgradeModal {
@@ -88,6 +90,41 @@ export interface ParsedSuperRebirthModal {
   novaReward: number | null;
 }
 
+export interface ParsedScourgedexEntry {
+  droidId: string;
+  submitted: boolean;
+  purplePct: number;
+}
+
+export interface ParsedScourgedexModal {
+  kind: 'scourgedex_modal';
+  page: number | null;
+  totalPages: number | null;
+  submittedCount: number | null;
+  totalCount: number | null;
+  entries: ParsedScourgedexEntry[];
+}
+
+export interface ParsedSelectDroidCard {
+  index: number;
+  droidId: string;
+  variant: VariantId | null;
+  kyberColor?: KyberColor;
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+export interface ParsedSelectDroidModal {
+  kind: 'select_droid_modal';
+  cards: ParsedSelectDroidCard[];
+}
+
+export interface ParsedHandInModal {
+  kind: 'hand_in_modal';
+}
+
 export interface ParsedFrameResult {
   modal:
     | ParsedUpgradeModal
@@ -95,6 +132,9 @@ export interface ParsedFrameResult {
     | ParsedSellModal
     | ParsedRebirthModal
     | ParsedSuperRebirthModal
+    | ParsedScourgedexModal
+    | ParsedSelectDroidModal
+    | ParsedHandInModal
     | null;
   hud: ParsedHudUpdate;
   sandcrawlerSpawns: ParsedSandcrawlerSpawn[];
@@ -123,7 +163,11 @@ const DROID_SKELETON_MAP = new Map<string, string>();
 
 for (const id of ALL_DROID_IDS) {
   const stripped = stripAlphaNum(id);
-  DROID_STRIPPED_MAP.set(stripped, id);
+  // Keep D-0 out of stripped map so noisy "D0" / "D 0" (from "DEACTIVATED 0" / "DROID 0")
+  // never falsely resolves to Iconic D-0; D-0 requires an explicit dash ("D-0" / "D-O").
+  if (id !== 'D-0') {
+    DROID_STRIPPED_MAP.set(stripped, id);
+  }
   if (stripped.length >= 4) {
     const sk = toOcrSkeleton(id);
     DROID_SKELETON_COUNTS.set(sk, (DROID_SKELETON_COUNTS.get(sk) ?? 0) + 1);
@@ -231,7 +275,7 @@ function matchDroidNameUncached(lines: string[], joined: string): string | null 
         }
       }
       const badgeTitleMatch = upperTrim.match(
-        /^([A-Z0-9-]{2})(?:\s+(?:AA|A|[A-Z]?[S5]W[A4]P(?:\s*\d+\/\d+)?|C[O0]MPAN[I1O0]?N[S]?(?:\s*\d+\/\d+)?|TRADE|C[O0]ST|W[O0]R[K5S](?:\s*\d+\/\d+)?|L[O0]UNG?E?(?:\s*\d+\/\d+)?|FUS[I1][O0]N(?:\s*\d+\/\d+)?|RT|LT|L[12]|R[12]|\d+\/\d+))+$/
+        /^([A-Z0-9-]{2})(?:\s+(?:AA|A|[A-Z]?[S5]W[A4]P(?:\s*\d+\/\d+)?|C[O0]MPAN[I1O0]?N[S]?(?:\s*\d+\/\d+)?|TRADE|C[O0]ST|W[O0]R[K5S](?:\s*\d+\/\d+)?|L[O0]UNG?E?(?:\s*\d+\/\d+)?|FUS[I1][O0]N(?:\s*\d+\/\d+)?|(?:DE)?ACTIVAT(?:E|ED)|NOT\s+ACTIVATED|INACTIVE|SLEEPING|DEFAULT|GOLD|DIAMOND|RAINBOW|BESKAR|GALACTIC|STELLAR|KYBER|SCOURGE|GREEN|BLUE|PURPLE|YELLOW|COMMON|RARE|EPIC|LEGENDARY|MYTHIC|RT|LT|L[12]|R[12]|\d+\/\d+))+$/
       );
       if (badgeTitleMatch) {
         const bClean = stripAlphaNum(badgeTitleMatch[1]);
@@ -255,8 +299,9 @@ function matchDroidNameUncached(lines: string[], joined: string): string | null 
 
   // 2. Substring match for longer droid names (>= 3 chars, both exact and hyphen/space-insensitive).
   //    Strip known world/overlay noise phrases first (e.g. "STELLAR SURGE 01:27 ARG * Kyber",
-  //    "Safe to Sell", "spawned at the Sandcrawler") and require word boundaries for 3-char IDs
-  //    so unrelated HUD/world text never hijacks a card (like MPH -> ARG).
+  //    "Safe to Sell", "spawned at the Sandcrawler") and require word boundaries for short IDs
+  //    (<= 4 chars) and hyphen-expanded IDs so unrelated HUD/world text never hijacks a card
+  //    (like deactivated Kyber IG -> D-0 from "DEACTIVATED 0" or MPH -> ARG).
   const cleanedLines = lines.filter((l) => {
     const u = l.toUpperCase();
     if (/STELL[A4]R\s*S[U1I]RG|S[E3]F[E3]\s*T[O0]\s*S[E3]LL|SAFE\s*T[O0]\s*S[E3]LL|SPAWN[E3]D\s*AT|FISH\s*F[O0]R\s*SCRAP|PROTOCOL\s*CRATE/.test(u)) {
@@ -268,14 +313,26 @@ function matchDroidNameUncached(lines: string[], joined: string): string | null 
   const spaceNormJoined = upperJoined.replace(/[-_–—]+/g, ' ').replace(/\s+/g, ' ');
   for (const id of ALL_DROID_IDS) {
     if (id.length >= 3) {
-      if (id.length === 3) {
-        const re = new RegExp(`(^|[^A-Z0-9])${id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^A-Z0-9]|$)`);
+      if (id === 'D-0') {
+        if (/(?:^|[^A-Z0-9])D[-–—][O0](?:[^A-Z0-9]|$)/.test(upperJoined)) return 'D-0';
+        continue;
+      }
+      const escId = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      if (id.length <= 4) {
+        const re = new RegExp(`(?:^|[^A-Z0-9])${escId}(?:[^A-Z0-9]|$)`);
         if (re.test(upperJoined)) return id;
       } else {
         if (upperJoined.includes(id)) return id;
       }
+      // Never expand short hyphenated IDs (<= 4 chars like D-0, A-LT, N-UL, SA-5, AX-L) to spaces
+      // and require word boundaries on longer hyphen-expanded IDs.
       const spaceNormId = id.replace(/[-_]+/g, ' ');
-      if (spaceNormId !== id && spaceNormJoined.includes(spaceNormId)) return id;
+      if (id.length >= 5 && spaceNormId !== id) {
+        const escSpace = spaceNormId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        if (new RegExp(`(?:^|[^A-Z0-9])${escSpace}(?:[^A-Z0-9]|$)`).test(spaceNormJoined)) {
+          return id;
+        }
+      }
     }
   }
 
@@ -313,6 +370,24 @@ export function matchDroidName(input: string | string[]): string | null {
   }
 
   return matchDroidNameUncached(lines, joined);
+}
+
+/**
+ * Matches a Scourgedex 7x3 grid cell label (including 2-line wrapped names whose
+ * tilted italic bounding boxes can invert word order, e.g. "EXPLORER BDX" -> "BDX EXPLORER").
+ */
+export function matchScourgedexDroidName(label: string): string | null {
+  const trimmed = label.trim();
+  if (!trimmed) return null;
+  const direct = matchDroidName(trimmed);
+  if (direct) return direct;
+  const words = trimmed.split(/\s+/).filter(Boolean);
+  if (words.length === 2) {
+    const reversed = `${words[1]} ${words[0]}`;
+    const revMatch = matchDroidName(reversed);
+    if (revMatch) return revMatch;
+  }
+  return null;
 }
 
 const VARIANT_KEYWORDS: Array<[string, VariantId]> = [
@@ -811,10 +886,30 @@ export function inferDroidAndVariantByStats(
     score: number;
   }
 
+  const normMetaUpper = metaTextUpper
+    .replace(/HEALTT|HEALTN/g, 'HEALTH')
+    .replace(/ORAFTING/g, 'CRAFTING')
+    .replace(/ORTICAT|RITICAT/g, 'CRITICAL');
+
+  // Extract explicit perk category printed on the card so income collisions (like colored Kyber IG
+  // ~990K/s with "+380 Max Health" vs MO-TRAK 990K/s with "+12 Pickaxe Level") never misidentify!
+  const detectPerkCategory = (text: string): string | null => {
+    if (/\bMAX\s+HEALTH\b/.test(text)) return 'HEALTH';
+    if (/\bPICKAXE\b/.test(text)) return 'PICKAXE';
+    if (/\bDROID\s+CRAFTING\b/.test(text)) return 'CRAFTING';
+    if (/\bCRIT(?:ICAL)?\s+CHANCE\b/.test(text)) return 'CRIT_CHANCE';
+    if (/\bCRIT(?:ICAL)?\s+AMOUNT\b/.test(text)) return 'CRIT_AMOUNT';
+    if (/\bMOVEMENT\s+SPEED\b/.test(text)) return 'SPEED';
+    return null;
+  };
+  const cardPerkCategory = detectPerkCategory(normMetaUpper);
+
   const scored: ScoredCandidate[] = [];
   for (const droid of Object.values(GAME_DATA.droids)) {
     if (ocrRarity && droid.rarity !== ocrRarity) continue;
     if (ocrType && droid.type !== ocrType) continue;
+    // Iconic droids never have Kyber variants
+    if (ocrVariant === 'KYBER' && droid.rarity === 'ICONIC') continue;
 
     for (const [key, val] of Object.entries(droid.income)) {
       const norm = normalizeIncomeVariantKey(key);
@@ -833,16 +928,18 @@ export function inferDroidAndVariantByStats(
 
       if (!incomeHit && !sellCrHit) continue;
 
+      const perkStr = (droid.perk?.[key] ?? droid.perk?.[norm.variant] ?? '').toUpperCase();
+      const candPerkCategory = perkStr ? detectPerkCategory(perkStr) : null;
+      if (cardPerkCategory && candPerkCategory && cardPerkCategory !== candPerkCategory) {
+        continue;
+      }
+
       let score = 0;
       if (incomeHit) score += 2;
       if (sellCrHit) score += 3;
       if (sellChHit) score += 2;
       if (ocrVariant && norm.variant === ocrVariant) score += 4;
-      const normMetaUpper = metaTextUpper
-        .replace(/HEALTT|HEALTN/g, 'HEALTH')
-        .replace(/ORAFTING/g, 'CRAFTING')
-        .replace(/ORTICAT|RITICAT/g, 'CRITICAL');
-      const perkStr = (droid.perk?.[key] ?? droid.perk?.[norm.variant] ?? '').toUpperCase();
+      let perkWordHit = false;
       if (perkStr) {
         const perkNums = [...perkStr.matchAll(/\d+(?:\.\d+)?/g)].map((m) => m[0]);
         const perkWords = perkStr.split(/\s+/).filter((w) => w.length >= 4);
@@ -850,9 +947,28 @@ export function inferDroidAndVariantByStats(
           const escaped = n.replace('.', '\\.');
           return new RegExp(`(?:^|[^0-9.])${escaped}(?:[^0-9.]|$)`).test(normMetaUpper);
         });
-        const wordHit = perkWords.some((w) => normMetaUpper.includes(w));
-        if (numHit && wordHit) score += 3;
-        else if (wordHit) score += 1;
+        perkWordHit = perkWords.some((w) => normMetaUpper.includes(w));
+        if (numHit && perkWordHit) score += 3;
+        else if (perkWordHit) score += 1;
+      }
+
+      // Colored Kyber crystals (Blue/Purple/Yellow) apply an extra income multiplier on top of base Kyber
+      // income recorded in gameData.json, so a nameless colored-Kyber frame's /s income can collide with a
+      // stronger droid's base Kyber /s income (e.g. IG [Purple Kyber] ~990K/s vs KX / MO-TRAK 990K/s).
+      // Never guess a nameless colored-Kyber droid from plain KYBER income without exact sell-value proof!
+      const isColoredKyberCard =
+        ocrVariant === 'KYBER' && /\b(?:BLUE|PURPLE|YELLOW)\b/.test(normMetaUpper);
+      if (isColoredKyberCard && key === 'KYBER' && !sellCrHit && !sellChHit) {
+        continue;
+      }
+      if (
+        ocrVariant === 'KYBER' &&
+        !ocrType &&
+        !perkWordHit &&
+        !sellCrHit &&
+        !sellChHit
+      ) {
+        continue;
       }
 
       scored.push({
@@ -1008,6 +1124,27 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
 
   let modal: ParsedFrameResult['modal'] = null;
 
+  // 0. Structured grid modals produced directly by the Text-First / native Rust grid scanner
+  if (scan.scourgedex) {
+    modal = {
+      kind: 'scourgedex_modal',
+      ...scan.scourgedex,
+    };
+    const subCount = scan.scourgedex.entries.filter((e) => e.submitted).length;
+    rawSummary.push(
+      `Scourgedex${scan.scourgedex.page && scan.scourgedex.totalPages ? ` ${scan.scourgedex.page}/${scan.scourgedex.totalPages}` : ''}: ${subCount}/${scan.scourgedex.entries.length} submitted`
+    );
+  } else if (scan.selectDroid) {
+    modal = {
+      kind: 'select_droid_modal',
+      ...scan.selectDroid,
+    };
+    rawSummary.push(`Select Droid: ${scan.selectDroid.cards.length} cards`);
+  } else if (scan.screenKind === 'hand_in_modal') {
+    modal = { kind: 'hand_in_modal' };
+    rawSummary.push('Hand In Droid confirmation');
+  }
+
   // 0a. Check Super Rebirth Modal
   const upgHeaderUpper = upgradeHeader.join(' ').toUpperCase();
   const cardMetaUpper = cardMeta.join(' ').toUpperCase();
@@ -1018,6 +1155,7 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
     /REQUIREMENT|NOVA\s*CRYSTAL|\bGAIN\b|\bRESET\b|\b50\s*\/\s*50\b/.test(superAllUpper) ||
     (superReqsInv.length > 0 && superGain.length > 0);
   const isSuperRebirthScreen =
+    !modal &&
     hasSuperModalContext &&
     ((upgHeaderUpper.includes('SUPER') &&
       (upgHeaderUpper.includes('REBIRTH') ||
@@ -1287,10 +1425,17 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
         );
 
       // Rarity cross-check: if the card explicitly prints an unlisted Iconic name (like B2EMO), reject background
-      // fuzzy matches (e.g. "PITA" -> "PIT"). Never let a stray ICONIC token override an exact matched non-ICONIC droid
-      // or any Kyber / colored-Kyber card.
+      // fuzzy matches (e.g. "PITA" -> "PIT"). Iconic droids never have Kyber variants, so reject any Iconic match
+      // (like stray "D-0") on a Kyber / colored-Kyber card. Never let a stray ICONIC token override an exact
+      // matched non-ICONIC droid or any Kyber card.
       let matchedName = rawMatchedName;
       if (
+        matchedName &&
+        isKyberCard &&
+        GAME_DATA.droids[matchedName]?.rarity === 'ICONIC'
+      ) {
+        matchedName = null;
+      } else if (
         matchedName &&
         hasUnlistedIconicName &&
         GAME_DATA.droids[matchedName]?.rarity !== 'ICONIC'

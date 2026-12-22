@@ -38,7 +38,7 @@ const SLIDES: SlideMeta[] = [
     tag: '01 · FIRST-TIME SYNC',
     title: "Open Each Droid's Info Panel (~1s)",
     subtitle:
-      "Your inventory starts completely empty. To sync your base, walk around and open each droid's Info Panel for ~1 second — it logs automatically with zero typing. Leave the Info Panel open ~1s when logging or selling to ensure capture.",
+      "Your inventory starts completely empty. Walk around and open each droid's Info Panel for ~1 second to log it automatically. Tip: Giving a droid to the Syndicate may not auto-remove it from Base yet — just click the trashcan icon next to it.",
     icon: Radar,
     accent: 'from-sky-400/30 via-cyan-400/15 to-transparent',
   },
@@ -54,9 +54,9 @@ const SLIDES: SlideMeta[] = [
   {
     id: 'rebirth',
     tag: '03 · REBIRTH ROADMAP',
-    title: 'Auto-Synced Rebirth Paths',
+    title: 'Auto-Synced Rebirth & Scourgedex',
     subtitle:
-      'Open your Rebirth screen once and the tracker locks onto your exact Path (1–6) and Rebirth level, showing all 3 required droids and exact chip upgrade costs.',
+      'Open your Rebirth screen once to lock onto your Path (1–6) and Rebirth level, or flip through Scourgedex pages (1/5–5/5 with Q/E) to auto-sync submitted Scourge droids and clear turn-ins from Base.',
     icon: Route,
     accent: 'from-violet-400/30 via-sky-400/15 to-transparent',
   },

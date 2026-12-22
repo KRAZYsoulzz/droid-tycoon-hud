@@ -105,6 +105,7 @@ export function App() {
     restoreDroids,
     promoteDroidByNameAndVariant,
     toggleDroidexVariant,
+    syncScourgedexPage,
     updateAdvisorOptions,
     updateTelemetry,
     pushAlert,
@@ -249,6 +250,11 @@ export function App() {
     fallbackTimerId?: number;
   } | null>(null);
   const lastUpgradeLogKeyRef = useRef<string | null>(null);
+  const scourgedexSessionRef = useRef<Map<string, boolean>>(new Map());
+  const lastScourgedexCountRef = useRef<number | null>(null);
+  const lastScourgedexLogKeyRef = useRef<string | null>(null);
+  const recentlyRemovedScourgeRef = useRef<Map<string, number>>(new Map());
+  const pendingTurnInRef = useRef<{ droidId: string; variant: VariantId | null; ts: number } | null>(null);
   const scanInFlightRef = useRef(false);
   const decisionInFlightRef = useRef(false);
   const lastDecisionHashRef = useRef<string | null>(null);
@@ -1293,7 +1299,83 @@ export function App() {
       }
 
       // Modal handling
-      if (parsed.modal?.kind === 'super_rebirth_modal') {
+      if (parsed.modal?.kind === 'scourgedex_modal') {
+        lastCardKeyRef.current = null;
+        const sc = parsed.modal;
+        if (sc.entries.length >= 3) {
+          const nowMs = Date.now();
+          const prevTotal = lastScourgedexCountRef.current;
+          const totalIncreased =
+            typeof sc.submittedCount === 'number' &&
+            prevTotal !== null &&
+            sc.submittedCount > prevTotal;
+          const newlyRemovedUids = new Set<string>();
+
+          for (const entry of sc.entries) {
+            const prevSeen = scourgedexSessionRef.current.get(entry.droidId);
+            const transitionedToSubmitted =
+              (prevSeen === false && entry.submitted) ||
+              (prevSeen === undefined &&
+                entry.submitted &&
+                totalIncreased &&
+                !state.scourgedex.includes(entry.droidId));
+
+            if (
+              transitionedToSubmitted &&
+              state.autoRemoveSold &&
+              !state.visitingMode
+            ) {
+              const lastRemovedAt = recentlyRemovedScourgeRef.current.get(entry.droidId) ?? 0;
+              if (nowMs - lastRemovedAt >= 15_000) {
+                const target = state.inventory.find(
+                  (i) =>
+                    i.droidId === entry.droidId &&
+                    i.variant === 'SCOURGE' &&
+                    !newlyRemovedUids.has(i.uid)
+                );
+                if (target) {
+                  newlyRemovedUids.add(target.uid);
+                  recentlyRemovedScourgeRef.current.set(entry.droidId, nowMs);
+                  removeDroid(target.uid);
+                  setUndoNotice({
+                    id: `${nowMs}-${target.uid}`,
+                    kind: 'removed',
+                    titleLabel: 'Scourgedex Submitted',
+                    source: 'scan',
+                    message: `Submitted ${target.droidId} (Scourge) — removed from Base`,
+                    droidId: target.droidId,
+                    variant: target.variant,
+                    removedItem: target,
+                    timestamp: nowMs,
+                  });
+                  pushDetection({
+                    type: 'droid_card',
+                    summary: `Scourgedex turn-in: ${target.droidId} [SCOURGE] marked & removed from Base`,
+                  });
+                }
+              }
+            }
+            scourgedexSessionRef.current.set(entry.droidId, entry.submitted);
+          }
+
+          if (typeof sc.submittedCount === 'number') {
+            lastScourgedexCountRef.current = sc.submittedCount;
+          }
+          syncScourgedexPage(sc.entries);
+
+          const submittedOnPage = sc.entries.filter((e) => e.submitted).length;
+          const scKey = `${sc.page ?? '?'}/${sc.totalPages ?? '?'}:${sc.submittedCount ?? '?'}:${submittedOnPage}/${sc.entries.length}`;
+          if (scKey !== lastScourgedexLogKeyRef.current || isManual) {
+            lastScourgedexLogKeyRef.current = scKey;
+            pushDetection({
+              type: 'hud',
+              summary: `Scourgedex${sc.page && sc.totalPages ? ` ${sc.page}/${sc.totalPages}` : ''} synced (${submittedOnPage}/${sc.entries.length} submitted${typeof sc.submittedCount === 'number' && typeof sc.totalCount === 'number' ? ` · ${sc.submittedCount}/${sc.totalCount} total` : ''})`,
+            });
+          }
+        }
+      } else if (parsed.modal?.kind === 'select_droid_modal' || parsed.modal?.kind === 'hand_in_modal') {
+        lastCardKeyRef.current = null;
+      } else if (parsed.modal?.kind === 'super_rebirth_modal') {
         lastCardKeyRef.current = null;
         lastRebirthKeyRef.current = null;
         const srb = parsed.modal;
@@ -1576,6 +1658,7 @@ export function App() {
       promoteDroidByNameAndVariant,
       pushAlert,
       pushDetection,
+      removeDroid,
       setCurrentRebirth,
       setCycleId,
       state.autoApplyUpgrades,
@@ -1584,8 +1667,10 @@ export function App() {
       state.currentRebirth,
       state.cycleId,
       state.inventory,
+      state.scourgedex,
       state.telemetry.upgradeChipsText,
       state.visitingMode,
+      syncScourgedexPage,
       upcomingNeeds,
       updateSuperRebirth,
       updateTelemetry,
@@ -1648,6 +1733,60 @@ export function App() {
           nx: ev.nx,
           ny: ev.ny,
         });
+        if (ev.action === 'select_droid_click') {
+          if (ev.droidId) {
+            pendingTurnInRef.current = {
+              droidId: ev.droidId,
+              variant: (ev.variant as VariantId | null) ?? null,
+              ts: ev.ts || Date.now(),
+            };
+          }
+          return;
+        }
+        if (ev.action === 'cancel_hand_in') {
+          pendingTurnInRef.current = null;
+          return;
+        }
+        if (ev.action === 'confirm_hand_in') {
+          const pending = pendingTurnInRef.current;
+          pendingTurnInRef.current = null;
+          const nowMs = ev.ts || Date.now();
+          if (
+            pending &&
+            nowMs - pending.ts <= 15_000 &&
+            state.autoRemoveSold &&
+            !state.visitingMode
+          ) {
+            const match =
+              (pending.variant
+                ? state.inventory.find(
+                    (i) => i.droidId === pending.droidId && i.variant === pending.variant
+                  )
+                : null) ?? state.inventory.find((i) => i.droidId === pending.droidId);
+            if (match) {
+              if (match.variant === 'SCOURGE') {
+                recentlyRemovedScourgeRef.current.set(match.droidId, nowMs);
+              }
+              removeDroid(match.uid);
+              setUndoNotice({
+                id: `${nowMs}-${match.uid}`,
+                kind: 'removed',
+                titleLabel: 'Droid Handed In',
+                source: 'scan',
+                message: `Handed in ${match.droidId} (${getVariantLabel(match.variant, match.kyberColor)})`,
+                droidId: match.droidId,
+                variant: match.variant,
+                removedItem: match,
+                timestamp: nowMs,
+              });
+              pushDetection({
+                type: 'sell_modal',
+                summary: `Turn-in confirmed: removed ${match.droidId} [${match.variant}]`,
+              });
+            }
+          }
+          return;
+        }
         if (ev.action === 'close_card' || ev.action === 'confirm_sell') {
           clearHideCardToastTimer();
           lastCloseCardAtRef.current = Date.now();
@@ -1655,7 +1794,11 @@ export function App() {
         }
         const { next, action } = onInputSignal(
           sellMachineRef.current,
-          { action: ev.action, source: ev.source, screenKind: ev.screenKind },
+          {
+            action: ev.action,
+            source: ev.source,
+            screenKind: ev.screenKind,
+          },
           ev.ts || Date.now()
         );
         sellMachineRef.current = next;
@@ -1792,10 +1935,14 @@ export function App() {
       processScanResult,
       promoteDroidByNameAndVariant,
       pushDetection,
+      removeDroid,
       setCurrentRebirth,
       state.autoApplyUpgrades,
+      state.autoRemoveSold,
       state.autoScanEnabled,
       state.currentRebirth,
+      state.inventory,
+      state.visitingMode,
       triggerDecisionFallback,
     ]
   );

@@ -1,12 +1,33 @@
 import {
   extractHudCountOrMetric,
   extractHudRowTokens,
+  extractKyberColorFromLines,
+  extractVariantFromLines,
   matchDroidName,
+  matchScourgedexDroidName,
   parseScannerFrame,
   type OcrScanOutput,
   type ParsedFrameResult,
   type ParsedHudUpdate,
+  type ParsedScourgedexEntry,
+  type ParsedSelectDroidCard,
 } from './ocrParser';
+
+export interface ScourgedexCellScan {
+  index: number;
+  label: string;
+  submitted: boolean;
+  purplePct: number;
+}
+
+export interface SelectDroidSlotScan {
+  index: number;
+  lines: string[];
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
 
 export interface OcrTextBox {
   text: string;
@@ -37,6 +58,9 @@ export interface TextFirstBuildResult {
     | 'upgrade_modal'
     | 'rebirth_modal'
     | 'super_rebirth_modal'
+    | 'scourgedex_modal'
+    | 'select_droid_modal'
+    | 'hand_in_modal'
     | 'hud';
   scan: OcrScanOutput;
   parsed: ParsedFrameResult;
@@ -107,7 +131,7 @@ function normalizeBox(item: OcrTextBox, imgW: number, imgH: number): SpatialLine
 export function stripRightButtonTokens(line: string): string {
   return line
     .replace(
-      /(?<![A-Z0-9-])(?:(?:[CVXFEOBAY0Q]{1,2}|L[12BT]|R[12BT]|ESC)\s+)?(?:[ACVXFEOBYQ]?(?:W[O0QA]{1,2}R[KR]|[S5]W[A4]P)|C[O0]MPANI[O0]N|FUS(?:I|H|1)[O0]N|L[O0](?:U|LI)NG[E3]S?I?|CUST[O0]M[I1N]+Z[E3]|[S5][E3]LL|R[E3]TURN|CL[O0]S[E3])(?:\s*[0-9A-Za-z]{1,3}\s*\/\s*[0-9A-Za-z]{1,3})?(?=\b|\s|$)/gi,
+      /(?<![A-Z0-9-])(?:(?:[CVXFEOBAY0Q]{1,2}|L[12BT]|R[12BT]|ESC)\s+)?(?:[ACVXFEOBYQ]?(?:W[O0QA]{1,2}R[KR]|[S5]W[A4]P)|C[O0]MPANI[O0]N|FUS(?:I|H|1)[O0]N|L[O0](?:U|LI)NG[E3]S?I?|CUST[O0]M[I1N]+Z[E3]|[S5][E3]LL|R[E3]TURN|CL[O0]S[E3]|(?:DE)?ACTIVAT(?:E|ED)|NOT\s+ACTIVATED|INACTIVE|SLEEPING)(?:\s*[0-9A-Za-z]{1,3}\s*\/\s*[0-9A-Za-z]{1,3})?(?=\b|\s|$)/gi,
       ' '
     )
     .replace(
@@ -147,6 +171,8 @@ export function parseTextFirstFrame(
     frameHash?: string;
     monitorLabel?: string;
     visualVariant?: string;
+    scourgedexCells?: ScourgedexCellScan[];
+    selectDroidSlots?: SelectDroidSlotScan[];
   } = {}
 ): TextFirstBuildResult {
   const lines = boxes
@@ -287,7 +313,158 @@ export function parseTextFirstFrame(
     };
   }
 
-  // 3b. Ignore Workshop / Core Upgrades / Shop / Droidex / Slot-buy menus so they never parse as a Droid Card
+  // 3a. SCOURGEDEX SCREEN (pure black background, "SCOURGEDEX", "36/101 DROIDS SUBMITTED", "1/5", 7x3 grid)
+  const isScourgedexScreen =
+    /SCOURGE[DBC]EX|ADD\s+TO\s+SCOURGE|DROIDS?\s+SUBMITTED|SCOURGE\s+BASE\s+PAINT/.test(fullUpper);
+  if (isScourgedexScreen) {
+    let submittedCount: number | null = null;
+    let totalCount: number | null = null;
+    let page: number | null = null;
+    let totalPages: number | null = null;
+
+    for (const line of lines) {
+      if (line.cy < 0.35 && submittedCount === null) {
+        const m = line.cleanText.match(/\b(\d{1,3})\s*\/\s*(\d{2,3})\b/);
+        if (m) {
+          const sub = Number(m[1]);
+          const tot = Number(m[2]);
+          if (tot >= 50 && tot <= 300 && sub >= 0 && sub <= tot) {
+            submittedCount = sub;
+            totalCount = tot;
+          }
+        }
+      }
+      if (line.cy > 0.65 && page === null) {
+        const m = line.cleanText.match(/\b([1-9])\s*\/\s*([1-9])\b/);
+        if (m) {
+          const p = Number(m[1]);
+          const tp = Number(m[2]);
+          if (tp >= 2 && tp <= 9 && p >= 1 && p <= tp) {
+            page = p;
+            totalPages = tp;
+          }
+        }
+      }
+    }
+
+    const entries: ParsedScourgedexEntry[] = [];
+    const seenIds = new Set<string>();
+    for (const cell of meta.scourgedexCells ?? []) {
+      const droidId = matchScourgedexDroidName(cell.label);
+      if (!droidId || seenIds.has(droidId)) continue;
+      seenIds.add(droidId);
+      entries.push({
+        droidId,
+        submitted: Boolean(cell.submitted),
+        purplePct: typeof cell.purplePct === 'number' ? cell.purplePct : 0,
+      });
+    }
+
+    const scan: OcrScanOutput = {
+      ok: true,
+      elapsedMs: meta.elapsedMs ?? 0,
+      screenKind: 'scourgedex_modal',
+      frameHash: meta.frameHash,
+      monitorLabel: meta.monitorLabel,
+      rois: {},
+      scourgedex: {
+        page,
+        totalPages,
+        submittedCount,
+        totalCount,
+        entries,
+      },
+    };
+    return {
+      screenKind: 'scourgedex_modal',
+      scan,
+      parsed: parseScannerFrame(scan),
+      matchedControls: ['SCOURGEDEX'],
+    };
+  }
+
+  // 3b. HAND IN DROID? confirmation modal (Syndicate contract hand-in)
+  if (
+    /\bHAND\s*IN\s*DR[O0][I1]D\b/.test(fullUpper) ||
+    /HAND\s+IN\s+THIS\s+DROID/.test(fullUpper)
+  ) {
+    const scan: OcrScanOutput = {
+      ok: true,
+      elapsedMs: meta.elapsedMs ?? 0,
+      screenKind: 'hand_in_modal',
+      frameHash: meta.frameHash,
+      monitorLabel: meta.monitorLabel,
+      rois: {},
+    };
+    return {
+      screenKind: 'hand_in_modal',
+      scan,
+      parsed: parseScannerFrame(scan),
+      matchedControls: ['HAND_IN'],
+    };
+  }
+
+  // 3c. Ignore Syndicate REPUTATION prompt ("Turn in Droid for the active contract?")
+  if (
+    /\bREPUTATION\b/.test(fullUpper) &&
+    (/ACTIVE\s+CONTRACT|TURN\s+IN\s+DROID|SELECT\s*DROID/.test(fullUpper))
+  ) {
+    const scan: OcrScanOutput = {
+      ok: true,
+      elapsedMs: meta.elapsedMs ?? 0,
+      screenKind: 'hud',
+      frameHash: meta.frameHash,
+      monitorLabel: meta.monitorLabel,
+      rois: {},
+    };
+    return {
+      screenKind: 'hud',
+      scan,
+      parsed: parseScannerFrame(scan),
+      matchedControls: [],
+    };
+  }
+
+  // 3d. SELECT DROID modal (5x2 grid used for Syndicate hand-in & Scourgedex submit)
+  const hasTopSelectDroid = lines.some(
+    (l) => l.cy < 0.22 && /\bSELECT\s*DR[O0][I1]D\b/i.test(l.cleanText)
+  );
+  if (hasTopSelectDroid) {
+    const cards: ParsedSelectDroidCard[] = [];
+    for (const slot of meta.selectDroidSlots ?? []) {
+      const droidId = matchDroidName(slot.lines);
+      if (!droidId) continue;
+      const kyberColor = extractKyberColorFromLines(slot.lines);
+      const variant = extractVariantFromLines(slot.lines, false) ?? (kyberColor ? 'KYBER' : null);
+      cards.push({
+        index: slot.index,
+        droidId,
+        variant,
+        ...(kyberColor ? { kyberColor } : {}),
+        x0: slot.x0,
+        y0: slot.y0,
+        x1: slot.x1,
+        y1: slot.y1,
+      });
+    }
+    const scan: OcrScanOutput = {
+      ok: true,
+      elapsedMs: meta.elapsedMs ?? 0,
+      screenKind: 'select_droid_modal',
+      frameHash: meta.frameHash,
+      monitorLabel: meta.monitorLabel,
+      rois: {},
+      selectDroid: { cards },
+    };
+    return {
+      screenKind: 'select_droid_modal',
+      scan,
+      parsed: parseScannerFrame(scan),
+      matchedControls: ['SELECT_DROID'],
+    };
+  }
+
+  // 3e. Ignore Workshop / Core Upgrades / Shop / Droidex / Slot-buy menus so they never parse as a Droid Card
   if (
     /(?:CORE\s*UP[GD]RADES|CRAFTING\s*SPEED|BLUEPRINT\s*(?:STORAGE|VENDOR|SCRAP)|UPGRADE\s*CHIP\s*(?:STATION|SCRAP)|TRAIT\s*AUTO\s*REROLLER|KYBER\s*AUTO\s*REROLLER|REBIRTH\s*DROID\s*ALERT|LOBBY\s*BOOSTS|FUSION\s*(?:SPEED|PACK)|ICONIC\s*DR[O0]ID[S9]|DROIDEX|HUYANG\s*HOLOGRAM|BUY\s*UPGR)/.test(
       fullUpper

@@ -731,4 +731,95 @@ describe('Text-First PaddleOCR ONNX Parser & PS5 Controller Triggers', () => {
       rarity: 'LEGENDARY',
     });
   });
+
+  it('parses SCOURGEDEX 7x3 grid, SELECT DROID 5x2 grid, HAND IN DROID?, and ignores Syndicate REPUTATION screen', () => {
+    // 1. SCOURGEDEX screen (Page 1/5, 36/101 submitted, 21 cells including wrapped "EXPLORER BDX")
+    const scourgeBuilt = parseTextFirstFrame(
+      [
+        box(22, 32, 94, 62, '36/101'),
+        box(28, 56, 606, 78, 'SDBMITED SCOURGEDEX CLOSE'),
+        box(12, 169, 100, 184, 'ADD TO SCOURCEDEX'),
+        box(35, 191, 79, 205, 'SUBMIT'),
+        box(310, 287, 331, 295, '1/5'),
+      ],
+      640,
+      360,
+      {
+        scourgedexCells: [
+          { index: 0, label: 'MOUSE', submitted: true, purplePct: 25.0 },
+          { index: 3, label: 'ION PROBE', submitted: false, purplePct: 0.0 },
+          { index: 14, label: 'EXPLORER BDX', submitted: false, purplePct: 0.0 },
+          { index: 17, label: 'B-U4D', submitted: true, purplePct: 36.1 },
+        ],
+      }
+    );
+    expect(scourgeBuilt.screenKind).toBe('scourgedex_modal');
+    expect(scourgeBuilt.parsed.modal).toMatchObject({
+      kind: 'scourgedex_modal',
+      page: 1,
+      totalPages: 5,
+      submittedCount: 36,
+      totalCount: 101,
+    });
+    if (scourgeBuilt.parsed.modal?.kind === 'scourgedex_modal') {
+      expect(scourgeBuilt.parsed.modal.entries).toEqual([
+        { droidId: 'MOUSE', submitted: true, purplePct: 25.0 },
+        { droidId: 'ION PROBE', submitted: false, purplePct: 0.0 },
+        { droidId: 'BDX EXPLORER', submitted: false, purplePct: 0.0 },
+        { droidId: 'B-U4D', submitted: true, purplePct: 36.1 },
+      ]);
+    }
+
+    // 2. Syndicate REPUTATION screen must stay 'hud' (never false-trigger Iconic or Select Droid)
+    const repBuilt = parseTextFirstFrame(
+      [
+        box(311, 87, 542, 117, 'REPUTATION'),
+        box(313, 185, 546, 199, 'Turn in Droid for the active contract?'),
+        box(328, 254, 518, 271, 'SELECT DROID CLOSE'),
+        box(116, 280, 296, 293, 'Unlock Boss B9 Iconic Droid at Level 40!'),
+      ],
+      640,
+      360
+    );
+    expect(repBuilt.screenKind).toBe('hud');
+    expect(repBuilt.parsed.modal).toBeNull();
+
+    // 3. SELECT DROID modal (5x2 grid cards with exact variant + clickable rect)
+    const selectBuilt = parseTextFirstFrame(
+      [
+        box(207, 18, 432, 45, 'SELECTDROID'),
+        box(573, 344, 622, 358, 'CLOSE'),
+      ],
+      640,
+      360,
+      {
+        selectDroidSlots: [
+          { index: 0, lines: ['MO-TRAK', 'RAINBOWMYTHIC'], x0: 0.18, y0: 0.255, x1: 0.304, y1: 0.52 },
+          { index: 7, lines: ['BB', 'BESKAR EP'], x0: 0.438, y0: 0.5, x1: 0.562, y1: 0.765 },
+        ],
+      }
+    );
+    expect(selectBuilt.screenKind).toBe('select_droid_modal');
+    expect(selectBuilt.parsed.modal).toMatchObject({
+      kind: 'select_droid_modal',
+      cards: [
+        { index: 0, droidId: 'MO-TRAK', variant: 'RAINBOW', x0: 0.18, y0: 0.255, x1: 0.304, y1: 0.52 },
+        { index: 7, droidId: 'BB', variant: 'BESKAR', x0: 0.438, y0: 0.5, x1: 0.562, y1: 0.765 },
+      ],
+    });
+
+    // 4. HAND IN DROID? confirmation modal
+    const handInBuilt = parseTextFirstFrame(
+      [
+        box(186, 155, 455, 179, 'HANDINDROID?'),
+        box(199, 187, 443, 201, 'Are you sure you want to hand in this droid to the'),
+        box(212, 198, 431, 211, 'Syndicate. You will not be able to get it back.'),
+        box(240, 232, 405, 246, 'CLOSE HAND IN'),
+      ],
+      640,
+      360
+    );
+    expect(handInBuilt.screenKind).toBe('hand_in_modal');
+    expect(handInBuilt.parsed.modal).toEqual({ kind: 'hand_in_modal' });
+  });
 });
