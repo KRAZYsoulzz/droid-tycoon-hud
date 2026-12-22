@@ -1045,6 +1045,50 @@ describe('ocrParser', () => {
       expect(mphRes.modal.variant).toBe('SCOURGE');
     }
   });
+
+  it('infers exact upgrade step from chipCost (including K/M suffixes) when glowing tier text drops out', () => {
+    const upgK = parseScannerFrame({
+      ok: true,
+      screenKind: 'upgrade_modal',
+      rois: {
+        upgrade_header: ['UPGRADE DROID?'],
+        upgrade_left: ['J09-4MN'],
+        upgrade_right: ['J09-4MN'],
+        upgrade_left_meta: ['LEGENDARY'],
+        upgrade_right_meta: ['LEGENDARY'],
+        upgrade_cost: ['RB 25', '04:21', '16K', 'UPGRADE'],
+      },
+    });
+    expect(upgK.modal?.kind).toBe('upgrade_modal');
+    if (upgK.modal?.kind === 'upgrade_modal') {
+      expect(upgK.modal.droidId).toBe('J09-4MN');
+      expect(upgK.modal.chipCost).toBe(16000);
+      expect(upgK.modal.fromVariant).toBe('BESKAR');
+      expect(upgK.modal.toVariant).toBe('GALACTIC');
+    }
+  });
+
+  it('prefers exact chip-cost match over noisy HUD digits in upgrade_cost', () => {
+    const upgNoisy = parseScannerFrame({
+      ok: true,
+      screenKind: 'upgrade_modal',
+      rois: {
+        upgrade_header: ['UPGRADE DROID?'],
+        upgrade_left: ['SEN-TRI'],
+        upgrade_right: ['SEN-TRI'],
+        upgrade_left_meta: ['EPIC'],
+        upgrade_right_meta: ['EPIC'],
+        upgrade_cost: ['263', '2/2', '5,000', 'UPGRADE'],
+      },
+    });
+    expect(upgNoisy.modal?.kind).toBe('upgrade_modal');
+    if (upgNoisy.modal?.kind === 'upgrade_modal') {
+      expect(upgNoisy.modal.droidId).toBe('SEN-TRI');
+      expect(upgNoisy.modal.chipCost).toBe(5000);
+      expect(upgNoisy.modal.fromVariant).toBe('BESKAR');
+      expect(upgNoisy.modal.toVariant).toBe('GALACTIC');
+    }
+  });
 });
 
 

@@ -1,4 +1,10 @@
-import { GAME_DATA, getNextVariant, getPreviousVariant, normalizeVariantToken } from '../data';
+import {
+  GAME_DATA,
+  UPGRADE_CHIP_COSTS,
+  getNextVariant,
+  getPreviousVariant,
+  normalizeVariantToken,
+} from '../data';
 import type { CycleId, DroidLocation, DroidTypeId, KyberColor, RarityId, VariantId } from '../types/game';
 
 export interface OcrScanOutput {
@@ -1119,20 +1125,56 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
 
   if (!modal && (isUpgradeHeader || hasUpgradeButton) && (leftDroid || rightDroid)) {
     const droidId = leftDroid || rightDroid!;
-    let fromVariant = extractVariantFromLines([...upgradeLeft, ...upgradeLeftMeta]);
-    let toVariant = extractVariantFromLines([...upgradeRight, ...upgradeRightMeta]);
-    if (!toVariant && fromVariant) {
+    const rarity = GAME_DATA.droids[droidId]?.rarity as RarityId | undefined;
+    const costTable = rarity ? UPGRADE_CHIP_COSTS[rarity] : undefined;
+    const costToVariant = new Map<number, VariantId>();
+    if (costTable) {
+      for (const [v, c] of Object.entries(costTable)) {
+        if (typeof c === 'number' && c > 0) costToVariant.set(c, v as VariantId);
+      }
+    }
+
+    let chipCost: number | null = null;
+    let fallbackCost: number | null = null;
+    for (const line of upgradeCost) {
+      const upperLine = line.toUpperCase();
+      if (/\b(?:UPGRADE|CLOSE|RETURN|RB|RANK|PATH|SLOT)\b/.test(upperLine)) continue;
+      if (/\d+\s*\/\s*\d+|\d+:\d+/.test(upperLine)) continue;
+      const cleaned = upperLine.replace(/,/g, '').replace(/[OQ](?=\d)|(?<=\d)[OQ]/g, '0');
+      const matches = cleaned.matchAll(/\b(\d+(?:\.\d+)?)\s*([KM])?\b/gi);
+      for (const m of matches) {
+        const base = Number(m[1]);
+        if (!Number.isFinite(base) || base <= 0) continue;
+        const suf = (m[2] ?? '').toUpperCase();
+        const val = Math.round(base * (suf === 'M' ? 1_000_000 : suf === 'K' ? 1_000 : 1));
+        if (costToVariant.has(val)) {
+          chipCost = val;
+          break;
+        }
+        if (fallbackCost === null && val >= 10 && val <= 1_000_000) {
+          fallbackCost = val;
+        }
+      }
+      if (chipCost !== null) break;
+    }
+    if (chipCost === null) chipCost = fallbackCost;
+
+    let fromVariant = extractVariantFromLines([...upgradeLeft, ...upgradeLeftMeta], false);
+    let toVariant = extractVariantFromLines([...upgradeRight, ...upgradeRightMeta], false);
+    const stepTargetByCost = chipCost !== null ? costToVariant.get(chipCost) ?? null : null;
+    const stepFromByCost = stepTargetByCost ? getPreviousVariant(stepTargetByCost) : null;
+
+    if (stepTargetByCost && stepFromByCost) {
+      // Exact chip cost in UPGRADE_CHIP_COSTS uniquely identifies the upgrade step even when glowing
+      // tier badges fail OCR during rapid upgrades.
+      if (!fromVariant || !toVariant || toVariant !== stepTargetByCost) {
+        fromVariant = stepFromByCost;
+        toVariant = stepTargetByCost;
+      }
+    } else if (!toVariant && fromVariant) {
       toVariant = getNextVariant(fromVariant);
     } else if (!fromVariant && toVariant) {
       fromVariant = getPreviousVariant(toVariant);
-    }
-    let chipCost: number | null = null;
-    for (const line of upgradeCost) {
-      const numM = line.replace(/,/g, '').match(/\b(\d{1,7})\b/);
-      if (numM) {
-        chipCost = Number(numM[1]);
-        break;
-      }
     }
     modal = {
       kind: 'upgrade_modal',

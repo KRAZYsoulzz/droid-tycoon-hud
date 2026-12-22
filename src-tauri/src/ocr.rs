@@ -436,11 +436,15 @@ pub fn detect_rgba(rgba: &[u8], width: usize, height: usize) -> OcrDetectResult 
         extract_text_boxes(prob_slice, out_w, out_h, 0.03)
     };
 
-    // 2. Recognize each detected text line at height = 48
+    // 2. Recognize each detected text line at height = 48.
+    // Skip massive full-frame background blobs that can never be text lines.
     let mut raw_lines: Vec<OcrTextBox> = Vec::with_capacity(det_boxes.len());
     for (x0, y0, x1, y1) in det_boxes {
         let cw = x1 - x0;
         let ch = y1 - y0;
+        if ch > (det_h * 45) / 100 && cw > (det_w * 40) / 100 {
+            continue;
+        }
         let crop = crop_rgba(&resized, det_w, x0, y0, x1, y1);
         let rec_h = 48usize;
         let rec_w = (((cw as f32) * (rec_h as f32) / (ch.max(1) as f32)).round() as usize)

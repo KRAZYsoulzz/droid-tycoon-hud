@@ -252,7 +252,16 @@ export function parseTextFirstFrame(
   if (/\bUPGRADE\s+DR[O0][I1]D\b/.test(fullUpper) || /\bUPGRADE[A-Z0-9]{0,2}R[O0][I1]D\b/.test(fullUpper)) {
     const leftLines = lines.filter((l) => l.nx0 < 0.48 && l.cy > 0.2 && l.cy < 0.78).map((l) => l.cleanText);
     const rightLines = lines.filter((l) => l.nx1 > 0.50 && l.cy > 0.2 && l.cy < 0.78).map((l) => l.cleanText);
-    const bottomLines = lines.filter((l) => l.cy >= 0.60).map((l) => l.cleanText);
+    const centeredCostLines = lines
+      .filter((l) => {
+        const cx = (l.nx0 + l.nx1) * 0.5;
+        return cx >= 0.30 && cx <= 0.70 && l.cy >= 0.58 && l.cy <= 0.86;
+      })
+      .map((l) => l.cleanText);
+    const bottomLines =
+      centeredCostLines.length > 0
+        ? centeredCostLines
+        : lines.filter((l) => l.cy >= 0.60).map((l) => l.cleanText);
     const rois: Record<string, string[]> = {
       upgrade_header: allClean.filter((s) => /UPGRADE/i.test(s)),
       upgrade_left: leftLines,
@@ -278,9 +287,9 @@ export function parseTextFirstFrame(
     };
   }
 
-  // 3b. Ignore Workshop / Core Upgrades / Shop / Droidex menus so they never parse as a Droid Card
+  // 3b. Ignore Workshop / Core Upgrades / Shop / Droidex / Slot-buy menus so they never parse as a Droid Card
   if (
-    /(?:CORE\s*UP[GD]RADES|CRAFTING\s*SPEED|BLUEPRINT\s*(?:STORAGE|VENDOR|SCRAP)|UPGRADE\s*CHIP\s*(?:STATION|SCRAP)|TRAIT\s*AUTO\s*REROLLER|KYBER\s*AUTO\s*REROLLER|REBIRTH\s*DROID\s*ALERT|LOBBY\s*BOOSTS|FUSION\s*(?:SPEED|PACK)|ICONIC\s*DR[O0]ID[S9]|DROIDEX|HUYANG\s*HOLOGRAM)/.test(
+    /(?:CORE\s*UP[GD]RADES|CRAFTING\s*SPEED|BLUEPRINT\s*(?:STORAGE|VENDOR|SCRAP)|UPGRADE\s*CHIP\s*(?:STATION|SCRAP)|TRAIT\s*AUTO\s*REROLLER|KYBER\s*AUTO\s*REROLLER|REBIRTH\s*DROID\s*ALERT|LOBBY\s*BOOSTS|FUSION\s*(?:SPEED|PACK)|ICONIC\s*DR[O0]ID[S9]|DROIDEX|HUYANG\s*HOLOGRAM|BUY\s*UPGR)/.test(
       fullUpper
     )
   ) {

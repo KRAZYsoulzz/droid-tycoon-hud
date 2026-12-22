@@ -202,6 +202,7 @@ export function App() {
     closedAt: number | null;
     fallbackTimerId?: number;
   } | null>(null);
+  const lastUpgradeLogKeyRef = useRef<string | null>(null);
   const scanInFlightRef = useRef(false);
   const decisionInFlightRef = useRef(false);
   const lastDecisionHashRef = useRef<string | null>(null);
@@ -1159,56 +1160,39 @@ export function App() {
               (wgcWatcherRef.current?.isRunning() && wgcWatcherRef.current?.isPaddleReady()) ||
                 (state.autoScanEnabled && window.droidHud?.triggerHudRefresh && paddleStatus?.ready)
             );
-
+          pending.closedAt = Date.now();
           if (canVerifyChips) {
-            pending.closedAt = Date.now();
             wgcWatcherRef.current?.triggerImmediateHudRefresh();
             void window.droidHud?.triggerHudRefresh?.();
-            pending.fallbackTimerId = window.setTimeout(() => {
-              const cur = pendingUpgradeRef.current;
-              if (!cur || cur !== pending) return;
-              pendingUpgradeRef.current = null;
-              if (state.autoApplyUpgrades) {
-                promoteDroidByNameAndVariant(cur.droidId, cur.fromVariant, cur.toVariant);
-                setUndoNotice({
-                  id: `${Date.now()}`,
-                  kind: 'upgraded',
-                  titleLabel: 'Tier Upgraded',
-                  source: 'scan',
-                  message: `Upgraded ${cur.droidId} to ${VARIANT_STYLES[cur.toVariant].label}`,
-                  droidId: cur.droidId,
-                  variant: cur.toVariant,
-                  prevVariant: cur.fromVariant,
-                  timestamp: Date.now(),
-                });
-                pushDetection({
-                  type: 'upgrade_modal',
-                  summary: `Auto-Promoted: ${cur.droidId} (${cur.fromVariant} -> ${cur.toVariant})`,
-                });
-              }
-            }, 2400);
-          } else {
-            if (pending.fallbackTimerId) window.clearTimeout(pending.fallbackTimerId);
+          }
+          // Wait 650ms even when chips aren't verifiable so a 180–400ms upgrade animation
+          // flicker (upgrade_modal -> hud -> upgrade_modal) cancels cleanly without double-promoting!
+          const waitMs = canVerifyChips ? 2400 : 650;
+          if (pending.fallbackTimerId) window.clearTimeout(pending.fallbackTimerId);
+          pending.fallbackTimerId = window.setTimeout(() => {
+            const cur = pendingUpgradeRef.current;
+            if (!cur || cur !== pending) return;
             pendingUpgradeRef.current = null;
+            lastUpgradeLogKeyRef.current = null;
             if (state.autoApplyUpgrades) {
-              promoteDroidByNameAndVariant(pending.droidId, pending.fromVariant, pending.toVariant);
+              promoteDroidByNameAndVariant(cur.droidId, cur.fromVariant, cur.toVariant);
               setUndoNotice({
                 id: `${Date.now()}`,
                 kind: 'upgraded',
                 titleLabel: 'Tier Upgraded',
                 source: 'scan',
-                message: `Upgraded ${pending.droidId} to ${VARIANT_STYLES[pending.toVariant].label}`,
-                droidId: pending.droidId,
-                variant: pending.toVariant,
-                prevVariant: pending.fromVariant,
+                message: `Upgraded ${cur.droidId} to ${VARIANT_STYLES[cur.toVariant].label}`,
+                droidId: cur.droidId,
+                variant: cur.toVariant,
+                prevVariant: cur.fromVariant,
                 timestamp: Date.now(),
               });
               pushDetection({
                 type: 'upgrade_modal',
-                summary: `Auto-Promoted: ${pending.droidId} (${pending.fromVariant} -> ${pending.toVariant})`,
+                summary: `Auto-Promoted: ${cur.droidId} (${cur.fromVariant} -> ${cur.toVariant})`,
               });
             }
-          }
+          }, waitMs);
         }
       }
 
@@ -1351,32 +1335,70 @@ export function App() {
         if (prevPending?.fallbackTimerId) window.clearTimeout(prevPending.fallbackTimerId);
 
         // Multi-click Upgrade Modal tracking:
-        // When chipCost changes while staying on the same droid (e.g. 120 -> 180 -> 240 -> 2000 -> 5000 -> 12000),
-        // the previous step already completed in-game — commit it and advance `from -> to` immediately!
-        const advancedStep =
-          prevPending?.droidId === droidId &&
+        // Advance immediately when chipCost increases OR the visible tier badge steps forward
+        // (even if the player clicks faster than OCR can catch intermediate steps or glowing text drops out).
+        const sameDroidPending = prevPending?.droidId === droidId ? prevPending : null;
+        const parsedFrom = fromVariant ?? inferredFromTo ?? null;
+        const parsedTo = toVariant ?? (parsedFrom ? getNextVariant(parsedFrom) : null);
+        const chipAdvanced =
+          Boolean(sameDroidPending) &&
           chipCost != null &&
-          prevPending.chipCost != null &&
-          chipCost > prevPending.chipCost;
-        let resolvedFrom = fromVariant ?? inferredFromTo ?? viewedVariant ?? existing?.variant ?? 'BASE';
-        let resolvedTo = toVariant ?? getNextVariant(resolvedFrom) ?? 'GOLD';
-        if (advancedStep && prevPending) {
+          sameDroidPending!.chipCost != null &&
+          chipCost > sameDroidPending!.chipCost;
+        const tierAdvanced =
+          Boolean(sameDroidPending) &&
+          ((parsedFrom != null && VARIANT_RANK[parsedFrom] > VARIANT_RANK[sameDroidPending!.fromVariant]) ||
+            (parsedTo != null && VARIANT_RANK[parsedTo] > VARIANT_RANK[sameDroidPending!.toVariant]));
+        const advancedStep = chipAdvanced || tierAdvanced;
+
+        let resolvedFrom = parsedFrom ?? viewedVariant ?? existing?.variant ?? 'BASE';
+        let resolvedTo = parsedTo ?? getNextVariant(resolvedFrom) ?? 'GOLD';
+        if (advancedStep && sameDroidPending) {
+          // If OCR skipped an intermediate tier (e.g. BASE -> GOLD straight to DIAMOND -> RAINBOW),
+          // promote directly to the new visible `from` tier so inventory stays synced!
+          const promotedTo =
+            parsedFrom && VARIANT_RANK[parsedFrom] > VARIANT_RANK[sameDroidPending.toVariant]
+              ? parsedFrom
+              : sameDroidPending.toVariant;
           if (state.autoApplyUpgrades) {
-            promoteDroidByNameAndVariant(prevPending.droidId, prevPending.fromVariant, prevPending.toVariant);
+            const nowUp = Date.now();
+            promoteDroidByNameAndVariant(sameDroidPending.droidId, sameDroidPending.fromVariant, promotedTo);
+            setUndoNotice({
+              id: `${nowUp}`,
+              kind: 'upgraded',
+              titleLabel: 'Tier Upgraded',
+              source: 'scan',
+              message: `Upgraded ${sameDroidPending.droidId} to ${VARIANT_STYLES[promotedTo].label}`,
+              droidId: sameDroidPending.droidId,
+              variant: promotedTo,
+              prevVariant: sameDroidPending.fromVariant,
+              timestamp: nowUp,
+            });
+            pushDetection({
+              type: 'upgrade_modal',
+              summary: `Auto-Promoted (Rapid): ${sameDroidPending.droidId} (${sameDroidPending.fromVariant} -> ${promotedTo})`,
+            });
           }
-          resolvedFrom = prevPending.toVariant;
-          resolvedTo = getNextVariant(resolvedFrom) ?? resolvedFrom;
+          resolvedFrom =
+            parsedFrom && VARIANT_RANK[parsedFrom] >= VARIANT_RANK[promotedTo] ? parsedFrom : promotedTo;
+          resolvedTo = parsedTo && VARIANT_RANK[parsedTo] > VARIANT_RANK[resolvedFrom]
+            ? parsedTo
+            : getNextVariant(resolvedFrom) ?? resolvedFrom;
+        } else if (sameDroidPending && !parsedFrom && !parsedTo) {
+          // Keep previous tier if a mid-animation frame only read the droid name
+          resolvedFrom = sameDroidPending.fromVariant;
+          resolvedTo = sameDroidPending.toVariant;
         }
         const preChips =
-          prevPending?.droidId === droidId && !advancedStep && prevPending.preChips != null
-            ? prevPending.preChips
+          sameDroidPending && !advancedStep && sameDroidPending.preChips != null
+            ? sameDroidPending.preChips
             : parseCompactNumber(state.telemetry.upgradeChipsText);
 
         pendingUpgradeRef.current = {
           droidId,
           fromVariant: resolvedFrom,
           toVariant: resolvedTo,
-          chipCost: chipCost ?? prevPending?.chipCost ?? null,
+          chipCost: chipCost ?? (!advancedStep ? sameDroidPending?.chipCost : null) ?? null,
           preChips,
           closedAt: null,
         };
@@ -1390,11 +1412,15 @@ export function App() {
           completedSellAwaitingCard: null,
         };
 
-        pushDetection({
-          type: 'upgrade_modal',
-          summary: `Upgrade Screen: ${droidId} (${resolvedFrom} -> ${resolvedTo}${chipCost ? `, ${chipCost} chips` : ''})`,
-          rawLines: parsed.rawSummary,
-        });
+        const upgLogKey = `${droidId}:${resolvedFrom}:${resolvedTo}:${chipCost ?? ''}`;
+        if (upgLogKey !== lastUpgradeLogKeyRef.current || isManual) {
+          lastUpgradeLogKeyRef.current = upgLogKey;
+          pushDetection({
+            type: 'upgrade_modal',
+            summary: `Upgrade Screen: ${droidId} (${resolvedFrom} -> ${resolvedTo}${chipCost ? `, ${chipCost} chips` : ''})`,
+            rawLines: parsed.rawSummary,
+          });
+        }
       } else if (parsed.modal?.kind === 'droid_card') {
         const card = parsed.modal;
 
@@ -1611,56 +1637,37 @@ export function App() {
               (wgcWatcherRef.current?.isRunning() && wgcWatcherRef.current?.isPaddleReady()) ||
                 (state.autoScanEnabled && window.droidHud?.triggerHudRefresh && paddleStatus?.ready)
             );
-
+          pending.closedAt = Date.now();
           if (canVerifyChips) {
-            pending.closedAt = Date.now();
             wgcWatcherRef.current?.triggerImmediateHudRefresh();
             void window.droidHud?.triggerHudRefresh?.();
-            pending.fallbackTimerId = window.setTimeout(() => {
-              const cur = pendingUpgradeRef.current;
-              if (!cur || cur !== pending) return;
-              pendingUpgradeRef.current = null;
-              if (state.autoApplyUpgrades) {
-                promoteDroidByNameAndVariant(cur.droidId, cur.fromVariant, cur.toVariant);
-                setUndoNotice({
-                  id: `${Date.now()}`,
-                  kind: 'upgraded',
-                  titleLabel: 'Tier Upgraded',
-                  source: 'scan',
-                  message: `Upgraded ${cur.droidId} to ${VARIANT_STYLES[cur.toVariant].label}`,
-                  droidId: cur.droidId,
-                  variant: cur.toVariant,
-                  prevVariant: cur.fromVariant,
-                  timestamp: Date.now(),
-                });
-                pushDetection({
-                  type: 'upgrade_modal',
-                  summary: `Auto-Promoted: ${cur.droidId} (${cur.fromVariant} -> ${cur.toVariant})`,
-                });
-              }
-            }, 2400);
-          } else {
-            if (pending.fallbackTimerId) window.clearTimeout(pending.fallbackTimerId);
+          }
+          const waitMs = canVerifyChips ? 2400 : 650;
+          if (pending.fallbackTimerId) window.clearTimeout(pending.fallbackTimerId);
+          pending.fallbackTimerId = window.setTimeout(() => {
+            const cur = pendingUpgradeRef.current;
+            if (!cur || cur !== pending) return;
             pendingUpgradeRef.current = null;
+            lastUpgradeLogKeyRef.current = null;
             if (state.autoApplyUpgrades) {
-              promoteDroidByNameAndVariant(pending.droidId, pending.fromVariant, pending.toVariant);
+              promoteDroidByNameAndVariant(cur.droidId, cur.fromVariant, cur.toVariant);
               setUndoNotice({
                 id: `${Date.now()}`,
                 kind: 'upgraded',
                 titleLabel: 'Tier Upgraded',
                 source: 'scan',
-                message: `Upgraded ${pending.droidId} to ${VARIANT_STYLES[pending.toVariant].label}`,
-                droidId: pending.droidId,
-                variant: pending.toVariant,
-                prevVariant: pending.fromVariant,
+                message: `Upgraded ${cur.droidId} to ${VARIANT_STYLES[cur.toVariant].label}`,
+                droidId: cur.droidId,
+                variant: cur.toVariant,
+                prevVariant: cur.fromVariant,
                 timestamp: Date.now(),
               });
               pushDetection({
                 type: 'upgrade_modal',
-                summary: `Auto-Promoted: ${pending.droidId} (${pending.fromVariant} -> ${pending.toVariant})`,
+                summary: `Auto-Promoted: ${cur.droidId} (${cur.fromVariant} -> ${cur.toVariant})`,
               });
             }
-          }
+          }, waitMs);
         }
 
         const { next, action } = onModalTransition(

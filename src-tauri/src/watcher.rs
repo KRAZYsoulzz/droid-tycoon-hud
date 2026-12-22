@@ -11,8 +11,6 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter};
 
-const PROBE_W: usize = 384;
-const PROBE_H: usize = 216;
 const CENTER_GRID_W: usize = 16;
 const CENTER_GRID_H: usize = 9;
 const HUD_GRID_W: usize = 12;
@@ -129,7 +127,9 @@ fn now_ms() -> u64 {
 }
 
 fn sample_grid(
-    probe: &[u8],
+    src: &[u8],
+    src_w: usize,
+    src_h: usize,
     x0_frac: f32,
     x_span_frac: f32,
     y0_frac: f32,
@@ -138,20 +138,23 @@ fn sample_grid(
     gh: usize,
     out: &mut [u8],
 ) {
-    let x_start = ((PROBE_W as f32) * x0_frac) as usize;
-    let x_span = (((PROBE_W as f32) * x_span_frac) as usize).max(1);
-    let y_start = ((PROBE_H as f32) * y0_frac) as usize;
-    let y_span = (((PROBE_H as f32) * y_span_frac) as usize).max(1);
+    if src_w == 0 || src_h == 0 || src.len() < src_w * src_h * 4 {
+        return;
+    }
+    let x_start = ((src_w as f32) * x0_frac) as usize;
+    let x_span = (((src_w as f32) * x_span_frac) as usize).max(1);
+    let y_start = ((src_h as f32) * y0_frac) as usize;
+    let y_span = (((src_h as f32) * y_span_frac) as usize).max(1);
     let mut idx = 0usize;
     for gy in 0..gh {
-        let py = (y_start + ((gy * 2 + 1) * y_span) / (gh * 2)).min(PROBE_H - 1);
-        let row_off = py * PROBE_W;
+        let py = (y_start + ((gy * 2 + 1) * y_span) / (gh * 2)).min(src_h - 1);
+        let row_off = py * src_w;
         for gx in 0..gw {
-            let px = (x_start + ((gx * 2 + 1) * x_span) / (gw * 2)).min(PROBE_W - 1);
+            let px = (x_start + ((gx * 2 + 1) * x_span) / (gw * 2)).min(src_w - 1);
             let off = (row_off + px) * 4;
-            let luma = (77u32 * probe[off] as u32
-                + 150u32 * probe[off + 1] as u32
-                + 29u32 * probe[off + 2] as u32)
+            let luma = (77u32 * src[off] as u32
+                + 150u32 * src[off + 1] as u32
+                + 29u32 * src[off + 2] as u32)
                 >> 8;
             out[idx] = luma as u8;
             idx += 1;
@@ -238,8 +241,9 @@ fn extract_center_boxes(
         || upper_joined.contains("DROID SOLD");
 
     let has_explicit_tier = [
-        "DEFAULT", "DEFAYLT", "GOLD", "DIAMOND", "RAINBOW", "BESKAR", "GALACTIC", "STELLAR",
-        "KYBER", "SCOURGE",
+        "DEFAULT", "DEFAYLT", "GOLD", "G0LD", "DIAMOND", "D1AMOND", "RAINBOW", "RA1NBOW",
+        "BESKAR", "8ESKAR", "GALACTIC", "GALACT1C", "STELLAR", "STELL4R", "KYBER", "KVBER",
+        "KY8ER", "SCOURGE", "SCOURG",
     ]
     .iter()
     .any(|kw| upper_joined.contains(kw));
@@ -317,7 +321,7 @@ fn extract_center_boxes(
                     tier_sub[d_off..d_off + tw * 4]
                         .copy_from_slice(&hdr.rgba[s_off..s_off + tw * 4]);
                 }
-                let tdw = 576usize;
+                let tdw = 448usize;
                 let tdh = (((th as f64) * (tdw as f64) / (tw as f64)).round() as usize).max(32);
                 let tier_scaled = resize_rgba_bilinear(&tier_sub, tw, th, tdw, tdh);
 
@@ -585,7 +589,7 @@ fn run_hud_ocr(
 
     let glare_due = digit_boxes < 3
         || ((digit_boxes < 5 || lower_digit_boxes < 2)
-            && (is_manual || last_glare_at.elapsed() >= Duration::from_millis(2400)));
+            && (is_manual || last_glare_at.elapsed() >= Duration::from_millis(3200)));
 
     let mut total_elapsed = res.elapsed_ms;
     let mut glare_texts: Option<Vec<OcrTextBox>> = None;
@@ -594,7 +598,7 @@ fn run_hud_ocr(
 
     if glare_due {
         *last_glare_at = Instant::now();
-        let dw2 = 1080usize.min(sw);
+        let dw2 = 840usize.min(sw);
         let dh2 = (((sh as f64) * (dw2 as f64) / (sw as f64)).round() as usize).max(32);
         let scaled2 = resize_rgba_bilinear(hud_sub, sw, sh, dw2, dh2);
         let iso = isolate_hud_text_rgba(&scaled2);
@@ -872,16 +876,12 @@ impl WatcherController {
                             }
                         }
                         let probe_src: &[u8] = if use_safe_sub { &safe_rgba } else { &full_rgba };
-                        let probe = resize_rgba_bilinear(
+                        // Sample the tiny motion-detection grids directly from native pixels
+                        // (~0.002ms) instead of bilinear-resizing 2M–3.7M pixels every tick!
+                        sample_grid(
                             probe_src,
                             safe.w as usize,
                             safe.h as usize,
-                            PROBE_W,
-                            PROBE_H,
-                        );
-
-                        sample_grid(
-                            &probe,
                             0.14,
                             0.72,
                             0.10,
@@ -891,7 +891,9 @@ impl WatcherController {
                             &mut center_cur,
                         );
                         sample_grid(
-                            &probe,
+                            probe_src,
+                            safe.w as usize,
+                            safe.h as usize,
                             0.02,
                             0.40,
                             0.60,
@@ -917,9 +919,9 @@ impl WatcherController {
                         if frame_diff >= 9.0 {
                             scene_in_motion = true;
                             trigger_at = None;
-                        } else if scene_in_motion && frame_diff < 3.2 {
+                        } else if scene_in_motion && frame_diff < 4.5 {
                             scene_in_motion = false;
-                            trigger_at = Some(now + Duration::from_millis(45));
+                            trigger_at = Some(now + Duration::from_millis(35));
                         }
 
                         if !ocr_busy.load(Ordering::Acquire) {
@@ -950,7 +952,7 @@ impl WatcherController {
                                 && same_center_hash_scans < 2
                                 && now.duration_since(last_center_at) >= Duration::from_millis(620);
 
-                            let world_heartbeat_ms = if scene_in_motion { 2200 } else { 1800 };
+                            let world_heartbeat_ms = if scene_in_motion { 1300 } else { 900 };
                             let heartbeat_due = modal_retry_due
                                 || (hash_changed
                                     && now.duration_since(last_center_at)

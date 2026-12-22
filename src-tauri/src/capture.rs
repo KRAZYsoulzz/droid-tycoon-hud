@@ -160,6 +160,40 @@ pub fn get_modal_safe_rect(w: i32, h: i32) -> SafeRect {
     SafeRect { x: 0, y: 0, w, h }
 }
 
+/// Reusable thread-local Win32 GDI DIB/DC cache so 15–30 FPS polling never allocates
+/// and frees an 8–15 MB kernel bitmap every single frame.
+#[cfg(windows)]
+struct CachedGdiCapture {
+    mem_dc: HDC,
+    hbm: windows::Win32::Graphics::Gdi::HBITMAP,
+    old_obj: windows::Win32::Graphics::Gdi::HGDIOBJ,
+    bits: *mut u8,
+    width: i32,
+    height: i32,
+}
+
+#[cfg(windows)]
+impl Drop for CachedGdiCapture {
+    fn drop(&mut self) {
+        unsafe {
+            if !self.mem_dc.is_invalid() && !self.old_obj.is_invalid() {
+                let _ = SelectObject(self.mem_dc, self.old_obj);
+            }
+            if !self.hbm.is_invalid() {
+                let _ = DeleteObject(self.hbm);
+            }
+            if !self.mem_dc.is_invalid() {
+                let _ = DeleteDC(self.mem_dc);
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+thread_local! {
+    static GDI_CACHE: std::cell::RefCell<Option<CachedGdiCapture>> = const { std::cell::RefCell::new(None) };
+}
+
 /// Fast native Win32 GDI BitBlt capture writing top-down RGBA bytes into a reusable buffer.
 #[cfg(windows)]
 pub fn capture_rect_rgba_into(
@@ -177,49 +211,66 @@ pub fn capture_rect_rgba_into(
         if screen_dc.is_invalid() {
             return false;
         }
-        let mem_dc = CreateCompatibleDC(screen_dc);
-        if mem_dc.is_invalid() {
-            let _ = ReleaseDC(None, screen_dc);
-            return false;
-        }
-        let bmi = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: width,
-                biHeight: -height, // top-down DIB
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB.0,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
-        let hbm = match CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &mut bits, None, 0) {
-            Ok(h) if !h.is_invalid() && !bits.is_null() => h,
-            _ => {
-                let _ = DeleteDC(mem_dc);
-                let _ = ReleaseDC(None, screen_dc);
+        let blt_ok = GDI_CACHE.with(|cell| {
+            let mut slot = cell.borrow_mut();
+            let needs_recreate = match slot.as_ref() {
+                Some(c) => c.width != width || c.height != height || c.mem_dc.is_invalid() || c.bits.is_null(),
+                None => true,
+            };
+            if needs_recreate {
+                *slot = None;
+                let mem_dc = CreateCompatibleDC(screen_dc);
+                if mem_dc.is_invalid() {
+                    return false;
+                }
+                let bmi = BITMAPINFO {
+                    bmiHeader: BITMAPINFOHEADER {
+                        biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                        biWidth: width,
+                        biHeight: -height, // top-down DIB
+                        biPlanes: 1,
+                        biBitCount: 32,
+                        biCompression: BI_RGB.0,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                };
+                let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
+                let hbm = match CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &mut bits, None, 0) {
+                    Ok(h) if !h.is_invalid() && !bits.is_null() => h,
+                    _ => {
+                        let _ = DeleteDC(mem_dc);
+                        return false;
+                    }
+                };
+                let old_obj = SelectObject(mem_dc, hbm);
+                *slot = Some(CachedGdiCapture {
+                    mem_dc,
+                    hbm,
+                    old_obj,
+                    bits: bits as *mut u8,
+                    width,
+                    height,
+                });
+            }
+            let Some(cache) = slot.as_ref() else {
                 return false;
+            };
+            let ok = BitBlt(cache.mem_dc, 0, 0, width, height, screen_dc, x, y, SRCCOPY).is_ok();
+            if ok {
+                let byte_len = (width as usize) * (height as usize) * 4;
+                let src = std::slice::from_raw_parts(cache.bits as *const u8, byte_len);
+                rgba.resize(byte_len, 0);
+                // Convert BGRA -> RGBA in a tight linear loop
+                for (s, d) in src.chunks_exact(4).zip(rgba.chunks_exact_mut(4)) {
+                    d[0] = s[2];
+                    d[1] = s[1];
+                    d[2] = s[0];
+                    d[3] = 255;
+                }
             }
-        };
-        let old = SelectObject(mem_dc, hbm);
-        let blt_ok = BitBlt(mem_dc, 0, 0, width, height, screen_dc, x, y, SRCCOPY).is_ok();
-        let byte_len = (width as usize) * (height as usize) * 4;
-        if blt_ok {
-            let src = std::slice::from_raw_parts(bits as *const u8, byte_len);
-            rgba.resize(byte_len, 0);
-            // Convert BGRA -> RGBA in a tight linear loop
-            for (s, d) in src.chunks_exact(4).zip(rgba.chunks_exact_mut(4)) {
-                d[0] = s[2];
-                d[1] = s[1];
-                d[2] = s[0];
-                d[3] = 255;
-            }
-        }
-        let _ = SelectObject(mem_dc, old);
-        let _ = DeleteObject(hbm);
-        let _ = DeleteDC(mem_dc);
+            ok
+        });
         let _ = ReleaseDC(None, screen_dc);
         blt_ok
     }
