@@ -2,7 +2,7 @@ import React, { useEffect } from 'react';
 import { Check, Gem, HandHelping, ScanSearch, ShieldCheck, Sparkles, X } from 'lucide-react';
 import { BrandMark } from './Badges';
 
-export const CURRENT_CHANGELOG_VERSION = '2.0.18';
+export const CURRENT_CHANGELOG_VERSION = '2.0.19';
 export const CHANGELOG_SEEN_KEY = 'droid_hud_changelog_seen_version';
 
 interface ChangelogModalProps {
@@ -17,6 +17,20 @@ interface ChangelogEntry {
 }
 
 const CHANGELOG_ITEMS: ChangelogEntry[] = [
+  {
+    title: 'Exact 923 Droidex Counter & Scourge Fix',
+    detail:
+      'Matches the game 1:1 (101 normal x 9 tabs incl. Scourge + 14 Iconics = 923). Dedicated purple detector hits 101/101 Scourge tiles accurately and keeps Droidex Scourge separate from Scourgedex.',
+    icon: ShieldCheck,
+    accent: 'text-purple-300 bg-purple-500/15 border-purple-400/35',
+  },
+  {
+    title: 'Rebirth Rank OCR & Jump Guard',
+    detail:
+      'Matches RARNK/RAK/RANX/RNK typos on Rebirth Rank 11–50 screens and blocks clipped backward jumps (e.g. 30 → 3).',
+    icon: ScanSearch,
+    accent: 'text-emerald-300 bg-emerald-500/15 border-emerald-400/35',
+  },
   {
     title: 'Kyber Color Filter Guard in Droidex',
     detail:

@@ -1378,7 +1378,8 @@ export function App() {
       } else if (parsed.modal?.kind === 'droidex_modal') {
         lastCardKeyRef.current = null;
         const dx = parsed.modal;
-        if (dx.variant && dx.entries.length >= 5 && !state.visitingMode) {
+        const minEntries = dx.variant !== 'BASE' && dx.page === 6 ? 1 : 5;
+        if (dx.variant && dx.entries.length >= minEntries && !state.visitingMode) {
           // On KYBER, NONE of the 5 color dots is "All" (White = Unactivated, plus Green/Blue/Purple/Yellow),
           // and traded activated colors can be owned without Unactivated — so always sync Kyber additively!
           const additiveOnly = dx.variant === 'KYBER';
@@ -1722,6 +1723,15 @@ export function App() {
         const targetRb = hasExactRank
           ? Math.round(ev.rank as number)
           : Math.min(50, state.currentRebirth + 1);
+        if (hasExactRank && state.currentRebirth >= 10 && targetRb < state.currentRebirth) {
+          recordDiag(
+            'info',
+            'parser',
+            `Ignoring implausible backward REBIRTH Rank ${targetRb} screen (current RB ${state.currentRebirth})`,
+            { source: ev.source }
+          );
+          return;
+        }
         if (!hasExactRank && Date.now() - lastRbAdvanceAtRef.current < 8_000) {
           recordDiag('info', 'parser', 'Ignoring REBIRTH ACTIVATED banner (RB already advanced recently)');
           return;

@@ -3,7 +3,6 @@ import { Check, Search } from 'lucide-react';
 import {
   GAME_DATA,
   RARITY_STYLES,
-  UPGRADEABLE_VARIANTS,
   VARIANT_ORDER,
   VARIANT_STYLES,
 } from '../../data';
@@ -25,12 +24,18 @@ export const DroidexView: React.FC<DroidexViewProps> = ({ state, onToggleDroidex
   const [mode, setMode] = useState<'all' | 'missing' | 'scourge'>('all');
 
   const stats = useMemo(() => {
-    const totalSlots = ALL_DROIDS.length * UPGRADEABLE_VARIANTS.length;
+    // Match exact in-game 923 denominator: 101 normal droids * 9 tabs (incl. Scourge) + 14 Iconics (Default only)
+    let totalSlots = 0;
     let collectedSlots = 0;
     for (const d of ALL_DROIDS) {
-      collectedSlots += (state.droidex[d.id] ?? []).length;
+      const isIconic = d.rarity === 'ICONIC';
+      totalSlots += isIconic ? 1 : VARIANT_ORDER.length;
+      const owned = state.droidex[d.id] ?? [];
+      collectedSlots += isIconic
+        ? (owned.includes('BASE') ? 1 : 0)
+        : owned.filter((v) => VARIANT_ORDER.includes(v)).length;
     }
-    const scourgeTotal = ALL_DROIDS.filter((d) => d.hasScourge).length;
+    const scourgeTotal = ALL_DROIDS.filter((d) => d.rarity !== 'ICONIC').length;
     return {
       collectedSlots,
       totalSlots,
@@ -48,7 +53,8 @@ export const DroidexView: React.FC<DroidexViewProps> = ({ state, onToggleDroidex
       if (typeFilter !== 'ALL' && d.type !== typeFilter) return false;
       if (mode === 'scourge') return d.hasScourge;
       if (mode === 'missing') {
-        return (state.droidex[d.id] ?? []).length < UPGRADEABLE_VARIANTS.length;
+        const expected = d.rarity === 'ICONIC' ? 1 : VARIANT_ORDER.length;
+        return (state.droidex[d.id] ?? []).filter((v) => VARIANT_ORDER.includes(v)).length < expected;
       }
       return true;
     });
@@ -69,7 +75,7 @@ export const DroidexView: React.FC<DroidexViewProps> = ({ state, onToggleDroidex
                 </span>
               </div>
               <div className="font-mono-tabular text-xs text-slate-400">
-                {stats.collectedSlots}/{stats.totalSlots} · Scourge{' '}
+                {stats.collectedSlots}/{stats.totalSlots} · Scourgedex{' '}
                 <span className="text-rose-300">
                   {stats.scourgeCount}/{stats.scourgeTotal}
                 </span>
@@ -179,7 +185,6 @@ export const DroidexView: React.FC<DroidexViewProps> = ({ state, onToggleDroidex
           <tbody className="divide-y divide-white/[0.065]">
             {filteredDroids.map((d) => {
               const collected = state.droidex[d.id] ?? [];
-              const hasScourge = state.scourgedex.includes(d.id);
 
               return (
                 <tr key={d.id} className="transition-colors hover:bg-white/[0.03]">
@@ -198,14 +203,14 @@ export const DroidexView: React.FC<DroidexViewProps> = ({ state, onToggleDroidex
                   </td>
 
                   {VARIANT_ORDER.map((v) => {
-                    if (v === 'SCOURGE' && !d.hasScourge) {
+                    if (d.rarity === 'ICONIC' && v !== 'BASE') {
                       return (
                         <td key={v} className="px-0.5 py-2 text-center text-slate-600">
                           —
                         </td>
                       );
                     }
-                    const active = v === 'SCOURGE' ? hasScourge : collected.includes(v);
+                    const active = collected.includes(v);
                     const st = VARIANT_STYLES[v];
                     return (
                       <td key={v} className="px-0.5 py-2 text-center">

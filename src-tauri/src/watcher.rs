@@ -408,7 +408,7 @@ pub fn scan_scourgedex_grid(hdr: &HeaderSlice) -> Vec<ScourgedexCellScan> {
 /// Verified against real screenshots: locked silhouettes & locked fusion icons (including hovered
 /// rarity-colored fusion icons!) are dimmed to luma_max <= 80 / 0.00% bright pixels, while every
 /// owned 3D portrait (including dark Scourge Prime) reaches luma_max >= 225 / >= 1.85% bright px.
-pub fn scan_droidex_grid(hdr: &HeaderSlice) -> Vec<DroidexCellScan> {
+pub fn scan_droidex_grid(hdr: &HeaderSlice, is_scourge: bool) -> Vec<DroidexCellScan> {
     const COL_X0: [f64; 5] = [0.1793, 0.2439, 0.3085, 0.3731, 0.4377];
     const COL_W: f64 = 0.0552;
     const ROW_Y0: [f64; 4] = [0.2271, 0.3605, 0.4940, 0.6274];
@@ -425,6 +425,7 @@ pub fn scan_droidex_grid(hdr: &HeaderSlice) -> Vec<DroidexCellScan> {
         // and bottom rarity pill) so locked silhouettes with white sparkles never false-positive!
         let mut luma_max: u8 = 0;
         let mut bright_px = 0u32;
+        let mut purple_px = 0u32;
         let mut total_px = 0u32;
         if let Some((port, pw, ph)) = slice_norm_from_header(
             hdr,
@@ -438,6 +439,9 @@ pub fn scan_droidex_grid(hdr: &HeaderSlice) -> Vec<DroidexCellScan> {
                 let mut x = 0usize;
                 while x < pw {
                     let o = (y * pw + x) * 4;
+                    let pr = port[o] as i32;
+                    let pg = port[o + 1] as i32;
+                    let pb = port[o + 2] as i32;
                     let luma = (77u32 * port[o] as u32
                         + 150u32 * port[o + 1] as u32
                         + 29u32 * port[o + 2] as u32)
@@ -449,6 +453,9 @@ pub fn scan_droidex_grid(hdr: &HeaderSlice) -> Vec<DroidexCellScan> {
                     if lu >= 115 {
                         bright_px += 1;
                     }
+                    if is_scourge && pb - pg >= 12 && pr - pg >= 4 && pb >= 50 {
+                        purple_px += 1;
+                    }
                     total_px += 1;
                     x += 2;
                 }
@@ -456,7 +463,8 @@ pub fn scan_droidex_grid(hdr: &HeaderSlice) -> Vec<DroidexCellScan> {
             }
         }
         let bright_pct = (bright_px as f32) * 100.0 / (total_px.max(1) as f32);
-        let owned = luma_max >= 150 && bright_pct >= 0.7;
+        let purple_pct = (purple_px as f32) * 100.0 / (total_px.max(1) as f32);
+        let owned = (luma_max >= 150 && bright_pct >= 0.7) || (is_scourge && purple_pct >= 2.0);
 
         // Detect bright white 4-point Flawless sparkle in top-left interior corner
         let mut flawless = false;
@@ -550,7 +558,9 @@ pub fn scan_droidex_active_tab(hdr: &HeaderSlice) -> Option<String> {
                     let pr = strip[o];
                     let pg = strip[o + 1];
                     let pb = strip[o + 2];
-                    if pr >= 190 && pg >= 55 && pg <= 165 && pb <= 60 {
+                    let is_orange = pr >= 190 && pg >= 55 && pg <= 165 && pb <= 60;
+                    let is_scourge_magenta = variant == "SCOURGE" && pr >= 140 && pb >= 140 && pg <= 80;
+                    if is_orange || is_scourge_magenta {
                         orange += 1;
                     }
                 }
@@ -756,8 +766,9 @@ fn extract_center_boxes(
         None
     };
     let (droidex_cells, droidex_active_tab, droidex_kyber_filter) = if looks_like_droidex {
-        let cells = header.map(scan_droidex_grid);
         let tab = header.and_then(scan_droidex_active_tab);
+        let is_scourge_tab = tab.as_deref() == Some("SCOURGE") || upper_joined.contains("SCOURGE");
+        let cells = header.map(|h| scan_droidex_grid(h, is_scourge_tab));
         let kfilter = if tab.as_deref() == Some("KYBER") || upper_joined.contains("KYBER") {
             header.and_then(scan_droidex_kyber_filter)
         } else {
@@ -920,40 +931,44 @@ fn extract_center_boxes(
 static LAST_REBIRTH_ACTIVATED_MS: AtomicU64 = AtomicU64::new(0);
 
 fn parse_rank_number(joined: &str) -> Option<u32> {
+    // Match exact "RANK" plus common OCR typos seen on the Rebirth completion screen ("RARNK", "RAK", "RANX", "RNK").
+    const NEEDLES: [&[u8]; 5] = [b"RARNK", b"RANK", b"RANX", b"RAK", b"RNK"];
     let bytes = joined.as_bytes();
-    let needle = b"RANK";
-    let mut i = 0usize;
-    while i + needle.len() <= bytes.len() {
-        if &bytes[i..i + needle.len()] == needle {
-            let mut j = i + needle.len();
-            while j < bytes.len() && !bytes[j].is_ascii_alphanumeric() {
-                j += 1;
-            }
-            let start = j;
-            while j < bytes.len() && j < start + 2 && bytes[j].is_ascii_alphanumeric() {
-                j += 1;
-            }
-            if j > start {
-                let raw = std::str::from_utf8(&bytes[start..j]).ok()?;
-                let normalized: String = raw
-                    .chars()
-                    .map(|c| match c {
-                        'O' | 'Q' => '0',
-                        'I' | 'L' => '1',
-                        'Z' => '2',
-                        'S' => '5',
-                        'B' => '8',
-                        _ => c,
-                    })
-                    .collect();
-                if let Ok(n) = normalized.parse::<u32>() {
-                    if (1..=50).contains(&n) {
-                        return Some(n);
+    for needle in NEEDLES {
+        let mut i = 0usize;
+        while i + needle.len() <= bytes.len() {
+            if &bytes[i..i + needle.len()] == needle {
+                let mut j = i + needle.len();
+                while j < bytes.len() && !bytes[j].is_ascii_alphanumeric() {
+                    j += 1;
+                }
+                let start = j;
+                while j < bytes.len() && j < start + 2 && bytes[j].is_ascii_alphanumeric() {
+                    j += 1;
+                }
+                if j > start {
+                    if let Ok(raw) = std::str::from_utf8(&bytes[start..j]) {
+                        let normalized: String = raw
+                            .chars()
+                            .map(|c| match c {
+                                'O' | 'Q' => '0',
+                                'I' | 'L' => '1',
+                                'Z' => '2',
+                                'S' => '5',
+                                'B' => '8',
+                                _ => c,
+                            })
+                            .collect();
+                        if let Ok(n) = normalized.parse::<u32>() {
+                            if (1..=50).contains(&n) {
+                                return Some(n);
+                            }
+                        }
                     }
                 }
             }
+            i += 1;
         }
-        i += 1;
     }
     None
 }
@@ -1958,7 +1973,7 @@ mod tests {
             let img = image::open(&p).expect("open droidex").to_rgba8();
             let (w, h) = img.dimensions();
             let hdr = slice_header_band(img.as_raw(), w as usize, h as usize).expect("header");
-            let cells = scan_droidex_grid(&hdr);
+            let cells = scan_droidex_grid(&hdr, false);
             assert_eq!(cells.len(), 20);
             for (i, &exp) in expected.iter().enumerate() {
                 assert_eq!(
@@ -2016,7 +2031,7 @@ mod tests {
             let img = image::open(&p).expect("open kyber droidex").to_rgba8();
             let (w, h) = img.dimensions();
             let hdr = slice_header_band(img.as_raw(), w as usize, h as usize).expect("header");
-            let cells = scan_droidex_grid(&hdr);
+            let cells = scan_droidex_grid(&hdr, false);
             assert_eq!(cells.len(), 20);
             for (i, &exp) in expected.iter().enumerate() {
                 assert_eq!(
@@ -2038,5 +2053,42 @@ mod tests {
                 "{fname} kyber color filter mismatch"
             );
         }
+
+        // Verify ALL 6 real SCOURGE Droidex pages (101/101 exact, 55/101 owned, 0 false positives on hovered green fusion!)
+        let scourge_pages: Vec<(&str, usize, usize)> = vec![
+            ("media_1797979201722_f95a7c6b.jpg", 20, 12),
+            ("media_1797979210910_de41494e.jpg", 20, 10),
+            ("media_1797979218031_a0ff7af9.jpg", 20, 12),
+            ("media_1797979224119_7fc3cbd3.jpg", 20, 10),
+            ("media_1797979231536_64bc5259.jpg", 20, 11),
+            ("media_1797979239061_e0ee9a63.jpg", 1, 0),
+        ];
+        let mut scourge_total_owned = 0usize;
+        for (fname, slot_count, exp_owned) in scourge_pages {
+            let p = brain.join(fname);
+            assert!(p.exists(), "missing {:?}", p);
+            let img = image::open(&p).expect("open scourge droidex").to_rgba8();
+            let (w, h) = img.dimensions();
+            let hdr = slice_header_band(img.as_raw(), w as usize, h as usize).expect("header");
+            let cells = scan_droidex_grid(&hdr, true);
+            assert_eq!(cells.len(), 20);
+            let owned_cnt = cells.iter().take(slot_count).filter(|c| c.owned).count();
+            assert_eq!(owned_cnt, exp_owned, "{fname} scourge count mismatch");
+            scourge_total_owned += owned_cnt;
+            assert_eq!(
+                scan_droidex_active_tab(&hdr).as_deref(),
+                Some("SCOURGE"),
+                "{fname} active tab mismatch"
+            );
+        }
+        assert_eq!(scourge_total_owned, 55, "total scourge owned must equal exact 55/101!");
+    }
+
+    #[test]
+    fn parse_rank_number_handles_ocr_typos() {
+        assert_eq!(parse_rank_number("CREBIRTH RANK30 LETSGO"), Some(30));
+        assert_eq!(parse_rank_number("CREBIRTH RARNK31 HFFLANE LETSGOY"), Some(31));
+        assert_eq!(parse_rank_number("CREBIRTH RAK31 OIT8VLN LETSGOY"), Some(31));
+        assert_eq!(parse_rank_number("CREBIRTH RNK 26"), Some(26));
     }
 }

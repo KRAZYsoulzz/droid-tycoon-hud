@@ -262,10 +262,15 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
   );
 
   const droidexPct = useMemo(() => {
-    const total = ALL_DROIDS.length * UPGRADEABLE_VARIANTS.length;
-    if (total === 0) return 0;
+    let total = 0;
     let collected = 0;
-    for (const d of ALL_DROIDS) collected += (state.droidex[d.id] ?? []).length;
+    for (const d of ALL_DROIDS) {
+      const isIconic = d.rarity === 'ICONIC';
+      total += isIconic ? 1 : UPGRADEABLE_VARIANTS.length + 1;
+      const owned = state.droidex[d.id] ?? [];
+      collected += isIconic ? (owned.includes('BASE') ? 1 : 0) : owned.length;
+    }
+    if (total === 0) return 0;
     return Math.round((collected / total) * 100);
   }, [state.droidex]);
 

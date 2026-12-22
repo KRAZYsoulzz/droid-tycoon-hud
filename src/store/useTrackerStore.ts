@@ -185,7 +185,6 @@ function mergeDroidex(
   droidId: string,
   variant: VariantId
 ): Record<string, VariantId[]> {
-  if (variant === 'SCOURGE') return droidex;
   const existing = droidex[droidId] ?? [];
   if (existing.includes(variant)) return droidex;
   return {
@@ -373,15 +372,10 @@ export function useTrackerStore() {
           source,
         };
         const nextDroidex = mergeDroidex(s.droidex, droidId, variant);
-        const nextScourge =
-          variant === 'SCOURGE' && !s.scourgedex.includes(droidId)
-            ? [...s.scourgedex, droidId]
-            : s.scourgedex;
         return {
           ...s,
           inventory: [nextItem, ...s.inventory],
           droidex: nextDroidex,
-          scourgedex: nextScourge,
         };
       });
     },
@@ -399,10 +393,6 @@ export function useTrackerStore() {
       const now = Date.now();
       setState((s) => {
         const nextDroidex = mergeDroidex(s.droidex, droidId, variant);
-        const nextScourge =
-          variant === 'SCOURGE' && !s.scourgedex.includes(droidId)
-            ? [...s.scourgedex, droidId]
-            : s.scourgedex;
         const existingIdx = s.inventory.findIndex(
           (i) => i.droidId === droidId && i.variant === variant
         );
@@ -410,7 +400,7 @@ export function useTrackerStore() {
           const existing = s.inventory[existingIdx];
           const shouldBackfillKyber =
             variant === 'KYBER' && Boolean(kyberColor) && existing.kyberColor !== kyberColor;
-          if (!shouldBackfillKyber && nextDroidex === s.droidex && nextScourge === s.scourgedex) {
+          if (!shouldBackfillKyber && nextDroidex === s.droidex) {
             return s;
           }
           const nextInventory = shouldBackfillKyber
@@ -422,7 +412,6 @@ export function useTrackerStore() {
             ...s,
             inventory: nextInventory,
             droidex: nextDroidex,
-            scourgedex: nextScourge,
           };
         }
         const nextItem: OwnedDroid = {
@@ -439,7 +428,6 @@ export function useTrackerStore() {
           ...s,
           inventory: [nextItem, ...s.inventory],
           droidex: nextDroidex,
-          scourgedex: nextScourge,
         };
       });
     },
@@ -567,16 +555,6 @@ export function useTrackerStore() {
   );
 
   const toggleDroidexVariant = useCallback((droidId: string, variant: VariantId) => {
-    if (variant === 'SCOURGE') {
-      setState((s) => {
-        const has = s.scourgedex.includes(droidId);
-        return {
-          ...s,
-          scourgedex: has ? s.scourgedex.filter((id) => id !== droidId) : [...s.scourgedex, droidId],
-        };
-      });
-      return;
-    }
     setState((s) => {
       const cur = s.droidex[droidId] ?? [];
       const has = cur.includes(variant);
@@ -620,10 +598,6 @@ export function useTrackerStore() {
       options?: { additiveOnly?: boolean }
     ) => {
       if (entries.length === 0) return;
-      if (variant === 'SCOURGE') {
-        syncScourgedexPage(entries.map((e) => ({ droidId: e.droidId, submitted: e.owned })));
-        return;
-      }
       const additiveOnly = Boolean(options?.additiveOnly);
       setState((s) => {
         let nextDroidex = s.droidex;
@@ -648,7 +622,7 @@ export function useTrackerStore() {
         };
       });
     },
-    [syncScourgedexPage]
+    []
   );
 
   const updateAdvisorOptions = useCallback((patch: Partial<AdvisorOptions>) => {

@@ -509,7 +509,10 @@ export function parseTextFirstFrame(
     const slots = page ? DROIDEX_PAGE_SLOTS[page] : undefined;
     const entries: Array<{ droidId: string; owned: boolean; flawless?: boolean }> = [];
     if (slots && variant && meta.droidexCells) {
+      // Non-DEFAULT tabs only have 101 normal droids (Page 6 has only slot 0: KL-NK, no 14 Iconics).
+      const maxSlotCount = variant !== 'BASE' && page === 6 ? 1 : slots.length;
       for (const cell of meta.droidexCells) {
+        if (cell.index >= maxSlotCount) continue;
         const droidId = slots[cell.index];
         if (!droidId) continue;
         // Double safety net: if the right side displays "FUSION DROID / ???", force the highlighted tile to locked!

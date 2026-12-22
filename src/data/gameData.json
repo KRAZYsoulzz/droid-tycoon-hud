@@ -487,7 +487,7 @@
         "BESKAR": 253.908,
         "GALACTIC": 476.0775
       },
-      "hasScourge": false
+      "hasScourge": true
     },
     "R3": {
       "id": "R3",
@@ -6400,7 +6400,7 @@
       "sellUpgradeChips": {},
       "sellCredits": {},
       "craftingSeconds": {},
-      "hasScourge": false
+      "hasScourge": true
     },
     "QUAD SENTRY": {
       "id": "QUAD SENTRY",
@@ -6419,7 +6419,7 @@
       "sellUpgradeChips": {},
       "sellCredits": {},
       "craftingSeconds": {},
-      "hasScourge": false
+      "hasScourge": true
     },
     "LFT-3R": {
       "id": "LFT-3R",
@@ -6438,7 +6438,7 @@
       "sellUpgradeChips": {},
       "sellCredits": {},
       "craftingSeconds": {},
-      "hasScourge": false
+      "hasScourge": true
     },
     "STRD-3": {
       "id": "STRD-3",
@@ -6457,7 +6457,7 @@
       "sellUpgradeChips": {},
       "sellCredits": {},
       "craftingSeconds": {},
-      "hasScourge": false
+      "hasScourge": true
     },
     "BI-BIT": {
       "id": "BI-BIT",
@@ -6476,7 +6476,7 @@
       "sellUpgradeChips": {},
       "sellCredits": {},
       "craftingSeconds": {},
-      "hasScourge": false
+      "hasScourge": true
     },
     "HV-EE": {
       "id": "HV-EE",
@@ -6495,7 +6495,7 @@
       "sellUpgradeChips": {},
       "sellCredits": {},
       "craftingSeconds": {},
-      "hasScourge": false
+      "hasScourge": true
     },
     "TOR-Q": {
       "id": "TOR-Q",
@@ -6514,7 +6514,7 @@
       "sellUpgradeChips": {},
       "sellCredits": {},
       "craftingSeconds": {},
-      "hasScourge": false
+      "hasScourge": true
     },
     "MO-TRO": {
       "id": "MO-TRO",
@@ -6533,7 +6533,7 @@
       "sellUpgradeChips": {},
       "sellCredits": {},
       "craftingSeconds": {},
-      "hasScourge": false
+      "hasScourge": true
     },
     "SKM-MR": {
       "id": "SKM-MR",
@@ -6552,7 +6552,7 @@
       "sellUpgradeChips": {},
       "sellCredits": {},
       "craftingSeconds": {},
-      "hasScourge": false
+      "hasScourge": true
     },
     "AX-L": {
       "id": "AX-L",
@@ -6571,7 +6571,7 @@
       "sellUpgradeChips": {},
       "sellCredits": {},
       "craftingSeconds": {},
-      "hasScourge": false
+      "hasScourge": true
     },
     "KL-NK": {
       "id": "KL-NK",
@@ -6590,7 +6590,7 @@
       "sellUpgradeChips": {},
       "sellCredits": {},
       "craftingSeconds": {},
-      "hasScourge": false
+      "hasScourge": true
     },
     "B2EMO": {
       "id": "B2EMO",
