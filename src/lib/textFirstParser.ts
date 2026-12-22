@@ -226,6 +226,7 @@ export function parseTextFirstFrame(
     scourgedexCells?: ScourgedexCellScan[];
     droidexCells?: DroidexCellScan[];
     droidexActiveTab?: string;
+    droidexKyberFilter?: string;
     selectDroidSlots?: SelectDroidSlotScan[];
   } = {}
 ): TextFirstBuildResult {
@@ -521,6 +522,17 @@ export function parseTextFirstFrame(
       }
     }
 
+    const rawKf = meta.droidexKyberFilter?.toUpperCase();
+    const kyberFilter: 'UNACTIVATED' | 'GREEN' | 'BLUE' | 'PURPLE' | 'YELLOW' | null =
+      variant === 'KYBER' &&
+      (rawKf === 'UNACTIVATED' ||
+        rawKf === 'GREEN' ||
+        rawKf === 'BLUE' ||
+        rawKf === 'PURPLE' ||
+        rawKf === 'YELLOW')
+        ? rawKf
+        : null;
+
     const scan: OcrScanOutput = {
       ok: true,
       elapsedMs: meta.elapsedMs ?? 0,
@@ -530,6 +542,7 @@ export function parseTextFirstFrame(
       rois: {},
       droidex: {
         variant,
+        kyberFilter,
         page,
         totalPages,
         collectedCount,

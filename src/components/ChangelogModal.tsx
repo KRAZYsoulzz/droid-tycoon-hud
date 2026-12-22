@@ -2,7 +2,7 @@ import React, { useEffect } from 'react';
 import { Check, Gem, HandHelping, ScanSearch, ShieldCheck, Sparkles, X } from 'lucide-react';
 import { BrandMark } from './Badges';
 
-export const CURRENT_CHANGELOG_VERSION = '2.0.17';
+export const CURRENT_CHANGELOG_VERSION = '2.0.18';
 export const CHANGELOG_SEEN_KEY = 'droid_hud_changelog_seen_version';
 
 interface ChangelogModalProps {
@@ -17,6 +17,20 @@ interface ChangelogEntry {
 }
 
 const CHANGELOG_ITEMS: ChangelogEntry[] = [
+  {
+    title: 'Kyber Color Filter Guard in Droidex',
+    detail:
+      'Detects all 5 Kyber color dots (Unactivated/White, Green, Blue, Purple, Yellow). All Kyber color tabs now sync additively so traded colors never get erased, and tightened center sampling eliminates Flawless-sparkle false positives.',
+    icon: Gem,
+    accent: 'text-cyan-300 bg-cyan-500/15 border-cyan-400/35',
+  },
+  {
+    title: 'Visible Rainbow Checkmarks in Droidex',
+    detail:
+      'Fixed invisible Rainbow checkmarks caused by transparent gradient text fill on SVG icons.',
+    icon: Sparkles,
+    accent: 'text-pink-300 bg-pink-500/15 border-pink-400/35',
+  },
   {
     title: 'Instant 115-Slot Droidex Auto-Scanner',
     detail:

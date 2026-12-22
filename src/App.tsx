@@ -1379,14 +1379,21 @@ export function App() {
         lastCardKeyRef.current = null;
         const dx = parsed.modal;
         if (dx.variant && dx.entries.length >= 5 && !state.visitingMode) {
-          syncDroidexPage(dx.variant, dx.entries);
+          // On KYBER, NONE of the 5 color dots is "All" (White = Unactivated, plus Green/Blue/Purple/Yellow),
+          // and traded activated colors can be owned without Unactivated — so always sync Kyber additively!
+          const additiveOnly = dx.variant === 'KYBER';
+          syncDroidexPage(dx.variant, dx.entries, { additiveOnly });
           const ownedOnPage = dx.entries.filter((e) => e.owned).length;
-          const dxKey = `${dx.variant}:${dx.page ?? '?'}/${dx.totalPages ?? '?'}:${dx.collectedCount ?? '?'}:${ownedOnPage}/${dx.entries.length}`;
+          const colorTag =
+            dx.variant === 'KYBER' && dx.kyberFilter
+              ? ` (${dx.kyberFilter[0]}${dx.kyberFilter.slice(1).toLowerCase()})`
+              : '';
+          const dxKey = `${dx.variant}:${dx.kyberFilter ?? ''}:${dx.page ?? '?'}/${dx.totalPages ?? '?'}:${dx.collectedCount ?? '?'}:${ownedOnPage}/${dx.entries.length}`;
           if (dxKey !== lastDroidexLogKeyRef.current || isManual) {
             lastDroidexLogKeyRef.current = dxKey;
             pushDetection({
               type: 'hud',
-              summary: `Droidex ${VARIANT_STYLES[dx.variant]?.label ?? dx.variant}${dx.page && dx.totalPages ? ` ${dx.page}/${dx.totalPages}` : ''} synced (${ownedOnPage}/${dx.entries.length} owned${typeof dx.collectedCount === 'number' && typeof dx.totalCount === 'number' ? ` · ${dx.collectedCount}/${dx.totalCount} total` : ''})`,
+              summary: `Droidex ${VARIANT_STYLES[dx.variant]?.label ?? dx.variant}${colorTag}${dx.page && dx.totalPages ? ` ${dx.page}/${dx.totalPages}` : ''} synced (${ownedOnPage}/${dx.entries.length} owned${additiveOnly ? ' · add-only' : ''}${typeof dx.collectedCount === 'number' && typeof dx.totalCount === 'number' ? ` · ${dx.collectedCount}/${dx.totalCount} total` : ''})`,
             });
           }
         }

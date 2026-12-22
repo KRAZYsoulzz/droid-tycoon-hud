@@ -68,6 +68,8 @@ pub struct NativeBoxesEvent {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub droidex_active_tab: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub droidex_kyber_filter: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub select_droid_slots: Option<Vec<SelectDroidSlotScan>>,
     pub elapsed_ms: u64,
     pub frame_hash: String,
@@ -419,16 +421,17 @@ pub fn scan_droidex_grid(hdr: &HeaderSlice) -> Vec<DroidexCellScan> {
         let x0 = COL_X0[c];
         let y0 = ROW_Y0[r];
 
-        // Sample inner portrait (skipping top-left sparkle, top-right unread dot, bottom rarity pill)
+        // Sample strict center portrait (skipping top-left Flawless sparkle, top-right unread dot,
+        // and bottom rarity pill) so locked silhouettes with white sparkles never false-positive!
         let mut luma_max: u8 = 0;
         let mut bright_px = 0u32;
         let mut total_px = 0u32;
         if let Some((port, pw, ph)) = slice_norm_from_header(
             hdr,
-            x0 + COL_W * 0.12,
-            y0 + ROW_H * 0.18,
-            x0 + COL_W * 0.88,
-            y0 + ROW_H * 0.72,
+            x0 + COL_W * 0.22,
+            y0 + ROW_H * 0.25,
+            x0 + COL_W * 0.78,
+            y0 + ROW_H * 0.75,
         ) {
             let mut y = 0usize;
             while y < ph {
@@ -561,6 +564,37 @@ pub fn scan_droidex_active_tab(hdr: &HeaderSlice) -> Option<String> {
     best.map(|(v, _)| v.to_string())
 }
 
+/// Detects which Kyber color filter dot is active on the Droidex KYBER tab via the yellow
+/// triangle pointer sitting strictly above the 5 COLOR dots:
+/// White=UNACTIVATED, Green, Blue, Purple, Yellow (none of the 5 dots is "ALL"!).
+pub fn scan_droidex_kyber_filter(hdr: &HeaderSlice) -> Option<String> {
+    const DOTS: [(&str, f64, f64); 5] = [
+        ("UNACTIVATED", 0.324, 0.346),
+        ("GREEN", 0.349, 0.371),
+        ("BLUE", 0.374, 0.396),
+        ("PURPLE", 0.399, 0.421),
+        ("YELLOW", 0.424, 0.446),
+    ];
+    let mut best: Option<(&str, u32)> = None;
+    for &(label, x0, x1) in &DOTS {
+        if let Some((strip, sw, sh)) = slice_norm_from_header(hdr, x0, 0.155, x1, 0.175) {
+            let mut yellow = 0u32;
+            for y in 0..sh {
+                for x in 0..sw {
+                    let o = (y * sw + x) * 4;
+                    if strip[o] > 200 && strip[o + 1] > 180 && strip[o + 2] < 90 {
+                        yellow += 1;
+                    }
+                }
+            }
+            if yellow >= 20 && best.map(|(_, b)| yellow > b).unwrap_or(true) {
+                best = Some((label, yellow));
+            }
+        }
+    }
+    best.map(|(l, _)| l.to_string())
+}
+
 /// Scans all 10 slots of the 5x2 SELECT DROID modal grid (used by Syndicate & Scourgedex turn-ins)
 /// via a single vertical strip OCR pass and returns each card's OCR lines + clickable screen rect.
 pub fn scan_select_droid_grid(hdr: &HeaderSlice) -> Vec<SelectDroidSlotScan> {
@@ -648,6 +682,7 @@ struct CenterOcrOutput {
     scourgedex_cells: Option<Vec<ScourgedexCellScan>>,
     droidex_cells: Option<Vec<DroidexCellScan>>,
     droidex_active_tab: Option<String>,
+    droidex_kyber_filter: Option<String>,
     select_droid_slots: Option<Vec<SelectDroidSlotScan>>,
 }
 
@@ -720,10 +755,17 @@ fn extract_center_boxes(
     } else {
         None
     };
-    let (droidex_cells, droidex_active_tab) = if looks_like_droidex {
-        (header.map(scan_droidex_grid), header.and_then(scan_droidex_active_tab))
+    let (droidex_cells, droidex_active_tab, droidex_kyber_filter) = if looks_like_droidex {
+        let cells = header.map(scan_droidex_grid);
+        let tab = header.and_then(scan_droidex_active_tab);
+        let kfilter = if tab.as_deref() == Some("KYBER") || upper_joined.contains("KYBER") {
+            header.and_then(scan_droidex_kyber_filter)
+        } else {
+            None
+        };
+        (cells, tab, kfilter)
     } else {
-        (None, None)
+        (None, None, None)
     };
     let select_droid_slots = if looks_like_select_droid {
         header.map(scan_select_droid_grid)
@@ -870,6 +912,7 @@ fn extract_center_boxes(
         scourgedex_cells,
         droidex_cells,
         droidex_active_tab,
+        droidex_kyber_filter,
         select_droid_slots,
     })
 }
@@ -1044,6 +1087,7 @@ fn run_center_ocr(
             scourgedex_cells: out.scourgedex_cells,
             droidex_cells: out.droidex_cells,
             droidex_active_tab: out.droidex_active_tab,
+            droidex_kyber_filter: out.droidex_kyber_filter,
             select_droid_slots: out.select_droid_slots,
             elapsed_ms: out.res.elapsed_ms,
             frame_hash: c_hash,
@@ -1128,6 +1172,7 @@ fn run_hud_ocr(
             scourgedex_cells: None,
             droidex_cells: None,
             droidex_active_tab: None,
+            droidex_kyber_filter: None,
             select_droid_slots: None,
             elapsed_ms: total_elapsed,
             frame_hash: h_hash,
@@ -1778,7 +1823,7 @@ pub fn inspect_vision_snapshot(monitor_index: i32) -> Value {
 
     let ocr_ms = t_ocr.elapsed().as_millis() as u64;
 
-    let (center_texts, center_img_w, center_img_h, scourgedex_cells, droidex_cells, droidex_active_tab, select_droid_slots) =
+    let (center_texts, center_img_w, center_img_h, scourgedex_cells, droidex_cells, droidex_active_tab, droidex_kyber_filter, select_droid_slots) =
         match center_res {
             Some(out) => (
                 out.res.texts,
@@ -1787,9 +1832,10 @@ pub fn inspect_vision_snapshot(monitor_index: i32) -> Value {
                 out.scourgedex_cells,
                 out.droidex_cells,
                 out.droidex_active_tab,
+                out.droidex_kyber_filter,
                 out.select_droid_slots,
             ),
-            None => (Vec::new(), cw, ch, None, None, None, None),
+            None => (Vec::new(), cw, ch, None, None, None, None, None),
         };
 
     json!({
@@ -1806,6 +1852,7 @@ pub fn inspect_vision_snapshot(monitor_index: i32) -> Value {
         "scourgedexCells": scourgedex_cells,
         "droidexCells": droidex_cells,
         "droidexActiveTab": droidex_active_tab,
+        "droidexKyberFilter": droidex_kyber_filter,
         "selectDroidSlots": select_droid_slots,
         "hudTexts": hud_pass1.texts,
         "hudW": hud_pass1.resized_image_width,
@@ -1926,6 +1973,69 @@ mod tests {
                 scan_droidex_active_tab(&hdr).as_deref(),
                 Some("BASE"),
                 "{fname} active tab mismatch"
+            );
+        }
+
+        // Verify KYBER color filter triangle + center-crop immunity to Flawless sparkles (60/60 exact!)
+        let kyber_cases: Vec<(&str, &str, &[bool])> = vec![
+            (
+                "media_1797977120600_8689a31a.jpg", // KYBER UNACTIVATED (white dot)
+                "UNACTIVATED",
+                &[
+                    true, true, true, false, true,
+                    true, true, true, false, true,
+                    true, true, true, false, true,
+                    true, true, true, true, true,
+                ],
+            ),
+            (
+                "media_1797977120595_39437b6e.jpg", // KYBER GREEN (locked tiles have white Flawless sparkles!)
+                "GREEN",
+                &[
+                    true, true, false, false, false,
+                    false, true, false, false, false,
+                    true, false, true, false, true,
+                    false, true, false, false, false,
+                ],
+            ),
+            (
+                "media_1797977120602_76237eb1.jpg", // KYBER PURPLE
+                "PURPLE",
+                &[
+                    true, false, false, false, false,
+                    false, true, false, false, false,
+                    false, false, false, false, false,
+                    false, false, false, true, true,
+                ],
+            ),
+        ];
+
+        for (fname, expected_color, expected) in kyber_cases {
+            let p = brain.join(fname);
+            assert!(p.exists(), "missing {:?}", p);
+            let img = image::open(&p).expect("open kyber droidex").to_rgba8();
+            let (w, h) = img.dimensions();
+            let hdr = slice_header_band(img.as_raw(), w as usize, h as usize).expect("header");
+            let cells = scan_droidex_grid(&hdr);
+            assert_eq!(cells.len(), 20);
+            for (i, &exp) in expected.iter().enumerate() {
+                assert_eq!(
+                    cells[i].owned, exp,
+                    "{fname} ({expected_color}) slot #{} mismatch: got {:?}, expected {}",
+                    i + 1,
+                    cells[i],
+                    exp
+                );
+            }
+            assert_eq!(
+                scan_droidex_active_tab(&hdr).as_deref(),
+                Some("KYBER"),
+                "{fname} active tab mismatch"
+            );
+            assert_eq!(
+                scan_droidex_kyber_filter(&hdr).as_deref(),
+                Some(expected_color),
+                "{fname} kyber color filter mismatch"
             );
         }
     }

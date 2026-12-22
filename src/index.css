@@ -266,6 +266,11 @@
   -webkit-text-fill-color: transparent;
 }
 
+.text-rainbow svg {
+  color: #f472b6;
+  -webkit-text-fill-color: initial;
+}
+
 /* Precision Custom Scrollbar */
 .hud-scroll::-webkit-scrollbar {
   width: 6px;

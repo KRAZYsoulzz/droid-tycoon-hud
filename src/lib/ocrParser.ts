@@ -115,6 +115,7 @@ export interface ParsedDroidexEntry {
 export interface ParsedDroidexModal {
   kind: 'droidex_modal';
   variant: VariantId | null;
+  kyberFilter?: 'UNACTIVATED' | 'GREEN' | 'BLUE' | 'PURPLE' | 'YELLOW' | null;
   page: number | null;
   totalPages: number | null;
   collectedCount: number | null;
@@ -1159,7 +1160,7 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
     };
     const ownedCount = scan.droidex.entries.filter((e) => e.owned).length;
     rawSummary.push(
-      `Droidex${scan.droidex.variant ? ` ${scan.droidex.variant}` : ''}${scan.droidex.page && scan.droidex.totalPages ? ` ${scan.droidex.page}/${scan.droidex.totalPages}` : ''}: ${ownedCount}/${scan.droidex.entries.length} owned`
+      `Droidex${scan.droidex.variant ? ` ${scan.droidex.variant}` : ''}${scan.droidex.kyberFilter ? ` (${scan.droidex.kyberFilter})` : ''}${scan.droidex.page && scan.droidex.totalPages ? ` ${scan.droidex.page}/${scan.droidex.totalPages}` : ''}: ${ownedCount}/${scan.droidex.entries.length} owned`
     );
   } else if (scan.selectDroid) {
     modal = {

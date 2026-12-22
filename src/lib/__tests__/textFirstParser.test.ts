@@ -885,5 +885,21 @@ describe('Text-First PaddleOCR ONNX Parser & PS5 Controller Triggers', () => {
       expect(p6Built.parsed.modal.entries.find((e) => e.droidId === 'B1 MERCENARY')?.owned).toBe(false);
       expect(p6Built.parsed.modal.entries.find((e) => e.droidId === 'SCOURGE PRIME')?.owned).toBe(true);
     }
+
+    const kyberBuilt = parseTextFirstFrame(
+      [
+        box(12, 16, 210, 48, 'DROIDEX'),
+        box(112, 62, 225, 82, 'KYBER 40/101'),
+        box(205, 285, 240, 305, '1/6'),
+      ],
+      640,
+      360,
+      { droidexCells: p6Cells, droidexActiveTab: 'KYBER', droidexKyberFilter: 'GREEN' }
+    );
+    expect(kyberBuilt.parsed.modal?.kind).toBe('droidex_modal');
+    if (kyberBuilt.parsed.modal?.kind === 'droidex_modal') {
+      expect(kyberBuilt.parsed.modal.variant).toBe('KYBER');
+      expect(kyberBuilt.parsed.modal.kyberFilter).toBe('GREEN');
+    }
   });
 });

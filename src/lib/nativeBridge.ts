@@ -32,6 +32,7 @@ interface NativeBoxesEvent {
   scourgedexCells?: ScourgedexCellScan[];
   droidexCells?: DroidexCellScan[];
   droidexActiveTab?: string;
+  droidexKyberFilter?: string;
   selectDroidSlots?: SelectDroidSlotScan[];
   elapsedMs: number;
   frameHash: string;
@@ -60,6 +61,7 @@ interface NativeVisionInspectPayload {
   scourgedexCells?: ScourgedexCellScan[];
   droidexCells?: DroidexCellScan[];
   droidexActiveTab?: string;
+  droidexKyberFilter?: string;
   selectDroidSlots?: SelectDroidSlotScan[];
   hudTexts?: OcrTextBox[];
   hudW?: number;
@@ -280,6 +282,7 @@ export function installTauriBridgeIfPresent(): void {
         scourgedexCells: raw.scourgedexCells,
         droidexCells: raw.droidexCells,
         droidexActiveTab: raw.droidexActiveTab,
+        droidexKyberFilter: raw.droidexKyberFilter,
         selectDroidSlots: raw.selectDroidSlots,
       });
       const hud = combineHudPasses(
@@ -349,6 +352,7 @@ export function installTauriBridgeIfPresent(): void {
         scourgedexCells: raw.scourgedexCells,
         droidexCells: raw.droidexCells,
         droidexActiveTab: raw.droidexActiveTab,
+        droidexKyberFilter: raw.droidexKyberFilter,
         selectDroidSlots: raw.selectDroidSlots,
       });
       const hud = combineHudPasses(
@@ -571,6 +575,7 @@ export function installTauriBridgeIfPresent(): void {
             scourgedexCells: msg.scourgedexCells,
             droidexCells: msg.droidexCells,
             droidexActiveTab: msg.droidexActiveTab,
+            droidexKyberFilter: msg.droidexKyberFilter,
             selectDroidSlots: msg.selectDroidSlots,
           });
           const rawKind = parsed.screenKind || 'hud';

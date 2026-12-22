@@ -614,12 +614,17 @@ export function useTrackerStore() {
   );
 
   const syncDroidexPage = useCallback(
-    (variant: VariantId, entries: Array<{ droidId: string; owned: boolean }>) => {
+    (
+      variant: VariantId,
+      entries: Array<{ droidId: string; owned: boolean }>,
+      options?: { additiveOnly?: boolean }
+    ) => {
       if (entries.length === 0) return;
       if (variant === 'SCOURGE') {
         syncScourgedexPage(entries.map((e) => ({ droidId: e.droidId, submitted: e.owned })));
         return;
       }
+      const additiveOnly = Boolean(options?.additiveOnly);
       setState((s) => {
         let nextDroidex = s.droidex;
         let changed = false;
@@ -630,7 +635,7 @@ export function useTrackerStore() {
             if (nextDroidex === s.droidex) nextDroidex = { ...s.droidex };
             nextDroidex[entry.droidId] = [...cur, variant];
             changed = true;
-          } else if (!entry.owned && has) {
+          } else if (!entry.owned && has && !additiveOnly) {
             if (nextDroidex === s.droidex) nextDroidex = { ...s.droidex };
             nextDroidex[entry.droidId] = cur.filter((v) => v !== variant);
             changed = true;
