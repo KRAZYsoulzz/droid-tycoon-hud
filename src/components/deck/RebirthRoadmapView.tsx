@@ -2,12 +2,11 @@
 import { Check, Compass, Search } from 'lucide-react';
 import {
   GAME_DATA,
-  VARIANT_RANK,
-  VARIANT_STYLES,
   formatChipCost,
-  getUpgradeChipsNeeded,
+  getVariantLabel,
+  getVariantTextClass,
 } from '../../data';
-import { getFusionCoveredBaseIds } from '../../lib/sellAdvisor';
+import { findBestMatchForReq } from '../../lib/sellAdvisor';
 import type { TrackerState } from '../../store/useTrackerStore';
 import type { CycleId, SuperRebirthGoal, UpcomingNeed, VariantId } from '../../types/game';
 import { VariantBadge } from '../Badges';
@@ -17,7 +16,7 @@ interface RebirthRoadmapViewProps {
   remainingNeeds: UpcomingNeed[];
   onChangeCycle: (cycleId: CycleId) => void;
   onChangeRebirth: (rb: number) => void;
-  onFulfillRebirthReq: (droidId: string, requiredTier: VariantId) => void;
+  onFulfillRebirthReq: (droidId: string, requiredTier: VariantId, requiredColour?: string | null) => void;
   onUpdateSuperRebirth: (patch: Partial<SuperRebirthGoal>) => void;
   onPerformSuperRebirth: (nextCycleId?: CycleId) => void;
   onOpenCycleFinder: () => void;
@@ -45,14 +44,7 @@ export const RebirthRoadmapView: React.FC<RebirthRoadmapViewProps> = ({
   const cycleReadyStepsCount = useMemo(() => {
     return currentCycle.steps.filter((s) => {
       if (s.to <= state.currentRebirth) return false;
-      return s.reqs.every((req) => {
-        const reqRank = VARIANT_RANK[req.tier] ?? 1;
-        return state.inventory.some((i) => {
-          if (i.droidId === req.droid && (VARIANT_RANK[i.variant] ?? 1) >= reqRank) return true;
-          const covers = getFusionCoveredBaseIds(i.droidId);
-          return covers.includes(req.droid) && (VARIANT_RANK[i.variant] ?? 1) >= reqRank;
-        });
-      });
+      return s.reqs.every((req) => Boolean(findBestMatchForReq(state.inventory, req.droid, req.tier, req.colour).metBy));
     }).length;
   }, [currentCycle.steps, state.currentRebirth, state.inventory]);
 
@@ -61,20 +53,20 @@ export const RebirthRoadmapView: React.FC<RebirthRoadmapViewProps> = ({
     return currentCycle.steps.filter((s) => {
       if (onlyRemainingRb && s.to <= state.currentRebirth) return false;
       if (onlyMissingRb) {
-        const allMet = s.reqs.every((req) => {
-          const reqRank = VARIANT_RANK[req.tier] ?? 1;
-          return state.inventory.some((i) => {
-            if (i.droidId === req.droid && (VARIANT_RANK[i.variant] ?? 1) >= reqRank) return true;
-            const covers = getFusionCoveredBaseIds(i.droidId);
-            return covers.includes(req.droid) && (VARIANT_RANK[i.variant] ?? 1) >= reqRank;
-          });
-        });
+        const allMet = s.reqs.every((req) =>
+          Boolean(findBestMatchForReq(state.inventory, req.droid, req.tier, req.colour).metBy)
+        );
         if (allMet) return false;
       }
       if (!q) return true;
       return (
         String(s.to).includes(q) ||
-        s.reqs.some((r) => r.droid.includes(q) || r.tier.includes(q)) ||
+        s.reqs.some(
+          (r) =>
+            r.droid.includes(q) ||
+            r.tier.includes(q) ||
+            Boolean(r.colour && r.colour.includes(q))
+        ) ||
         Boolean(s.unlocks && s.unlocks.toUpperCase().includes(q))
       );
     });
@@ -180,14 +172,9 @@ export const RebirthRoadmapView: React.FC<RebirthRoadmapViewProps> = ({
           {visibleSteps.map((step) => {
             const isNext = step.to === state.currentRebirth + 1;
             const isDone = step.to <= state.currentRebirth;
-            const metCount = step.reqs.filter((req) => {
-              const reqRank = VARIANT_RANK[req.tier] ?? 1;
-              return state.inventory.some((i) => {
-                if (i.droidId === req.droid && (VARIANT_RANK[i.variant] ?? 1) >= reqRank) return true;
-                const covers = getFusionCoveredBaseIds(i.droidId);
-                return covers.includes(req.droid) && (VARIANT_RANK[i.variant] ?? 1) >= reqRank;
-              });
-            }).length;
+            const metCount = step.reqs.filter((req) =>
+              Boolean(findBestMatchForReq(state.inventory, req.droid, req.tier, req.colour).metBy)
+            ).length;
 
             return (
               <div
@@ -215,24 +202,14 @@ export const RebirthRoadmapView: React.FC<RebirthRoadmapViewProps> = ({
 
                 <div className="col-span-12 sm:col-span-8 grid grid-cols-1 sm:grid-cols-3 gap-2 min-w-0">
                   {step.reqs.map((req) => {
-                    const reqRank = VARIANT_RANK[req.tier] ?? 1;
-                    const owned = state.inventory
-                      .filter((i) => i.droidId === req.droid)
-                      .sort((a, b) => VARIANT_RANK[b.variant] - VARIANT_RANK[a.variant])[0];
-                    const shortcutOwned = state.inventory.find(
-                      (i) =>
-                        getFusionCoveredBaseIds(i.droidId).includes(req.droid) &&
-                        VARIANT_RANK[i.variant] >= reqRank
-                    );
-                    const met =
-                      Boolean(shortcutOwned) ||
-                      Boolean(owned && VARIANT_RANK[owned.variant] >= reqRank);
+                    const match = findBestMatchForReq(state.inventory, req.droid, req.tier, req.colour);
+                    const met = Boolean(match.metBy);
+                    const owned = match.upgradeCandidate;
                     const needsUpgrade = Boolean(owned && !met);
-                    const upgradeChips =
-                      needsUpgrade && owned
-                        ? getUpgradeChipsNeeded(req.droid, owned.variant, req.tier)
-                        : null;
-                    const vStyle = VARIANT_STYLES[req.tier];
+                    const upgradeChips = needsUpgrade ? match.upgradeChipsNeeded ?? null : null;
+                    const needLabel = getVariantLabel(req.tier, req.colour);
+                    const needTextClass = getVariantTextClass(req.tier, req.colour);
+                    const targetDroidId = needsUpgrade && owned ? owned.droidId : req.droid;
 
                     return (
                       <button
@@ -242,14 +219,14 @@ export const RebirthRoadmapView: React.FC<RebirthRoadmapViewProps> = ({
                           met
                             ? 'Click to unmark owned'
                             : needsUpgrade && owned
-                            ? `Have ${VARIANT_STYLES[owned.variant].label} → Upgrade to ${vStyle.label}${
+                            ? `${match.shortcutBy ? `Via ${match.shortcutBy} · ` : ''}Have ${getVariantLabel(owned.variant, owned.kyberColor)} → Upgrade to ${needLabel}${
                                 typeof upgradeChips === 'number'
                                   ? ` (${upgradeChips.toLocaleString()} chips)`
                                   : ''
                               }`
                             : 'Click to mark owned'
                         }
-                        onClick={() => onFulfillRebirthReq(req.droid, req.tier)}
+                        onClick={() => onFulfillRebirthReq(targetDroidId, req.tier, req.colour)}
                         className={`relative min-w-0 overflow-hidden rounded-xl text-left cursor-pointer transition-all px-2.5 py-2 ${
                           met
                             ? 'glass-tile-emerald hover:brightness-110'
@@ -274,12 +251,12 @@ export const RebirthRoadmapView: React.FC<RebirthRoadmapViewProps> = ({
                             {needsUpgrade && owned && (
                               <div className="flex flex-wrap items-center gap-x-1 text-[10px] font-semibold">
                                 <span className="text-slate-300 font-normal">Have</span>
-                                <span className={VARIANT_STYLES[owned.variant].text}>
-                                  {VARIANT_STYLES[owned.variant].label}
+                                <span className={getVariantTextClass(owned.variant, owned.kyberColor)}>
+                                  {getVariantLabel(owned.variant, owned.kyberColor)}
                                 </span>
                                 <span className="text-sky-200/70" aria-hidden="true">→</span>
                                 <span className="text-slate-300 font-normal">Need</span>
-                                <span className={vStyle.text}>{vStyle.label}</span>
+                                <span className={needTextClass}>{needLabel}</span>
                                 {typeof upgradeChips === 'number' && (
                                   <>
                                     <span className="text-white/25" aria-hidden="true">·</span>
@@ -295,7 +272,7 @@ export const RebirthRoadmapView: React.FC<RebirthRoadmapViewProps> = ({
                             )}
                           </div>
                           <div className="flex items-center gap-1 shrink-0">
-                            <VariantBadge variant={req.tier} compact />
+                            <VariantBadge variant={req.tier} kyberColor={req.colour} compact />
                             {met && <Check className="h-3.5 w-3.5 text-emerald-300" />}
                           </div>
                         </div>

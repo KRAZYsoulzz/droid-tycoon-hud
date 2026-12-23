@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import { Check, Lock, Maximize2, Minus, Plus, Unlock, X } from 'lucide-react';
-import { VARIANT_STYLES, formatChipCost } from '../data';
+import { formatChipCost, getVariantLabel, getVariantTextClass } from '../data';
 import { getNextRebirthProgress, getUpcomingNeeds } from '../lib/sellAdvisor';
 import type { TrackerState } from '../store/useTrackerStore';
 import type { VariantId } from '../types/game';
@@ -12,7 +12,7 @@ interface TopBarHudProps {
   onToggleMode: () => void;
   onToggleClickThrough: () => void;
   onChangeRebirth: (rb: number) => void;
-  onFulfillRebirthReq: (droidId: string, requiredTier: VariantId) => void;
+  onFulfillRebirthReq: (droidId: string, requiredTier: VariantId, requiredColour?: string | null) => void;
   onMinimize: () => void;
   onClose: () => void;
 }
@@ -120,7 +120,8 @@ export const TopBarHud: React.FC<TopBarHudProps> = ({
       {nextRb.step && (
         <div className="app-no-drag flex shrink-0 items-stretch gap-1.5 pr-2 border-r border-white/[0.1]">
           {nextRb.slots.map((slot) => {
-            const vStyle = VARIANT_STYLES[slot.requiredTier];
+            const needLabel = getVariantLabel(slot.requiredTier, slot.requiredColour);
+            const needText = getVariantTextClass(slot.requiredTier, slot.requiredColour);
             const isReady = slot.status === 'MET';
             const isUpgrade = slot.status === 'UPGRADE_OWNED';
             const fulfillTargetId =
@@ -129,11 +130,13 @@ export const TopBarHud: React.FC<TopBarHudProps> = ({
               <button
                 key={slot.droid}
                 type="button"
-                onDoubleClick={() => onFulfillRebirthReq(fulfillTargetId, slot.requiredTier)}
+                onDoubleClick={() =>
+                  onFulfillRebirthReq(fulfillTargetId, slot.requiredTier, slot.requiredColour)
+                }
                 title={
                   isReady
                     ? `${slot.droid} Ready (double-click to unmark)`
-                    : `Double-click to mark ${fulfillTargetId} (${vStyle.label}) owned`
+                    : `Double-click to mark ${fulfillTargetId} (${needLabel}) owned`
                 }
                 className={`flex h-full items-center gap-2 rounded-xl border px-3 py-1 text-left transition-colors ${
                   isReady
@@ -148,7 +151,7 @@ export const TopBarHud: React.FC<TopBarHudProps> = ({
                     {slot.droid}
                   </div>
                   <div className="flex items-center gap-1 text-[10px] font-semibold whitespace-nowrap">
-                    <span className={vStyle.text}>{vStyle.label}</span>
+                    <span className={needText}>{needLabel}</span>
                     {isUpgrade && typeof slot.upgradeChipsNeeded === 'number' && (
                       <span className="font-mono-tabular text-sky-300">
                         · {formatChipCost(slot.upgradeChipsNeeded)}
@@ -181,7 +184,8 @@ export const TopBarHud: React.FC<TopBarHudProps> = ({
           </span>
         ) : (
           upcomingNeeds.map((need) => {
-            const vStyle = VARIANT_STYLES[need.nextRequiredVariant];
+            const needLabel = getVariantLabel(need.nextRequiredVariant, need.nextRequiredColour);
+            const needText = getVariantTextClass(need.nextRequiredVariant, need.nextRequiredColour);
             const targetId =
               need.status === 'NEEDS_UPGRADE' &&
               need.bestOwnedDroidId &&
@@ -192,8 +196,10 @@ export const TopBarHud: React.FC<TopBarHudProps> = ({
               <button
                 key={need.droidId}
                 type="button"
-                onDoubleClick={() => onFulfillRebirthReq(targetId, need.nextRequiredVariant)}
-                title={`Double-click to mark ${targetId} (${vStyle.label}) owned · RB ${need.firstNeededRb}`}
+                onDoubleClick={() =>
+                  onFulfillRebirthReq(targetId, need.nextRequiredVariant, need.nextRequiredColour)
+                }
+                title={`Double-click to mark ${targetId} (${needLabel}) owned · RB ${need.firstNeededRb}`}
                 className="flex h-full shrink-0 flex-col justify-center rounded-xl border border-white/[0.08] bg-white/[0.03] px-2.5 py-1 text-left leading-tight transition-colors hover:bg-white/[0.08]"
               >
                 <div className="flex items-center gap-1.5 text-[11px] whitespace-nowrap">
@@ -203,7 +209,7 @@ export const TopBarHud: React.FC<TopBarHudProps> = ({
                   </span>
                 </div>
                 <div className="flex items-center gap-1 text-[10px] font-semibold whitespace-nowrap">
-                  <span className={vStyle.text}>{vStyle.label}</span>
+                  <span className={needText}>{needLabel}</span>
                   {typeof need.upgradeChipsNeeded === 'number' && (
                     <span className="font-mono-tabular text-[9.5px] text-sky-300">
                       · {formatChipCost(need.upgradeChipsNeeded)}

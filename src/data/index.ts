@@ -143,6 +143,22 @@ export const VARIANT_STYLES: Record<
   },
 };
 
+export const KYBER_COLOR_RANK: Record<KyberColor, number> = {
+  GREEN: 1,
+  BLUE: 2,
+  PURPLE: 3,
+  YELLOW: 4,
+};
+
+export function normalizeKyberColor(raw?: string | null): KyberColor | null {
+  if (!raw) return null;
+  const upper = String(raw).trim().toUpperCase();
+  if (upper === 'GREEN' || upper === 'BLUE' || upper === 'PURPLE' || upper === 'YELLOW') {
+    return upper;
+  }
+  return null;
+}
+
 export const KYBER_COLOR_STYLES: Record<
   KyberColor,
   {
@@ -188,11 +204,20 @@ export const KYBER_COLOR_STYLES: Record<
   },
 };
 
-export function getVariantLabel(variant: VariantId, kyberColor?: KyberColor | null): string {
-  if (variant === 'KYBER' && kyberColor && KYBER_COLOR_STYLES[kyberColor]) {
-    return KYBER_COLOR_STYLES[kyberColor].label;
+export function getVariantLabel(variant: VariantId, kyberColor?: string | null): string {
+  const norm = normalizeKyberColor(kyberColor);
+  if (variant === 'KYBER' && norm && KYBER_COLOR_STYLES[norm]) {
+    return KYBER_COLOR_STYLES[norm].label;
   }
   return VARIANT_STYLES[variant]?.label ?? variant;
+}
+
+export function getVariantTextClass(variant: VariantId, kyberColor?: string | null): string {
+  const norm = normalizeKyberColor(kyberColor);
+  if (variant === 'KYBER' && norm && KYBER_COLOR_STYLES[norm]) {
+    return KYBER_COLOR_STYLES[norm].text;
+  }
+  return VARIANT_STYLES[variant]?.text ?? 'text-slate-300';
 }
 
 export const RARITY_STYLES: Record<RarityId, { label: string; text: string; dot: string; pill: string }> = {

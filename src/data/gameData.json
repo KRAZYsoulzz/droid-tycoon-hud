@@ -1,6 +1,6 @@
 {
   "version": "2026.12",
-  "generatedAt": "2026-12-13T19:27:42.076Z",
+  "generatedAt": "2026-12-23T04:38:54.508Z",
   "variants": [
     {
       "id": "BASE",
@@ -78,10 +78,25 @@
     "PROTOCOL"
   ],
   "fusionRecipes": {
+    "ION PROBE": [
+      "MOUSE",
+      "MOUSE",
+      "ID10"
+    ],
+    "QUAD SENTRY": [
+      "R5",
+      "R5",
+      "ID10"
+    ],
+    "LFT-3R": [
+      "IMPERIAL PROBE",
+      "IMPERIAL PROBE",
+      "GONK"
+    ],
     "WHL-EX": [
+      "ARG",
       "MOUSE",
-      "MOUSE",
-      "ARG"
+      "MOUSE"
     ],
     "ZRO-TEC": [
       "ID10",
@@ -90,8 +105,8 @@
     ],
     "BTL-R": [
       "B1 BATTLE",
-      "BDX EXPLORER",
-      "R9"
+      "R9",
+      "BDX EXPLORER"
     ],
     "N-UL": [
       "GUNRUNNER",
@@ -100,8 +115,8 @@
     ],
     "SCRP-R": [
       "GONK",
-      "GROUNDMECH",
-      "R6"
+      "R6",
+      "GROUNDMECH"
     ],
     "ARM-CORE": [
       "ARG",
@@ -113,10 +128,20 @@
       "R2",
       "B2 SUPER"
     ],
+    "STRD-3": [
+      "SENATE HOVERCAM",
+      "SENATE HOVERCAM",
+      "MPH"
+    ],
+    "BI-BIT": [
+      "R9",
+      "R9",
+      "EGL"
+    ],
     "RO-TOR": [
+      "BB9",
       "PIT",
-      "B1 BATTLE",
-      "BB9"
+      "B1 BATTLE"
     ],
     "FUS-3": [
       "B-U4D",
@@ -133,15 +158,25 @@
       "GUNRUNNER",
       "B2-RP"
     ],
+    "TOR-Q": [
+      "KT",
+      "KT",
+      "B2-RP"
+    ],
+    "HV-EE": [
+      "J09-4MN",
+      "BB9",
+      "BB9"
+    ],
     "RIV-3T": [
       "RIC",
       "IG",
       "KX"
     ],
-    "LUG-G": [
-      "ID10",
-      "R5",
-      "LOADLIFTER"
+    "X-ONK": [
+      "KX",
+      "KX",
+      "GONK"
     ],
     "LOW-MO": [
       "A-LT",
@@ -158,45 +193,10 @@
       "B1 HEAVY",
       "RIC-1200"
     ],
-    "X-ONK": [
-      "GONK",
-      "KX",
-      "KX"
-    ],
-    "ION PROBE": [
-      "MOUSE",
-      "MOUSE",
-      "ID10"
-    ],
-    "QUAD SENTRY": [
+    "LUG-G": [
+      "ID10",
       "R5",
-      "R5",
-      "ID10"
-    ],
-    "LFT-3R": [
-      "IMPERIAL PROBE",
-      "IMPERIAL PROBE",
-      "GONK"
-    ],
-    "STRD-3": [
-      "SENATE HOVERCAM",
-      "SENATE HOVERCAM",
-      "MPH"
-    ],
-    "BI-BIT": [
-      "R9",
-      "R9",
-      "EGL"
-    ],
-    "TOR-Q": [
-      "KT",
-      "KT",
-      "B2-RP"
-    ],
-    "HV-EE": [
-      "J09-4MN",
-      "BB9",
-      "BB9"
+      "LOADLIFTER"
     ],
     "AX-L": [
       "MPH",
@@ -4552,9 +4552,9 @@
       "type": "WORKER",
       "acquisition": "fusion",
       "fusionIngredients": [
+        "ARG",
         "MOUSE",
-        "MOUSE",
-        "ARG"
+        "MOUSE"
       ],
       "income": {
         "BASE": 72,
@@ -4702,8 +4702,8 @@
       "acquisition": "fusion",
       "fusionIngredients": [
         "B1 BATTLE",
-        "BDX EXPLORER",
-        "R9"
+        "R9",
+        "BDX EXPLORER"
       ],
       "income": {
         "BASE": 72,
@@ -4848,8 +4848,8 @@
       "acquisition": "fusion",
       "fusionIngredients": [
         "GONK",
-        "GROUNDMECH",
-        "R6"
+        "R6",
+        "GROUNDMECH"
       ],
       "income": {
         "BASE": 1080,
@@ -5066,9 +5066,9 @@
       "type": "WORKER",
       "acquisition": "fusion",
       "fusionIngredients": [
+        "BB9",
         "PIT",
-        "B1 BATTLE",
-        "BB9"
+        "B1 BATTLE"
       ],
       "income": {
         "BASE": 2250,
@@ -5723,9 +5723,9 @@
       "type": "BATTLE",
       "acquisition": "fusion",
       "fusionIngredients": [
-        "GONK",
         "KX",
-        "KX"
+        "KX",
+        "GONK"
       ],
       "income": {
         "BASE": 12000,
@@ -6629,9 +6629,15 @@
       "type": "BATTLE",
       "acquisition": "iconic",
       "fusionIngredients": null,
-      "income": {},
+      "income": {
+        "BASE": {
+          "pct": 15
+        }
+      },
       "cost": {},
-      "perk": {},
+      "perk": {
+        "BASE": "2x Cantina Quest"
+      },
       "sellUpgradeChips": {},
       "sellCredits": {},
       "craftingSeconds": {},
@@ -7121,7 +7127,7 @@
           "to": 20,
           "credits": "2.00T",
           "unlocks": "LOUNGE SLOT",
-          "nova": null,
+          "nova": 5,
           "reqs": [
             {
               "droid": "R7",
@@ -7145,7 +7151,7 @@
           "to": 21,
           "credits": "3.00T",
           "unlocks": "BATTLE SLOT",
-          "nova": null,
+          "nova": 10,
           "reqs": [
             {
               "droid": "BB",
@@ -7169,7 +7175,7 @@
           "to": 22,
           "credits": "4.50T",
           "unlocks": "PROTOCOL",
-          "nova": null,
+          "nova": 15,
           "reqs": [
             {
               "droid": "AMP WALKER",
@@ -7193,7 +7199,7 @@
           "to": 23,
           "credits": "6.00T",
           "unlocks": null,
-          "nova": null,
+          "nova": 20,
           "reqs": [
             {
               "droid": "OPTI-STRK",
@@ -7217,7 +7223,7 @@
           "to": 24,
           "credits": "9.00T",
           "unlocks": "+10% CRIT CHANCE",
-          "nova": null,
+          "nova": 25,
           "reqs": [
             {
               "droid": "BB9",
@@ -7241,7 +7247,7 @@
           "to": 25,
           "credits": "13.50T",
           "unlocks": "COMPANION SLOT",
-          "nova": null,
+          "nova": 40,
           "reqs": [
             {
               "droid": "B2-RP",
@@ -7265,7 +7271,7 @@
           "to": 26,
           "credits": "21.00T",
           "unlocks": "WORKER SLOT",
-          "nova": null,
+          "nova": 50,
           "reqs": [
             {
               "droid": "CYCLENS",
@@ -7289,7 +7295,7 @@
           "to": 27,
           "credits": "32.00T",
           "unlocks": null,
-          "nova": null,
+          "nova": 60,
           "reqs": [
             {
               "droid": "KX",
@@ -7313,7 +7319,7 @@
           "to": 28,
           "credits": "45.00T",
           "unlocks": "LOUNGE SLOT",
-          "nova": null,
+          "nova": 70,
           "reqs": [
             {
               "droid": "PROTO-ROLLER",
@@ -7337,7 +7343,7 @@
           "to": 29,
           "credits": "68.00T",
           "unlocks": null,
-          "nova": null,
+          "nova": 80,
           "reqs": [
             {
               "droid": "MONO-WLKR",
@@ -7361,7 +7367,7 @@
           "to": 30,
           "credits": "100T",
           "unlocks": "+10% CRIT AMOUNT",
-          "nova": null,
+          "nova": 120,
           "reqs": [
             {
               "droid": "B2-RP",
@@ -7385,7 +7391,7 @@
           "to": 31,
           "credits": "150T",
           "unlocks": null,
-          "nova": null,
+          "nova": 140,
           "reqs": [
             {
               "droid": "SEN-TRI",
@@ -7409,7 +7415,7 @@
           "to": 32,
           "credits": "230T",
           "unlocks": null,
-          "nova": null,
+          "nova": 160,
           "reqs": [
             {
               "droid": "ORB-WALKER",
@@ -7433,7 +7439,7 @@
           "to": 33,
           "credits": "345T",
           "unlocks": null,
-          "nova": null,
+          "nova": 180,
           "reqs": [
             {
               "droid": "B1 HEAVY",
@@ -7457,7 +7463,7 @@
           "to": 34,
           "credits": "520T",
           "unlocks": null,
-          "nova": null,
+          "nova": 200,
           "reqs": [
             {
               "droid": "GROUNDMECH",
@@ -7481,7 +7487,7 @@
           "to": 35,
           "credits": "778T",
           "unlocks": null,
-          "nova": null,
+          "nova": 300,
           "reqs": [
             {
               "droid": "BB9",
@@ -7505,7 +7511,7 @@
           "to": 36,
           "credits": "1.19Qa",
           "unlocks": null,
-          "nova": null,
+          "nova": 300,
           "reqs": [
             {
               "droid": "BDX EXPLORER",
@@ -7529,7 +7535,7 @@
           "to": 37,
           "credits": "2.50Qa",
           "unlocks": null,
-          "nova": null,
+          "nova": 300,
           "reqs": [
             {
               "droid": "B1 HEAVY",
@@ -7553,7 +7559,7 @@
           "to": 38,
           "credits": "4.50Qa",
           "unlocks": null,
-          "nova": null,
+          "nova": 300,
           "reqs": [
             {
               "droid": "R2",
@@ -7577,7 +7583,7 @@
           "to": 39,
           "credits": "8.00Qa",
           "unlocks": null,
-          "nova": null,
+          "nova": 300,
           "reqs": [
             {
               "droid": "R7",
@@ -7601,7 +7607,7 @@
           "to": 40,
           "credits": "15.00Qa",
           "unlocks": null,
-          "nova": null,
+          "nova": 300,
           "reqs": [
             {
               "droid": "SNOW MOUSE",
@@ -7640,7 +7646,7 @@
             {
               "droid": "TDA",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": null
             }
           ]
         },
@@ -7659,12 +7665,12 @@
             {
               "droid": "PLNK",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": null
             },
             {
               "droid": "LNG-SHOT",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": null
             }
           ]
         },
@@ -7683,12 +7689,12 @@
             {
               "droid": "GUNRUNNER",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": null
             },
             {
               "droid": "ECG",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "BLUE"
             }
           ]
         },
@@ -7702,17 +7708,17 @@
             {
               "droid": "FUS-3",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": null
             },
             {
               "droid": "EGL",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "BLUE"
             },
             {
               "droid": "LEP",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "BLUE"
             }
           ]
         },
@@ -7750,17 +7756,17 @@
             {
               "droid": "RO-TOR",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": null
             },
             {
               "droid": "PZ",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "BLUE"
             },
             {
               "droid": "MPH",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "PURPLE"
             }
           ]
         },
@@ -7774,17 +7780,17 @@
             {
               "droid": "BI-BIT",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "BLUE"
             },
             {
               "droid": "TRI-TEK",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "PURPLE"
             },
             {
               "droid": "STRIKE-ORB",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "PURPLE"
             }
           ]
         },
@@ -7798,17 +7804,17 @@
             {
               "droid": "STRD-3",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "BLUE"
             },
             {
               "droid": "UTIL-TEC",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "PURPLE"
             },
             {
               "droid": "SEN-TRI",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "YELLOW"
             }
           ]
         },
@@ -7817,22 +7823,22 @@
           "to": 49,
           "credits": "1.30Qi",
           "unlocks": null,
-          "nova": 400,
+          "nova": 450,
           "reqs": [
             {
               "droid": "OPT-AR",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "PURPLE"
             },
             {
               "droid": "B2 SUPER",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "PURPLE"
             },
             {
               "droid": "TRAK-R",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "YELLOW"
             }
           ]
         },
@@ -7841,22 +7847,22 @@
           "to": 50,
           "credits": "2.10Qi",
           "unlocks": "BASE PAINT",
-          "nova": 400,
+          "nova": 500,
           "reqs": [
             {
               "droid": "N-UL",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "PURPLE"
             },
             {
               "droid": "RIC-1200",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "YELLOW"
             },
             {
               "droid": "J09-4MN",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "YELLOW"
             }
           ]
         }
@@ -8329,7 +8335,7 @@
           "to": 20,
           "credits": "2.00T",
           "unlocks": "+10% CRIT AMOUNT",
-          "nova": null,
+          "nova": 5,
           "reqs": [
             {
               "droid": "MONO-WLKR",
@@ -8353,7 +8359,7 @@
           "to": 21,
           "credits": "3.00T",
           "unlocks": "WORKER SLOT",
-          "nova": null,
+          "nova": 10,
           "reqs": [
             {
               "droid": "LO",
@@ -8377,7 +8383,7 @@
           "to": 22,
           "credits": "4.50T",
           "unlocks": "LOUNGE SLOT",
-          "nova": null,
+          "nova": 15,
           "reqs": [
             {
               "droid": "SEN-TRI",
@@ -8401,7 +8407,7 @@
           "to": 23,
           "credits": "6.00T",
           "unlocks": null,
-          "nova": null,
+          "nova": 20,
           "reqs": [
             {
               "droid": "BB9",
@@ -8425,7 +8431,7 @@
           "to": 24,
           "credits": "9.00T",
           "unlocks": "+10% CRIT CHANCE",
-          "nova": null,
+          "nova": 25,
           "reqs": [
             {
               "droid": "OPTI-STRK",
@@ -8449,7 +8455,7 @@
           "to": 25,
           "credits": "13.50T",
           "unlocks": "COMPANION SLOT",
-          "nova": null,
+          "nova": 40,
           "reqs": [
             {
               "droid": "MONO-WLKR",
@@ -8473,7 +8479,7 @@
           "to": 26,
           "credits": "21.00T",
           "unlocks": "WORKER SLOT",
-          "nova": null,
+          "nova": 50,
           "reqs": [
             {
               "droid": "KX",
@@ -8497,7 +8503,7 @@
           "to": 27,
           "credits": "32.00T",
           "unlocks": null,
-          "nova": null,
+          "nova": 60,
           "reqs": [
             {
               "droid": "LEP",
@@ -8521,7 +8527,7 @@
           "to": 28,
           "credits": "45.00T",
           "unlocks": "LOUNGE SLOT",
-          "nova": null,
+          "nova": 70,
           "reqs": [
             {
               "droid": "MECHA-DROID",
@@ -8545,7 +8551,7 @@
           "to": 29,
           "credits": "68.00T",
           "unlocks": null,
-          "nova": null,
+          "nova": 80,
           "reqs": [
             {
               "droid": "CYCLO-GRAV",
@@ -8569,7 +8575,7 @@
           "to": 30,
           "credits": "100T",
           "unlocks": "+10% CRIT AMOUNT",
-          "nova": null,
+          "nova": 120,
           "reqs": [
             {
               "droid": "OPTI-STRK",
@@ -8593,7 +8599,7 @@
           "to": 31,
           "credits": "150T",
           "unlocks": null,
-          "nova": null,
+          "nova": 140,
           "reqs": [
             {
               "droid": "B2 SUPER",
@@ -8617,7 +8623,7 @@
           "to": 32,
           "credits": "230T",
           "unlocks": null,
-          "nova": null,
+          "nova": 160,
           "reqs": [
             {
               "droid": "GUNRUNNER",
@@ -8641,7 +8647,7 @@
           "to": 33,
           "credits": "345T",
           "unlocks": null,
-          "nova": null,
+          "nova": 180,
           "reqs": [
             {
               "droid": "R2",
@@ -8665,7 +8671,7 @@
           "to": 34,
           "credits": "520T",
           "unlocks": null,
-          "nova": null,
+          "nova": 200,
           "reqs": [
             {
               "droid": "R6",
@@ -8689,7 +8695,7 @@
           "to": 35,
           "credits": "778T",
           "unlocks": null,
-          "nova": null,
+          "nova": 300,
           "reqs": [
             {
               "droid": "R7",
@@ -8713,7 +8719,7 @@
           "to": 36,
           "credits": "1.19Qa",
           "unlocks": null,
-          "nova": null,
+          "nova": 300,
           "reqs": [
             {
               "droid": "B1 SECURITY",
@@ -8737,7 +8743,7 @@
           "to": 37,
           "credits": "2.50Qa",
           "unlocks": null,
-          "nova": null,
+          "nova": 300,
           "reqs": [
             {
               "droid": "LO",
@@ -8761,7 +8767,7 @@
           "to": 38,
           "credits": "4.50Qa",
           "unlocks": null,
-          "nova": null,
+          "nova": 300,
           "reqs": [
             {
               "droid": "B2 SUPER",
@@ -8785,7 +8791,7 @@
           "to": 39,
           "credits": "8.00Qa",
           "unlocks": null,
-          "nova": null,
+          "nova": 300,
           "reqs": [
             {
               "droid": "MECHA-DROID",
@@ -8809,7 +8815,7 @@
           "to": 40,
           "credits": "15.00Qa",
           "unlocks": null,
-          "nova": null,
+          "nova": 300,
           "reqs": [
             {
               "droid": "RIC",
@@ -8848,7 +8854,7 @@
             {
               "droid": "LOM",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": null
             }
           ]
         },
@@ -8867,12 +8873,12 @@
             {
               "droid": "J09-4MN",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": null
             },
             {
               "droid": "EGL",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": null
             }
           ]
         },
@@ -8891,12 +8897,12 @@
             {
               "droid": "BB",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": null
             },
             {
               "droid": "LNG-SHOT",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "BLUE"
             }
           ]
         },
@@ -8910,17 +8916,17 @@
             {
               "droid": "BI-BIT",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": null
             },
             {
               "droid": "SEN-TRI",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "BLUE"
             },
             {
               "droid": "KT",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "BLUE"
             }
           ]
         },
@@ -8939,12 +8945,12 @@
             {
               "droid": "PLNK",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "BLUE"
             },
             {
               "droid": "CYCLENS",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "PURPLE"
             }
           ]
         },
@@ -8958,17 +8964,17 @@
             {
               "droid": "KL-NK",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": null
             },
             {
               "droid": "HAUL-R",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "BLUE"
             },
             {
               "droid": "ECG",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "PURPLE"
             }
           ]
         },
@@ -8982,17 +8988,17 @@
             {
               "droid": "N-UL",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "BLUE"
             },
             {
               "droid": "MO-TRAK",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "PURPLE"
             },
             {
               "droid": "RIC-1200",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "PURPLE"
             }
           ]
         },
@@ -9006,17 +9012,17 @@
             {
               "droid": "AX-L",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "BLUE"
             },
             {
               "droid": "GROUNDMECH",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "PURPLE"
             },
             {
               "droid": "IG",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "YELLOW"
             }
           ]
         },
@@ -9025,22 +9031,22 @@
           "to": 49,
           "credits": "1.30Qi",
           "unlocks": null,
-          "nova": 400,
+          "nova": 450,
           "reqs": [
             {
               "droid": "STRD-3",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "PURPLE"
             },
             {
               "droid": "OPTI-POD",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "PURPLE"
             },
             {
               "droid": "B1 HEAVY",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "YELLOW"
             }
           ]
         },
@@ -9049,22 +9055,22 @@
           "to": 50,
           "credits": "2.10Qi",
           "unlocks": "BASE PAINT",
-          "nova": 400,
+          "nova": 500,
           "reqs": [
             {
               "droid": "RO-TOR",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "PURPLE"
             },
             {
               "droid": "UTIL-TEC",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "YELLOW"
             },
             {
               "droid": "MPH",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "YELLOW"
             }
           ]
         }
@@ -9537,7 +9543,7 @@
           "to": 20,
           "credits": "2.00T",
           "unlocks": "+10% CRIT AMOUNT",
-          "nova": null,
+          "nova": 5,
           "reqs": [
             {
               "droid": "MONO-WLKR",
@@ -9561,7 +9567,7 @@
           "to": 21,
           "credits": "3.00T",
           "unlocks": "WORKER SLOT",
-          "nova": null,
+          "nova": 10,
           "reqs": [
             {
               "droid": "B2 SUPER",
@@ -9585,7 +9591,7 @@
           "to": 22,
           "credits": "4.50T",
           "unlocks": "LOUNGE SLOT",
-          "nova": null,
+          "nova": 15,
           "reqs": [
             {
               "droid": "GUNRUNNER",
@@ -9609,7 +9615,7 @@
           "to": 23,
           "credits": "6.00T",
           "unlocks": null,
-          "nova": null,
+          "nova": 20,
           "reqs": [
             {
               "droid": "MONO-WLKR",
@@ -9633,7 +9639,7 @@
           "to": 24,
           "credits": "9.00T",
           "unlocks": "+10% CRIT CHANCE",
-          "nova": null,
+          "nova": 25,
           "reqs": [
             {
               "droid": "BB9",
@@ -9657,7 +9663,7 @@
           "to": 25,
           "credits": "13.50T",
           "unlocks": "COMPANION SLOT",
-          "nova": null,
+          "nova": 40,
           "reqs": [
             {
               "droid": "PROTO-ROLLER",
@@ -9681,7 +9687,7 @@
           "to": 26,
           "credits": "21.00T",
           "unlocks": "WORKER SLOT",
-          "nova": null,
+          "nova": 50,
           "reqs": [
             {
               "droid": "LEP",
@@ -9705,7 +9711,7 @@
           "to": 27,
           "credits": "32.00T",
           "unlocks": null,
-          "nova": null,
+          "nova": 60,
           "reqs": [
             {
               "droid": "RIC-1200",
@@ -9729,7 +9735,7 @@
           "to": 28,
           "credits": "45.00T",
           "unlocks": "LOUNGE SLOT",
-          "nova": null,
+          "nova": 70,
           "reqs": [
             {
               "droid": "BB9",
@@ -9753,7 +9759,7 @@
           "to": 29,
           "credits": "68.00T",
           "unlocks": null,
-          "nova": null,
+          "nova": 80,
           "reqs": [
             {
               "droid": "MECHA-DROID",
@@ -9777,7 +9783,7 @@
           "to": 30,
           "credits": "100T",
           "unlocks": "+10% CRIT AMOUNT",
-          "nova": null,
+          "nova": 120,
           "reqs": [
             {
               "droid": "R7",
@@ -9801,7 +9807,7 @@
           "to": 31,
           "credits": "150T",
           "unlocks": null,
-          "nova": null,
+          "nova": 140,
           "reqs": [
             {
               "droid": "B2 HEAVY",
@@ -9825,7 +9831,7 @@
           "to": 32,
           "credits": "230T",
           "unlocks": null,
-          "nova": null,
+          "nova": 160,
           "reqs": [
             {
               "droid": "GROUNDMECH",
@@ -9849,7 +9855,7 @@
           "to": 33,
           "credits": "345T",
           "unlocks": null,
-          "nova": null,
+          "nova": 180,
           "reqs": [
             {
               "droid": "TRAK-R",
@@ -9873,7 +9879,7 @@
           "to": 34,
           "credits": "520T",
           "unlocks": null,
-          "nova": null,
+          "nova": 200,
           "reqs": [
             {
               "droid": "ORB-WALKER",
@@ -9897,7 +9903,7 @@
           "to": 35,
           "credits": "778T",
           "unlocks": null,
-          "nova": null,
+          "nova": 300,
           "reqs": [
             {
               "droid": "PROTO-ROLLER",
@@ -9921,7 +9927,7 @@
           "to": 36,
           "credits": "1.19Qa",
           "unlocks": null,
-          "nova": null,
+          "nova": 300,
           "reqs": [
             {
               "droid": "ARG",
@@ -9945,7 +9951,7 @@
           "to": 37,
           "credits": "2.50Qa",
           "unlocks": null,
-          "nova": null,
+          "nova": 300,
           "reqs": [
             {
               "droid": "STRIKE-ORB",
@@ -9969,7 +9975,7 @@
           "to": 38,
           "credits": "4.50Qa",
           "unlocks": null,
-          "nova": null,
+          "nova": 300,
           "reqs": [
             {
               "droid": "HAUL-R",
@@ -9993,7 +9999,7 @@
           "to": 39,
           "credits": "8.00Qa",
           "unlocks": null,
-          "nova": null,
+          "nova": 300,
           "reqs": [
             {
               "droid": "MONO-WLKR",
@@ -10017,7 +10023,7 @@
           "to": 40,
           "credits": "15.00Qa",
           "unlocks": null,
-          "nova": null,
+          "nova": 300,
           "reqs": [
             {
               "droid": "MO-TRAK",
@@ -10056,7 +10062,7 @@
             {
               "droid": "TDA",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": null
             }
           ]
         },
@@ -10075,12 +10081,12 @@
             {
               "droid": "R6",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": null
             },
             {
               "droid": "LO",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": null
             }
           ]
         },
@@ -10099,12 +10105,12 @@
             {
               "droid": "B1 HEAVY",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": null
             },
             {
               "droid": "J09-4MN",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "BLUE"
             }
           ]
         },
@@ -10118,17 +10124,17 @@
             {
               "droid": "SRV-O",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": null
             },
             {
               "droid": "MPH",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "BLUE"
             },
             {
               "droid": "OPTI-POD",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "BLUE"
             }
           ]
         },
@@ -10147,12 +10153,12 @@
             {
               "droid": "EGL",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "BLUE"
             },
             {
               "droid": "GUNRUNNER",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "PURPLE"
             }
           ]
         },
@@ -10166,17 +10172,17 @@
             {
               "droid": "ORB-XL",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": null
             },
             {
               "droid": "KT",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "BLUE"
             },
             {
               "droid": "R2",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "PURPLE"
             }
           ]
         },
@@ -10190,17 +10196,17 @@
             {
               "droid": "RIV-3T",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "BLUE"
             },
             {
               "droid": "SNOW MOUSE",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "PURPLE"
             },
             {
               "droid": "CYCLENS",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "PURPLE"
             }
           ]
         },
@@ -10214,17 +10220,17 @@
             {
               "droid": "MO-TRO",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "BLUE"
             },
             {
               "droid": "PLNK",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "PURPLE"
             },
             {
               "droid": "PZ",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "YELLOW"
             }
           ]
         },
@@ -10233,22 +10239,22 @@
           "to": 49,
           "credits": "1.30Qi",
           "unlocks": null,
-          "nova": 400,
+          "nova": 450,
           "reqs": [
             {
               "droid": "LOW-MO",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "PURPLE"
             },
             {
               "droid": "ORB-WALKER",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "PURPLE"
             },
             {
               "droid": "ECG",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "YELLOW"
             }
           ]
         },
@@ -10257,22 +10263,22 @@
           "to": 50,
           "credits": "2.10Qi",
           "unlocks": "BASE PAINT",
-          "nova": 400,
+          "nova": 500,
           "reqs": [
             {
               "droid": "HV-EE",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "PURPLE"
             },
             {
               "droid": "KX",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "YELLOW"
             },
             {
               "droid": "BB",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "YELLOW"
             }
           ]
         }
@@ -10745,7 +10751,7 @@
           "to": 20,
           "credits": "2.00T",
           "unlocks": "+10% CRIT AMOUNT",
-          "nova": null,
+          "nova": 5,
           "reqs": [
             {
               "droid": "MONO-WLKR",
@@ -10769,7 +10775,7 @@
           "to": 21,
           "credits": "3.00T",
           "unlocks": "WORKER SLOT",
-          "nova": null,
+          "nova": 10,
           "reqs": [
             {
               "droid": "AMP WALKER",
@@ -10793,7 +10799,7 @@
           "to": 22,
           "credits": "4.50T",
           "unlocks": "LOUNGE SLOT",
-          "nova": null,
+          "nova": 15,
           "reqs": [
             {
               "droid": "GUNRUNNER",
@@ -10817,7 +10823,7 @@
           "to": 23,
           "credits": "6.00T",
           "unlocks": null,
-          "nova": null,
+          "nova": 20,
           "reqs": [
             {
               "droid": "MONO-WLKR",
@@ -10841,7 +10847,7 @@
           "to": 24,
           "credits": "9.00T",
           "unlocks": "+10% CRIT CHANCE",
-          "nova": null,
+          "nova": 25,
           "reqs": [
             {
               "droid": "MECHA-DROID",
@@ -10865,7 +10871,7 @@
           "to": 25,
           "credits": "13.50T",
           "unlocks": "COMPANION SLOT",
-          "nova": null,
+          "nova": 40,
           "reqs": [
             {
               "droid": "OPTI-STRK",
@@ -10889,7 +10895,7 @@
           "to": 26,
           "credits": "21.00T",
           "unlocks": "WORKER SLOT",
-          "nova": null,
+          "nova": 50,
           "reqs": [
             {
               "droid": "CYCLENS",
@@ -10913,7 +10919,7 @@
           "to": 27,
           "credits": "32.00T",
           "unlocks": null,
-          "nova": null,
+          "nova": 60,
           "reqs": [
             {
               "droid": "RIC-1200",
@@ -10937,7 +10943,7 @@
           "to": 28,
           "credits": "45.00T",
           "unlocks": "LOUNGE SLOT",
-          "nova": null,
+          "nova": 70,
           "reqs": [
             {
               "droid": "OPTI-STRK",
@@ -10961,7 +10967,7 @@
           "to": 29,
           "credits": "68.00T",
           "unlocks": null,
-          "nova": null,
+          "nova": 80,
           "reqs": [
             {
               "droid": "BB9",
@@ -10985,7 +10991,7 @@
           "to": 30,
           "credits": "100T",
           "unlocks": "+10% CRIT AMOUNT",
-          "nova": null,
+          "nova": 120,
           "reqs": [
             {
               "droid": "MONO-WLKR",
@@ -11009,7 +11015,7 @@
           "to": 31,
           "credits": "150T",
           "unlocks": null,
-          "nova": null,
+          "nova": 140,
           "reqs": [
             {
               "droid": "TRAK-R",
@@ -11033,7 +11039,7 @@
           "to": 32,
           "credits": "230T",
           "unlocks": null,
-          "nova": null,
+          "nova": 160,
           "reqs": [
             {
               "droid": "R2",
@@ -11057,7 +11063,7 @@
           "to": 33,
           "credits": "345T",
           "unlocks": null,
-          "nova": null,
+          "nova": 180,
           "reqs": [
             {
               "droid": "B2 HEAVY",
@@ -11081,7 +11087,7 @@
           "to": 34,
           "credits": "520T",
           "unlocks": null,
-          "nova": null,
+          "nova": 200,
           "reqs": [
             {
               "droid": "STRIKE-ORB",
@@ -11105,7 +11111,7 @@
           "to": 35,
           "credits": "778T",
           "unlocks": null,
-          "nova": null,
+          "nova": 300,
           "reqs": [
             {
               "droid": "B2-RP",
@@ -11129,7 +11135,7 @@
           "to": 36,
           "credits": "1.19Qa",
           "unlocks": null,
-          "nova": null,
+          "nova": 300,
           "reqs": [
             {
               "droid": "NAV-EX",
@@ -11153,7 +11159,7 @@
           "to": 37,
           "credits": "2.50Qa",
           "unlocks": null,
-          "nova": null,
+          "nova": 300,
           "reqs": [
             {
               "droid": "SEN-TRI",
@@ -11177,7 +11183,7 @@
           "to": 38,
           "credits": "4.50Qa",
           "unlocks": null,
-          "nova": null,
+          "nova": 300,
           "reqs": [
             {
               "droid": "B1 HEAVY",
@@ -11201,7 +11207,7 @@
           "to": 39,
           "credits": "8.00Qa",
           "unlocks": null,
-          "nova": null,
+          "nova": 300,
           "reqs": [
             {
               "droid": "PROTO-ROLLER",
@@ -11225,7 +11231,7 @@
           "to": 40,
           "credits": "15.00Qa",
           "unlocks": null,
-          "nova": null,
+          "nova": 300,
           "reqs": [
             {
               "droid": "DRFT-R",
@@ -11264,7 +11270,7 @@
             {
               "droid": "LNG-SHOT",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": null
             }
           ]
         },
@@ -11283,12 +11289,12 @@
             {
               "droid": "ORB-WALKER",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": null
             },
             {
               "droid": "UTIL-TEC",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": null
             }
           ]
         },
@@ -11307,12 +11313,12 @@
             {
               "droid": "RIC",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": null
             },
             {
               "droid": "PLNK",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "BLUE"
             }
           ]
         },
@@ -11326,17 +11332,17 @@
             {
               "droid": "SCRP-R",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": null
             },
             {
               "droid": "ECG",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "BLUE"
             },
             {
               "droid": "LO",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "BLUE"
             }
           ]
         },
@@ -11355,12 +11361,12 @@
             {
               "droid": "BB",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "BLUE"
             },
             {
               "droid": "J09-4MN",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "PURPLE"
             }
           ]
         },
@@ -11374,17 +11380,17 @@
             {
               "droid": "MO-TRO",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": null
             },
             {
               "droid": "R6",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "BLUE"
             },
             {
               "droid": "AMP WALKER",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "PURPLE"
             }
           ]
         },
@@ -11398,17 +11404,17 @@
             {
               "droid": "X-ONK",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "BLUE"
             },
             {
               "droid": "EGL",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "PURPLE"
             },
             {
               "droid": "MPH",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "PURPLE"
             }
           ]
         },
@@ -11422,17 +11428,17 @@
             {
               "droid": "BI-BIT",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "BLUE"
             },
             {
               "droid": "R2",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "PURPLE"
             },
             {
               "droid": "KT",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "YELLOW"
             }
           ]
         },
@@ -11441,22 +11447,22 @@
           "to": 49,
           "credits": "1.30Qi",
           "unlocks": null,
-          "nova": 400,
+          "nova": 450,
           "reqs": [
             {
               "droid": "SRV-O",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "PURPLE"
             },
             {
               "droid": "TDA",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "PURPLE"
             },
             {
               "droid": "HAUL-R",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "YELLOW"
             }
           ]
         },
@@ -11465,22 +11471,22 @@
           "to": 50,
           "credits": "2.10Qi",
           "unlocks": "BASE PAINT",
-          "nova": 400,
+          "nova": 500,
           "reqs": [
             {
               "droid": "SKM-MR",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "PURPLE"
             },
             {
               "droid": "LOADLIFTER",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "YELLOW"
             },
             {
               "droid": "STRIKE-ORB",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "YELLOW"
             }
           ]
         }
@@ -11953,7 +11959,7 @@
           "to": 20,
           "credits": "2.00T",
           "unlocks": "+10% CRIT AMOUNT",
-          "nova": null,
+          "nova": 5,
           "reqs": [
             {
               "droid": "B2-RP",
@@ -11977,7 +11983,7 @@
           "to": 21,
           "credits": "3.00T",
           "unlocks": "WORKER SLOT",
-          "nova": null,
+          "nova": 10,
           "reqs": [
             {
               "droid": "LO",
@@ -12001,7 +12007,7 @@
           "to": 22,
           "credits": "4.50T",
           "unlocks": "LOUNGE SLOT",
-          "nova": null,
+          "nova": 15,
           "reqs": [
             {
               "droid": "SEN-TRI",
@@ -12025,7 +12031,7 @@
           "to": 23,
           "credits": "6.00T",
           "unlocks": null,
-          "nova": null,
+          "nova": 20,
           "reqs": [
             {
               "droid": "BB9",
@@ -12049,7 +12055,7 @@
           "to": 24,
           "credits": "9.00T",
           "unlocks": "+10% CRIT CHANCE",
-          "nova": null,
+          "nova": 25,
           "reqs": [
             {
               "droid": "MONO-WLKR",
@@ -12073,7 +12079,7 @@
           "to": 25,
           "credits": "13.50T",
           "unlocks": "COMPANION SLOT",
-          "nova": null,
+          "nova": 40,
           "reqs": [
             {
               "droid": "MECHA-DROID",
@@ -12097,7 +12103,7 @@
           "to": 26,
           "credits": "21.00T",
           "unlocks": "WORKER SLOT",
-          "nova": null,
+          "nova": 50,
           "reqs": [
             {
               "droid": "CYCLENS",
@@ -12121,7 +12127,7 @@
           "to": 27,
           "credits": "32.00T",
           "unlocks": null,
-          "nova": null,
+          "nova": 60,
           "reqs": [
             {
               "droid": "RIC-1200",
@@ -12145,7 +12151,7 @@
           "to": 28,
           "credits": "45.00T",
           "unlocks": "LOUNGE SLOT",
-          "nova": null,
+          "nova": 70,
           "reqs": [
             {
               "droid": "BB9",
@@ -12169,7 +12175,7 @@
           "to": 29,
           "credits": "68.00T",
           "unlocks": null,
-          "nova": null,
+          "nova": 80,
           "reqs": [
             {
               "droid": "MECHA-DROID",
@@ -12193,7 +12199,7 @@
           "to": 30,
           "credits": "100T",
           "unlocks": "+10% CRIT AMOUNT",
-          "nova": null,
+          "nova": 120,
           "reqs": [
             {
               "droid": "R7",
@@ -12217,7 +12223,7 @@
           "to": 31,
           "credits": "150T",
           "unlocks": null,
-          "nova": null,
+          "nova": 140,
           "reqs": [
             {
               "droid": "AMP WALKER",
@@ -12241,7 +12247,7 @@
           "to": 32,
           "credits": "230T",
           "unlocks": null,
-          "nova": null,
+          "nova": 160,
           "reqs": [
             {
               "droid": "LO",
@@ -12265,7 +12271,7 @@
           "to": 33,
           "credits": "345T",
           "unlocks": null,
-          "nova": null,
+          "nova": 180,
           "reqs": [
             {
               "droid": "UTIL-TEC",
@@ -12289,7 +12295,7 @@
           "to": 34,
           "credits": "520T",
           "unlocks": null,
-          "nova": null,
+          "nova": 200,
           "reqs": [
             {
               "droid": "HAUL-R",
@@ -12313,7 +12319,7 @@
           "to": 35,
           "credits": "778T",
           "unlocks": null,
-          "nova": null,
+          "nova": 300,
           "reqs": [
             {
               "droid": "MECHA-DROID",
@@ -12337,7 +12343,7 @@
           "to": 36,
           "credits": "1.19Qa",
           "unlocks": null,
-          "nova": null,
+          "nova": 300,
           "reqs": [
             {
               "droid": "MOUSE",
@@ -12361,7 +12367,7 @@
           "to": 37,
           "credits": "2.50Qa",
           "unlocks": null,
-          "nova": null,
+          "nova": 300,
           "reqs": [
             {
               "droid": "BB",
@@ -12385,7 +12391,7 @@
           "to": 38,
           "credits": "4.50Qa",
           "unlocks": null,
-          "nova": null,
+          "nova": 300,
           "reqs": [
             {
               "droid": "LO",
@@ -12409,7 +12415,7 @@
           "to": 39,
           "credits": "8.00Qa",
           "unlocks": null,
-          "nova": null,
+          "nova": 300,
           "reqs": [
             {
               "droid": "CYCLO-GRAV",
@@ -12433,7 +12439,7 @@
           "to": 40,
           "credits": "15.00Qa",
           "unlocks": null,
-          "nova": null,
+          "nova": 300,
           "reqs": [
             {
               "droid": "LOADLIFTER",
@@ -12472,7 +12478,7 @@
             {
               "droid": "ECG",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": null
             }
           ]
         },
@@ -12491,12 +12497,12 @@
             {
               "droid": "KT",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": null
             },
             {
               "droid": "MPH",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": null
             }
           ]
         },
@@ -12515,12 +12521,12 @@
             {
               "droid": "ORB-WALKER",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": null
             },
             {
               "droid": "KX",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "BLUE"
             }
           ]
         },
@@ -12534,17 +12540,17 @@
             {
               "droid": "LUG-G",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": null
             },
             {
               "droid": "PZ",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "BLUE"
             },
             {
               "droid": "B1 HEAVY",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "BLUE"
             }
           ]
         },
@@ -12563,12 +12569,12 @@
             {
               "droid": "SEN-TRI",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "BLUE"
             },
             {
               "droid": "GUNRUNNER",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "PURPLE"
             }
           ]
         },
@@ -12582,17 +12588,17 @@
             {
               "droid": "QIK-BIT",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": null
             },
             {
               "droid": "LOM",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "BLUE"
             },
             {
               "droid": "OPTI-POD",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "PURPLE"
             }
           ]
         },
@@ -12606,17 +12612,17 @@
             {
               "droid": "ARM-CORE",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "BLUE"
             },
             {
               "droid": "DRFT-R",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "PURPLE"
             },
             {
               "droid": "J09-4MN",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "PURPLE"
             }
           ]
         },
@@ -12630,17 +12636,17 @@
             {
               "droid": "AXI-POD",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "BLUE"
             },
             {
               "droid": "MONO-WLKR",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "PURPLE"
             },
             {
               "droid": "AMP WALKER",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "YELLOW"
             }
           ]
         },
@@ -12649,22 +12655,22 @@
           "to": 49,
           "credits": "1.30Qi",
           "unlocks": null,
-          "nova": 400,
+          "nova": 450,
           "reqs": [
             {
               "droid": "ORB-XL",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "PURPLE"
             },
             {
               "droid": "LNG-SHOT",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "PURPLE"
             },
             {
               "droid": "PLNK",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "YELLOW"
             }
           ]
         },
@@ -12673,22 +12679,22 @@
           "to": 50,
           "credits": "2.10Qi",
           "unlocks": "BASE PAINT",
-          "nova": 400,
+          "nova": 500,
           "reqs": [
             {
               "droid": "TOR-Q",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "PURPLE"
             },
             {
               "droid": "EGL",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "YELLOW"
             },
             {
               "droid": "SNOW MOUSE",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "YELLOW"
             }
           ]
         }
@@ -13161,7 +13167,7 @@
           "to": 20,
           "credits": "2.00T",
           "unlocks": "+10% CRIT AMOUNT",
-          "nova": null,
+          "nova": 5,
           "reqs": [
             {
               "droid": "PLNK",
@@ -13185,7 +13191,7 @@
           "to": 21,
           "credits": "3.00T",
           "unlocks": "WORKER SLOT",
-          "nova": null,
+          "nova": 10,
           "reqs": [
             {
               "droid": "GONK",
@@ -13209,7 +13215,7 @@
           "to": 22,
           "credits": "4.50T",
           "unlocks": "LOUNGE SLOT",
-          "nova": null,
+          "nova": 15,
           "reqs": [
             {
               "droid": "KT",
@@ -13233,7 +13239,7 @@
           "to": 23,
           "credits": "6.00T",
           "unlocks": null,
-          "nova": null,
+          "nova": 20,
           "reqs": [
             {
               "droid": "MPH",
@@ -13257,7 +13263,7 @@
           "to": 24,
           "credits": "9.00T",
           "unlocks": "+10% CRIT CHANCE",
-          "nova": null,
+          "nova": 25,
           "reqs": [
             {
               "droid": "PLNK",
@@ -13281,7 +13287,7 @@
           "to": 25,
           "credits": "13.50T",
           "unlocks": "COMPANION SLOT",
-          "nova": null,
+          "nova": 40,
           "reqs": [
             {
               "droid": "R7",
@@ -13305,7 +13311,7 @@
           "to": 26,
           "credits": "21.00T",
           "unlocks": "WORKER SLOT",
-          "nova": null,
+          "nova": 50,
           "reqs": [
             {
               "droid": "MO-TRAK",
@@ -13329,7 +13335,7 @@
           "to": 27,
           "credits": "32.00T",
           "unlocks": null,
-          "nova": null,
+          "nova": 60,
           "reqs": [
             {
               "droid": "CYCLENS",
@@ -13353,7 +13359,7 @@
           "to": 28,
           "credits": "45.00T",
           "unlocks": "LOUNGE SLOT",
-          "nova": null,
+          "nova": 70,
           "reqs": [
             {
               "droid": "EGL",
@@ -13377,7 +13383,7 @@
           "to": 29,
           "credits": "68.00T",
           "unlocks": null,
-          "nova": null,
+          "nova": 80,
           "reqs": [
             {
               "droid": "KT",
@@ -13401,7 +13407,7 @@
           "to": 30,
           "credits": "100T",
           "unlocks": "+10% CRIT AMOUNT",
-          "nova": null,
+          "nova": 120,
           "reqs": [
             {
               "droid": "MPH",
@@ -13425,7 +13431,7 @@
           "to": 31,
           "credits": "150T",
           "unlocks": null,
-          "nova": null,
+          "nova": 140,
           "reqs": [
             {
               "droid": "EG-58",
@@ -13449,7 +13455,7 @@
           "to": 32,
           "credits": "230T",
           "unlocks": null,
-          "nova": null,
+          "nova": 160,
           "reqs": [
             {
               "droid": "TRAK-R",
@@ -13473,7 +13479,7 @@
           "to": 33,
           "credits": "345T",
           "unlocks": null,
-          "nova": null,
+          "nova": 180,
           "reqs": [
             {
               "droid": "KT",
@@ -13497,7 +13503,7 @@
           "to": 34,
           "credits": "520T",
           "unlocks": null,
-          "nova": null,
+          "nova": 200,
           "reqs": [
             {
               "droid": "MPH",
@@ -13521,7 +13527,7 @@
           "to": 35,
           "credits": "778T",
           "unlocks": null,
-          "nova": null,
+          "nova": 300,
           "reqs": [
             {
               "droid": "J09-4MN",
@@ -13545,7 +13551,7 @@
           "to": 36,
           "credits": "1.19Qa",
           "unlocks": null,
-          "nova": null,
+          "nova": 300,
           "reqs": [
             {
               "droid": "GONK",
@@ -13569,7 +13575,7 @@
           "to": 37,
           "credits": "2.50Qa",
           "unlocks": null,
-          "nova": null,
+          "nova": 300,
           "reqs": [
             {
               "droid": "EGL",
@@ -13593,7 +13599,7 @@
           "to": 38,
           "credits": "4.50Qa",
           "unlocks": null,
-          "nova": null,
+          "nova": 300,
           "reqs": [
             {
               "droid": "KT",
@@ -13617,7 +13623,7 @@
           "to": 39,
           "credits": "8.00Qa",
           "unlocks": null,
-          "nova": null,
+          "nova": 300,
           "reqs": [
             {
               "droid": "J09-4MN",
@@ -13641,7 +13647,7 @@
           "to": 40,
           "credits": "15.00Qa",
           "unlocks": null,
-          "nova": null,
+          "nova": 300,
           "reqs": [
             {
               "droid": "PLNK",
@@ -13680,7 +13686,7 @@
             {
               "droid": "B1 HEAVY",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": null
             }
           ]
         },
@@ -13699,12 +13705,12 @@
             {
               "droid": "HAUL-R",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": null
             },
             {
               "droid": "TDA",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": null
             }
           ]
         },
@@ -13723,12 +13729,12 @@
             {
               "droid": "SEN-TRI",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": null
             },
             {
               "droid": "OPTI-POD",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "BLUE"
             }
           ]
         },
@@ -13742,17 +13748,17 @@
             {
               "droid": "OPT-AR",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": null
             },
             {
               "droid": "RIC-1200",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "BLUE"
             },
             {
               "droid": "UTIL-TEC",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "BLUE"
             }
           ]
         },
@@ -13771,12 +13777,12 @@
             {
               "droid": "R6",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "BLUE"
             },
             {
               "droid": "KX",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "PURPLE"
             }
           ]
         },
@@ -13790,17 +13796,17 @@
             {
               "droid": "TOR-Q",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": null
             },
             {
               "droid": "RIC",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "BLUE"
             },
             {
               "droid": "ORB-WALKER",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "PURPLE"
             }
           ]
         },
@@ -13814,17 +13820,17 @@
             {
               "droid": "HV-EE",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "BLUE"
             },
             {
               "droid": "LNG-SHOT",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "PURPLE"
             },
             {
               "droid": "LOADLIFTER",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "PURPLE"
             }
           ]
         },
@@ -13838,17 +13844,17 @@
             {
               "droid": "ARM-CORE",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "BLUE"
             },
             {
               "droid": "LEP",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "PURPLE"
             },
             {
               "droid": "LO",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "YELLOW"
             }
           ]
         },
@@ -13857,22 +13863,22 @@
           "to": 49,
           "credits": "1.30Qi",
           "unlocks": null,
-          "nova": 400,
+          "nova": 450,
           "reqs": [
             {
               "droid": "QIK-BIT",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "PURPLE"
             },
             {
               "droid": "GUNRUNNER",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "PURPLE"
             },
             {
               "droid": "B2 HEAVY",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "YELLOW"
             }
           ]
         },
@@ -13881,22 +13887,22 @@
           "to": 50,
           "credits": "2.10Qi",
           "unlocks": "BASE PAINT",
-          "nova": 400,
+          "nova": 500,
           "reqs": [
             {
               "droid": "FUS-3",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "PURPLE"
             },
             {
               "droid": "LOM",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "YELLOW"
             },
             {
               "droid": "OPTI-STRK",
               "tier": "KYBER",
-              "colour": "UNKNOWN"
+              "colour": "YELLOW"
             }
           ]
         }

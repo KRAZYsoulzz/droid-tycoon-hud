@@ -30,6 +30,7 @@ import {
   formatChipCost,
   getNextVariant,
   getVariantLabel,
+  getVariantTextClass,
 } from '../data';
 import { findFriendsNeedingDroid, isValidShareCode, normalizeShareCode } from '../lib/friendSync';
 import {
@@ -84,7 +85,7 @@ interface CompactHudProps {
   onCompleteRebirth: (nextRb: number) => void;
   onUpdateAdvisorOptions: (patch: Partial<AdvisorOptions>) => void;
   onAddDroid: (droidId: string, variant: VariantId) => void;
-  onFulfillRebirthReq: (droidId: string, requiredTier: VariantId) => void;
+  onFulfillRebirthReq: (droidId: string, requiredTier: VariantId, requiredColour?: string | null) => void;
   onUpgradeDroid: (uid: string) => void;
   onRemoveDroid: (uid: string) => void;
   onSellAllSafe: (uids: string[]) => void;
@@ -230,6 +231,7 @@ export const CompactHud: React.FC<CompactHudProps> = ({
       options: state.advisorOptions,
       droidId: activeCardToast.droidId,
       variant: activeCardToast.variant,
+      kyberColor: activeCardToast.kyberColor,
       isIconic: activeCardToast.isIconic,
     });
   }, [
@@ -658,8 +660,14 @@ export const CompactHud: React.FC<CompactHudProps> = ({
               {nextRb.slots.map((slot) => {
                 const isMet = slot.status === 'MET';
                 const isUpgrade = slot.status === 'UPGRADE_OWNED';
-                const vStyle = VARIANT_STYLES[slot.requiredTier];
-                const ownedStyle = slot.matchedOwned ? VARIANT_STYLES[slot.matchedOwned.variant] : null;
+                const needLabel = getVariantLabel(slot.requiredTier, slot.requiredColour);
+                const needText = getVariantTextClass(slot.requiredTier, slot.requiredColour);
+                const ownedLabel = slot.matchedOwned
+                  ? getVariantLabel(slot.matchedOwned.variant, slot.matchedOwned.kyberColor)
+                  : null;
+                const ownedText = slot.matchedOwned
+                  ? getVariantTextClass(slot.matchedOwned.variant, slot.matchedOwned.kyberColor)
+                  : null;
                 const hint = isMet
                   ? slot.fulfilledViaShortcut
                     ? `Via ${slot.fulfilledViaShortcut}`
@@ -678,10 +686,10 @@ export const CompactHud: React.FC<CompactHudProps> = ({
                     title={
                       `${isMet
                         ? 'Double-click to unmark owned'
-                        : isUpgrade && ownedStyle
+                        : isUpgrade && ownedLabel
                         ? `${
                             slot.fulfilledViaShortcut ? `Via ${slot.fulfilledViaShortcut} · ` : ''
-                          }Have ${ownedStyle.label} → Double-click to mark ${vStyle.label}${
+                          }Have ${ownedLabel} → Double-click to mark ${needLabel}${
                             typeof slot.upgradeChipsNeeded === 'number'
                               ? ` (${slot.upgradeChipsNeeded.toLocaleString()} chips)`
                               : ''
@@ -695,7 +703,7 @@ export const CompactHud: React.FC<CompactHudProps> = ({
                         slotHintTimerRef.current = null;
                       }
                       setSlotHint(false);
-                      onFulfillRebirthReq(upgradeTargetId, slot.requiredTier);
+                      onFulfillRebirthReq(upgradeTargetId, slot.requiredTier, slot.requiredColour);
                     }}
                     className={`relative flex flex-col justify-between overflow-hidden rounded-xl text-left cursor-pointer transition-all px-2 py-1.5 ${
                       isMet
@@ -716,17 +724,17 @@ export const CompactHud: React.FC<CompactHudProps> = ({
                       ) : null}
                     </div>
                     <div className="mt-1 flex items-center justify-between gap-1 text-[9.5px]">
-                      {isUpgrade && ownedStyle ? (
+                      {isUpgrade && ownedLabel && ownedText ? (
                         <div className="min-w-0 w-full space-y-0.5 leading-tight">
                           {slot.fulfilledViaShortcut && (
                             <div className="truncate text-[9.5px] font-semibold text-fuchsia-300">
                               Via {slot.fulfilledViaShortcut}
                             </div>
                           )}
-                          <div className="flex items-center gap-1 whitespace-nowrap text-[9.5px]">
-                            <span className={`font-semibold ${ownedStyle.text}`}>{ownedStyle.label}</span>
+                          <div className="flex flex-wrap items-center gap-x-1 text-[9.5px]">
+                            <span className={`font-semibold ${ownedText}`}>{ownedLabel}</span>
                             <span className="text-sky-200/75" aria-hidden="true">→</span>
-                            <span className={`font-semibold ${vStyle.text}`}>{vStyle.label}</span>
+                            <span className={`font-semibold ${needText}`}>{needLabel}</span>
                           </div>
                           {typeof slot.upgradeChipsNeeded === 'number' && (
                             <div
@@ -751,7 +759,7 @@ export const CompactHud: React.FC<CompactHudProps> = ({
                         </div>
                       ) : (
                         <>
-                          <span className={`font-semibold ${vStyle.text}`}>{vStyle.label}</span>
+                          <span className={`truncate font-semibold ${needText}`}>{needLabel}</span>
                           <span
                             className={`truncate font-semibold ${
                               isMet ? 'text-emerald-300' : 'text-rose-300'
@@ -1003,12 +1011,22 @@ export const CompactHud: React.FC<CompactHudProps> = ({
                               Via {need.bestOwnedDroidId}
                             </span>
                           )}
-                          <span className={`font-semibold ${VARIANT_STYLES[need.bestOwnedVariant].text}`}>
-                            {VARIANT_STYLES[need.bestOwnedVariant].label}
+                          <span
+                            className={`font-semibold ${getVariantTextClass(
+                              need.bestOwnedVariant,
+                              need.bestOwnedKyberColor
+                            )}`}
+                          >
+                            {getVariantLabel(need.bestOwnedVariant, need.bestOwnedKyberColor)}
                           </span>
                           <span className="text-slate-500" aria-hidden="true">→</span>
-                          <span className={`font-semibold ${VARIANT_STYLES[need.nextRequiredVariant].text}`}>
-                            {VARIANT_STYLES[need.nextRequiredVariant].label}
+                          <span
+                            className={`font-semibold ${getVariantTextClass(
+                              need.nextRequiredVariant,
+                              need.nextRequiredColour
+                            )}`}
+                          >
+                            {getVariantLabel(need.nextRequiredVariant, need.nextRequiredColour)}
                           </span>
                           {typeof need.upgradeChipsNeeded === 'number' && (
                             <>
@@ -1036,13 +1054,24 @@ export const CompactHud: React.FC<CompactHudProps> = ({
                       )}
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
-                      {!isUpgradeNeed && <VariantBadge variant={need.nextRequiredVariant} />}
+                      {!isUpgradeNeed && (
+                        <VariantBadge
+                          variant={need.nextRequiredVariant}
+                          kyberColor={need.nextRequiredColour}
+                        />
+                      )}
                       <button
                         type="button"
-                        onClick={() => onFulfillRebirthReq(primaryDroidId, need.nextRequiredVariant)}
+                        onClick={() =>
+                          onFulfillRebirthReq(
+                            primaryDroidId,
+                            need.nextRequiredVariant,
+                            need.nextRequiredColour
+                          )
+                        }
                         title={
                           isUpgradeNeed && need.bestOwnedVariant
-                            ? `${isPrimaryFusion ? `Upgrade ${need.bestOwnedDroidId}: ` : 'Upgrade '}${VARIANT_STYLES[need.bestOwnedVariant].label} → ${VARIANT_STYLES[need.nextRequiredVariant].label}${
+                            ? `${isPrimaryFusion ? `Upgrade ${need.bestOwnedDroidId}: ` : 'Upgrade '}${getVariantLabel(need.bestOwnedVariant, need.bestOwnedKyberColor)} → ${getVariantLabel(need.nextRequiredVariant, need.nextRequiredColour)}${
                                 typeof need.upgradeChipsNeeded === 'number'
                                   ? ` (${need.upgradeChipsNeeded.toLocaleString()} chips)`
                                   : ''
@@ -1075,9 +1104,15 @@ export const CompactHud: React.FC<CompactHudProps> = ({
                             <span className="font-semibold text-slate-300">
                               {opt.isFusion ? `Via ${opt.droidId}` : opt.droidId}
                             </span>
-                            <VariantBadge variant={opt.currentVariant} />
+                            <VariantBadge
+                              variant={opt.currentVariant}
+                              kyberColor={opt.currentKyberColor}
+                            />
                             <span className="text-slate-500" aria-hidden="true">→</span>
-                            <VariantBadge variant={opt.targetVariant} />
+                            <VariantBadge
+                              variant={opt.targetVariant}
+                              kyberColor={opt.targetKyberColor}
+                            />
                             {typeof opt.upgradeChipsNeeded === 'number' && (
                               <span className="font-mono-tabular text-slate-300">
                                 · {formatChipCost(opt.upgradeChipsNeeded)}
@@ -1086,8 +1121,10 @@ export const CompactHud: React.FC<CompactHudProps> = ({
                           </div>
                           <button
                             type="button"
-                            onClick={() => onFulfillRebirthReq(opt.droidId, opt.targetVariant)}
-                            title={`Upgrade ${opt.droidId}: ${VARIANT_STYLES[opt.currentVariant].label} → ${VARIANT_STYLES[opt.targetVariant].label}`}
+                            onClick={() =>
+                              onFulfillRebirthReq(opt.droidId, opt.targetVariant, opt.targetKyberColor)
+                            }
+                            title={`Upgrade ${opt.droidId}: ${getVariantLabel(opt.currentVariant, opt.currentKyberColor)} → ${getVariantLabel(opt.targetVariant, opt.targetKyberColor)}`}
                             className="shrink-0 rounded border border-white/[0.12] bg-white/[0.04] p-1 text-slate-300 hover:border-sky-300/40 hover:text-sky-200 transition-colors"
                           >
                             <ArrowUp className="h-3 w-3" />
@@ -1115,7 +1152,10 @@ export const CompactHud: React.FC<CompactHudProps> = ({
             const isUpgrade = verdict?.kind === 'KEEP_UPGRADE';
             const needsHigher = Boolean(
               verdict?.targetVariant &&
-                (VARIANT_RANK[verdict.targetVariant] ?? 1) > (VARIANT_RANK[item.variant] ?? 1)
+                ((VARIANT_RANK[verdict.targetVariant] ?? 1) > (VARIANT_RANK[item.variant] ?? 1) ||
+                  (verdict.kind === 'KEEP_UPGRADE' &&
+                    verdict.targetVariant === 'KYBER' &&
+                    Boolean(verdict.targetKyberColor)))
             );
             const friendNeeds = isSell
               ? findFriendsNeedingDroid(
@@ -1164,8 +1204,13 @@ export const CompactHud: React.FC<CompactHudProps> = ({
                       </span>
                       <span className="text-slate-500" aria-hidden="true">→</span>
                       <span className="text-slate-500">Need</span>
-                      <span className={`font-semibold ${VARIANT_STYLES[verdict.targetVariant].text}`}>
-                        {VARIANT_STYLES[verdict.targetVariant].label}
+                      <span
+                        className={`font-semibold ${getVariantTextClass(
+                          verdict.targetVariant,
+                          verdict.targetKyberColor
+                        )}`}
+                      >
+                        {getVariantLabel(verdict.targetVariant, verdict.targetKyberColor)}
                       </span>
                       {typeof verdict.upgradeChipsNeeded === 'number' && (
                         <>

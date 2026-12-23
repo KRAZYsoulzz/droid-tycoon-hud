@@ -68,7 +68,7 @@ interface CommandDeckProps {
   onUpdateSuperRebirth: (patch: Partial<SuperRebirthGoal>) => void;
   onPerformSuperRebirth: (nextCycleId?: CycleId) => void;
   onAddDroid: (droidId: string, variant: VariantId, location: DroidLocation) => void;
-  onFulfillRebirthReq: (droidId: string, requiredTier: VariantId) => void;
+  onFulfillRebirthReq: (droidId: string, requiredTier: VariantId, requiredColour?: string | null) => void;
   onUpdateVariant: (uid: string, variant: VariantId) => void;
   onUpdateLocation: (uid: string, location: DroidLocation) => void;
   onUpgradeDroid: (uid: string) => void;

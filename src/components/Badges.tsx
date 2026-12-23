@@ -7,8 +7,8 @@ import {
   Shield,
   Sparkles,
 } from 'lucide-react';
-import { KYBER_COLOR_STYLES, RARITY_STYLES, VARIANT_STYLES } from '../data';
-import type { KyberColor, RarityId, SellVerdict, VariantId } from '../types/game';
+import { KYBER_COLOR_STYLES, RARITY_STYLES, VARIANT_STYLES, normalizeKyberColor } from '../data';
+import type { RarityId, SellVerdict, VariantId } from '../types/game';
 
 import gonkEmblemImg from '../assets/images/gonk_emblem_icon_1797089852819.jpg';
 
@@ -31,13 +31,14 @@ export const BrandMark: React.FC<{ size?: number }> = ({ size = 24 }) => (
  */
 export const VariantBadge: React.FC<{
   variant: VariantId;
-  kyberColor?: KyberColor | null;
+  kyberColor?: string | null;
   compact?: boolean;
   size?: 'sm' | 'md';
 }> = ({ variant, kyberColor, size = 'sm' }) => {
+  const normColor = normalizeKyberColor(kyberColor);
   const st =
-    variant === 'KYBER' && kyberColor && KYBER_COLOR_STYLES[kyberColor]
-      ? KYBER_COLOR_STYLES[kyberColor]
+    variant === 'KYBER' && normColor && KYBER_COLOR_STYLES[normColor]
+      ? KYBER_COLOR_STYLES[normColor]
       : VARIANT_STYLES[variant] ?? VARIANT_STYLES.BASE;
   return (
     <span

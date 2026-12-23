@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import { Check, Lock, Maximize2, Minus, Plus, Unlock, X } from 'lucide-react';
-import { VARIANT_STYLES, formatChipCost } from '../data';
+import { formatChipCost, getVariantLabel, getVariantTextClass } from '../data';
 import { getNextRebirthProgress, getUpcomingNeeds } from '../lib/sellAdvisor';
 import type { TrackerState } from '../store/useTrackerStore';
 import type { VariantId } from '../types/game';
@@ -11,7 +11,7 @@ interface MiniHudProps {
   isClickThrough: boolean;
   onToggleMode: () => void;
   onToggleClickThrough: () => void;
-  onFulfillRebirthReq: (droidId: string, requiredTier: VariantId) => void;
+  onFulfillRebirthReq: (droidId: string, requiredTier: VariantId, requiredColour?: string | null) => void;
   onMinimize: () => void;
   onClose: () => void;
 }
@@ -133,7 +133,8 @@ export const MiniHud: React.FC<MiniHudProps> = ({
           </div>
           <div className="space-y-1">
             {nextRb.slots.map((slot) => {
-              const vStyle = VARIANT_STYLES[slot.requiredTier];
+              const needLabel = getVariantLabel(slot.requiredTier, slot.requiredColour);
+              const needText = getVariantTextClass(slot.requiredTier, slot.requiredColour);
               const isReady = slot.status === 'MET';
               const isUpgrade = slot.status === 'UPGRADE_OWNED';
               const fulfillTargetId =
@@ -142,11 +143,13 @@ export const MiniHud: React.FC<MiniHudProps> = ({
                 <button
                   key={slot.droid}
                   type="button"
-                  onDoubleClick={() => onFulfillRebirthReq(fulfillTargetId, slot.requiredTier)}
+                  onDoubleClick={() =>
+                    onFulfillRebirthReq(fulfillTargetId, slot.requiredTier, slot.requiredColour)
+                  }
                   title={
                     isReady
                       ? 'Double-click to unmark'
-                      : `Double-click to mark ${fulfillTargetId} (${vStyle.label}) owned`
+                      : `Double-click to mark ${fulfillTargetId} (${needLabel}) owned`
                   }
                   className={`flex w-full items-center justify-between gap-1.5 rounded-lg border px-2 py-1 text-left transition-colors ${
                     isReady
@@ -161,7 +164,7 @@ export const MiniHud: React.FC<MiniHudProps> = ({
                       {slot.droid}
                     </div>
                     <div className="flex items-center gap-1 text-[9.5px] leading-tight">
-                      <span className={`font-semibold ${vStyle.text}`}>{vStyle.label}</span>
+                      <span className={`font-semibold ${needText}`}>{needLabel}</span>
                       {isUpgrade && typeof slot.upgradeChipsNeeded === 'number' && (
                         <span className="font-mono-tabular text-sky-300">
                           · {formatChipCost(slot.upgradeChipsNeeded)}
@@ -194,7 +197,8 @@ export const MiniHud: React.FC<MiniHudProps> = ({
         ) : (
           <div className="space-y-1 pb-4">
             {upcomingNeeds.map((need) => {
-              const vStyle = VARIANT_STYLES[need.nextRequiredVariant];
+              const needLabel = getVariantLabel(need.nextRequiredVariant, need.nextRequiredColour);
+              const needText = getVariantTextClass(need.nextRequiredVariant, need.nextRequiredColour);
               const isPrimaryFusion =
                 need.status === 'NEEDS_UPGRADE' &&
                 Boolean(need.bestOwnedDroidId) &&
@@ -212,7 +216,7 @@ export const MiniHud: React.FC<MiniHudProps> = ({
                       </span>
                     </div>
                     <div className="flex items-center gap-1 text-[9.5px] leading-tight">
-                      <span className={`font-semibold ${vStyle.text}`}>{vStyle.label}</span>
+                      <span className={`font-semibold ${needText}`}>{needLabel}</span>
                       {isPrimaryFusion && (
                         <span className="truncate text-fuchsia-300">· {need.bestOwnedDroidId}</span>
                       )}
@@ -230,10 +234,11 @@ export const MiniHud: React.FC<MiniHudProps> = ({
                         isPrimaryFusion && need.bestOwnedDroidId
                           ? need.bestOwnedDroidId
                           : need.droidId,
-                        need.nextRequiredVariant
+                        need.nextRequiredVariant,
+                        need.nextRequiredColour
                       )
                     }
-                    title={`Mark ${isPrimaryFusion && need.bestOwnedDroidId ? need.bestOwnedDroidId : need.droidId} (${vStyle.label}) owned`}
+                    title={`Mark ${isPrimaryFusion && need.bestOwnedDroidId ? need.bestOwnedDroidId : need.droidId} (${needLabel}) owned`}
                     className="shrink-0 rounded p-0.5 text-slate-400 hover:bg-white/[0.09] hover:text-white"
                   >
                     <Plus className="h-3 w-3" />

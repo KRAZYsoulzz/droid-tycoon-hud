@@ -71,6 +71,75 @@ function extractJsObjectLiteral(code, marker) {
   throw new Error(`Unclosed object literal for ${marker}`);
 }
 
+function extractJsLiteralAfterEquals(code, marker) {
+  const idx = code.indexOf(marker);
+  if (idx === -1) throw new Error(`Missing marker: ${marker}`);
+  const eq = code.indexOf('=', idx);
+  let start = eq + 1;
+  while (start < code.length && /\s/.test(code[start])) start++;
+  const open = code[start];
+  const close = open === '{' ? '}' : ']';
+  let depth = 0;
+  let inStr = null;
+  let esc = false;
+  let inLineCmt = false;
+  let inBlkCmt = false;
+  for (let i = start; i < code.length; i++) {
+    const ch = code[i];
+    const nxt = code[i + 1];
+    if (inLineCmt) {
+      if (ch === '\n') inLineCmt = false;
+      continue;
+    }
+    if (inBlkCmt) {
+      if (ch === '*' && nxt === '/') {
+        inBlkCmt = false;
+        i++;
+      }
+      continue;
+    }
+    if (inStr) {
+      if (esc) {
+        esc = false;
+        continue;
+      }
+      if (ch === '\\') {
+        esc = true;
+        continue;
+      }
+      if (ch === inStr) inStr = null;
+      continue;
+    }
+    if (ch === '/' && nxt === '/') {
+      inLineCmt = true;
+      i++;
+      continue;
+    }
+    if (ch === '/' && nxt === '*') {
+      inBlkCmt = true;
+      i++;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      inStr = ch;
+      continue;
+    }
+    if (ch === open) depth++;
+    else if (ch === close) {
+      depth--;
+      if (depth === 0) return new Function(`return (${code.slice(start, i + 1)})`)();
+    }
+  }
+  throw new Error(`Unclosed literal for ${marker}`);
+}
+
+function droidSlug(name) {
+  return String(name || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '')
+    .replace(/^jo94mn$/, 'j094mn');
+}
+
 function normalizeName(name) {
   return String(name || '')
     .trim()
@@ -126,10 +195,11 @@ function parseGonkDroids(gonkJs) {
 }
 
 async function main() {
-  console.log('Fetching droidindex.com & gonk.tools bundles...');
-  const [homeHtml, gonkHtml] = await Promise.all([
+  console.log('Fetching droidindex.com, gonk.tools & srbcontrol.com bundles...');
+  const [homeHtml, gonkHtml, srbHtml] = await Promise.all([
     fetchText('https://droidindex.com'),
     fetchText('https://gonk.tools'),
+    fetchText('https://srbcontrol.com/'),
   ]);
 
   const diChunks = [...new Set([...homeHtml.matchAll(/\/_next\/static\/chunks\/[^"']+\.js/g)].map((m) => m[0]))];
@@ -151,8 +221,35 @@ async function main() {
 
   const baseData = extractSingleQuotedJsonParse(d8574, 'JSON.parse(\'{"droids"');
   const detailData = extractSingleQuotedJsonParse(d8128, 'JSON.parse(\'{"2BB":');
-  const fusionMap = extractJsObjectLiteral(d8574, 'let rd={');
   const gonkExtra = parseGonkDroids(gonkJs);
+  const srbCycles = extractJsLiteralAfterEquals(srbHtml, 'const CYCLES =');
+  const srbRecipes = extractJsLiteralAfterEquals(srbHtml, 'const FUSION_RECIPES =');
+  const srbLevelCrystals = extractJsLiteralAfterEquals(srbHtml, 'const REBIRTH_LEVEL_CRYSTALS =');
+
+  // Map slug -> canonical droidindex droid name so srbcontrol fusion recipes use identical IDs
+  const canonicalBySlug = new Map();
+  for (const rawName of Object.keys(baseData.droids)) {
+    canonicalBySlug.set(droidSlug(rawName), normalizeName(rawName));
+  }
+  const toCanonicalName = (raw) => canonicalBySlug.get(droidSlug(raw)) || normalizeName(raw);
+
+  const fusionMap = {};
+  for (const rec of srbRecipes) {
+    fusionMap[toCanonicalName(rec.name)] = (rec.inputs || []).map(toCanonicalName);
+  }
+
+  // Build exact Kyber minimum color lookup from srbcontrol.com (cycleNum:rb:droidSlug -> BLUE|PURPLE|YELLOW|null)
+  const srbMinColors = new Map();
+  for (let c = 1; c <= 6; c++) {
+    const steps = srbCycles[c] || srbCycles[String(c)] || [];
+    for (const step of steps) {
+      for (const entry of step.d || []) {
+        const [dName, _tier, minColor] = entry;
+        const key = `${c}:${step.lvl}:${droidSlug(dName)}`;
+        srbMinColors.set(key, minColor ? normalizeName(minColor) : null);
+      }
+    }
+  }
 
   // Also extract RB unlocks and nova crystals from 8574
   const unlocksMap = {
@@ -185,8 +282,13 @@ async function main() {
   };
 
   const novaMap = {};
-  for (let rb = 41; rb <= 45; rb++) novaMap[rb] = 350;
-  for (let rb = 46; rb <= 50; rb++) novaMap[rb] = 400;
+  for (const [lvlStr, amount] of Object.entries(srbLevelCrystals)) {
+    const lvl = Number(lvlStr);
+    const val = Number(amount);
+    if (Number.isFinite(lvl) && Number.isFinite(val) && val > 0) {
+      novaMap[lvl] = val;
+    }
+  }
 
   // Build canonical droids map
   const droids = {};
@@ -230,8 +332,36 @@ async function main() {
       sellUpgradeChips,
       sellCredits,
       craftingSeconds,
-      hasScourge: Boolean(income.SCOURGE || cost.SCOURGE || perk.SCOURGE),
+      // Every non-Iconic droid (101/101) has a Scourge variant in-game & in Scourgedex
+      hasScourge: info.rarity !== 'ICONIC',
     };
+  }
+
+  // Ensure newer Iconic droids tracked in-game & on srbcontrol.com are always present even before droidindex adds them
+  const supplementalIconics = [
+    { id: 'SCOURGE PRIME', type: 'PROTOCOL' },
+    { id: 'BOSS B9', type: 'PROTOCOL' },
+    { id: 'B2EMO', type: 'PROTOCOL' },
+    { id: 'B1 MERCENARY', type: 'PROTOCOL' },
+  ];
+  for (const extraIconic of supplementalIconics) {
+    if (!droids[extraIconic.id]) {
+      droids[extraIconic.id] = {
+        id: extraIconic.id,
+        name: extraIconic.id,
+        rarity: 'ICONIC',
+        type: extraIconic.type,
+        acquisition: 'iconic',
+        fusionIngredients: null,
+        income: {},
+        cost: {},
+        perk: {},
+        sellUpgradeChips: {},
+        sellCredits: {},
+        craftingSeconds: {},
+        hasScourge: false,
+      };
+    }
   }
 
   // Known fusion shortcuts (multi-requirement droids in rebirth checks)
@@ -259,12 +389,19 @@ async function main() {
       to: s.to,
       credits: s.credits,
       unlocks: s.unlocks ?? unlocksMap[s.to] ?? null,
-      nova: s.nova ?? novaMap[s.to] ?? null,
-      reqs: s.reqs.map((r) => ({
-        droid: normalizeName(r.droid),
-        tier: normalizeName(r.tier),
-        colour: r.colour ? normalizeName(r.colour) : null,
-      })),
+      nova: novaMap[s.to] ?? s.nova ?? null,
+      reqs: s.reqs.map((r) => {
+        const droid = normalizeName(r.droid);
+        const tier = normalizeName(r.tier);
+        const srbKey = `${c.id}:${s.to}:${droidSlug(droid)}`;
+        const rawCol = r.colour ? normalizeName(r.colour) : null;
+        const colour = srbMinColors.has(srbKey)
+          ? srbMinColors.get(srbKey)
+          : rawCol && rawCol !== 'UNKNOWN'
+          ? rawCol
+          : null;
+        return { droid, tier, colour };
+      }),
     })),
   }));
 

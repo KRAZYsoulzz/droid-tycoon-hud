@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
-import { GAME_DATA, VARIANT_RANK, getNextVariant } from '../data';
-import { DEFAULT_ADVISOR_OPTIONS } from '../lib/sellAdvisor';
+import { GAME_DATA, getNextVariant, normalizeKyberColor } from '../data';
+import {
+  DEFAULT_ADVISOR_OPTIONS,
+  canReachRequirement,
+  copyMeetsRequirement,
+  copyStrengthRank,
+} from '../lib/sellAdvisor';
 import {
   generateShareCode,
   generateWriteSecret,
@@ -698,49 +703,72 @@ export function useTrackerStore() {
     }));
   }, []);
 
-  const fulfillRebirthReq = useCallback((droidId: string, requiredTier: VariantId) => {
-    const now = Date.now();
-    setState((s) => {
-      const reqRank = VARIANT_RANK[requiredTier] ?? 1;
-      const ownedMatches = s.inventory
-        .filter((i) => i.droidId === droidId)
-        .sort((a, b) => (VARIANT_RANK[b.variant] ?? 1) - (VARIANT_RANK[a.variant] ?? 1));
-      const best = ownedMatches[0];
+  const fulfillRebirthReq = useCallback(
+    (droidId: string, requiredTier: VariantId, requiredColour?: string | null) => {
+      const now = Date.now();
+      const targetColor = requiredTier === 'KYBER' ? normalizeKyberColor(requiredColour) : null;
+      setState((s) => {
+        const ownedMatches = s.inventory
+          .filter((i) => i.droidId === droidId)
+          .sort(
+            (a, b) =>
+              (canReachRequirement(b.variant, b.kyberColor, requiredTier, targetColor) ? 1 : 0) -
+                (canReachRequirement(a.variant, a.kyberColor, requiredTier, targetColor) ? 1 : 0) ||
+              copyStrengthRank(b.variant, b.kyberColor) - copyStrengthRank(a.variant, a.kyberColor)
+          );
 
-      // Already satisfied at or above required tier -> no-op
-      if (best && (VARIANT_RANK[best.variant] ?? 1) >= reqRank) {
-        return s;
-      }
+        // Already satisfied (tier + Kyber minimum color + Scourge rule) -> no-op
+        if (
+          ownedMatches.some((i) =>
+            copyMeetsRequirement(i.variant, i.kyberColor, requiredTier, targetColor)
+          )
+        ) {
+          return s;
+        }
 
-      // Own a lower tier -> promote it directly to required tier
-      if (best) {
-        const inventory = s.inventory.map((i) =>
-          i.uid === best.uid ? { ...i, variant: requiredTier, updatedAt: now, source: 'manual' as const } : i
+        // Own a reachable lower tier / lower Kyber color -> promote it directly
+        const reachable = ownedMatches.find((i) =>
+          canReachRequirement(i.variant, i.kyberColor, requiredTier, targetColor)
         );
+        if (reachable) {
+          const inventory = s.inventory.map((i) =>
+            i.uid === reachable.uid
+              ? {
+                  ...i,
+                  variant: requiredTier,
+                  kyberColor: requiredTier === 'KYBER' ? (targetColor ?? i.kyberColor) : undefined,
+                  updatedAt: now,
+                  source: 'manual' as const,
+                }
+              : i
+          );
+          return {
+            ...s,
+            inventory,
+            droidex: mergeDroidex(s.droidex, droidId, requiredTier),
+          };
+        }
+
+        // Not owned (or only non-upgradeable Scourge when colored Kyber is needed) -> add directly
+        const nextItem: OwnedDroid = {
+          uid: uid(),
+          droidId,
+          variant: requiredTier,
+          ...(targetColor ? { kyberColor: targetColor } : {}),
+          location: 'work',
+          addedAt: now,
+          updatedAt: now,
+          source: 'manual',
+        };
         return {
           ...s,
-          inventory,
+          inventory: [nextItem, ...s.inventory],
           droidex: mergeDroidex(s.droidex, droidId, requiredTier),
         };
-      }
-
-      // Not owned -> add directly at required tier
-      const nextItem: OwnedDroid = {
-        uid: uid(),
-        droidId,
-        variant: requiredTier,
-        location: 'work',
-        addedAt: now,
-        updatedAt: now,
-        source: 'manual',
-      };
-      return {
-        ...s,
-        inventory: [nextItem, ...s.inventory],
-        droidex: mergeDroidex(s.droidex, droidId, requiredTier),
-      };
-    });
-  }, []);
+      });
+    },
+    []
+  );
 
   const setScannerConfig = useCallback(
     (

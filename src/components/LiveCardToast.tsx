@@ -1,6 +1,6 @@
 import React from 'react';
 import { CheckCircle2, Crown, FlaskConical, Lock, ShieldAlert, Sparkles } from 'lucide-react';
-import { GAME_DATA, VARIANT_STYLES, formatChipCost } from '../data';
+import { GAME_DATA, formatChipCost, getVariantLabel, getVariantTextClass } from '../data';
 import type { DroidNeedTimeline } from '../lib/sellAdvisor';
 import type { FriendDroidMatch, KyberColor, SellVerdict, VariantId } from '../types/game';
 import { VariantBadge } from './Badges';
@@ -34,13 +34,23 @@ export const LiveCardToast: React.FC<LiveCardToastProps> = ({
   const isSafe = !isIconic && verdict?.kind === 'SAFE_TO_SELL';
   const isFusion = !isIconic && (verdict?.kind === 'KEEP_FUSION' || (!timeline.nextNeed && Boolean(timeline.fusionNeed)));
   const coveredNeed = timeline.coveredNeed;
-  const nextNeed = timeline.nextNeed ?? (coveredNeed ? { tier: coveredNeed.nextTier, rb: coveredNeed.nextRb } : null);
-  const maxNeed = timeline.maxNeed ?? (coveredNeed ? { tier: coveredNeed.maxTier, rb: coveredNeed.maxRb } : null);
+  const nextNeed =
+    timeline.nextNeed ??
+    (coveredNeed
+      ? { tier: coveredNeed.nextTier, colour: coveredNeed.nextColour, rb: coveredNeed.nextRb }
+      : null);
+  const maxNeed =
+    timeline.maxNeed ??
+    (coveredNeed
+      ? { tier: coveredNeed.maxTier, colour: coveredNeed.maxColour, rb: coveredNeed.maxRb }
+      : null);
   const isCovering = !timeline.nextNeed && Boolean(coveredNeed);
   const isCoveringUpgrade = isCovering && verdict?.kind === 'KEEP_UPGRADE';
   const hasDistinctMax =
     Boolean(nextNeed && maxNeed) &&
-    (maxNeed!.rb !== nextNeed!.rb || maxNeed!.tier !== nextNeed!.tier);
+    (maxNeed!.rb !== nextNeed!.rb ||
+      maxNeed!.tier !== nextNeed!.tier ||
+      (maxNeed!.colour ?? null) !== (nextNeed!.colour ?? null));
 
   // Stylized to match Fortnite's in-game Droid Tycoon Info Panel:
   // deep blueprint-grid black, electric cyan frame, bold italic arcade bars.
@@ -174,11 +184,12 @@ export const LiveCardToast: React.FC<LiveCardToastProps> = ({
                 </div>
                 <div className="mt-0.5 flex items-center justify-between gap-1">
                   <span
-                    className={`font-display pr-1 text-[12px] font-black italic uppercase ${
-                      VARIANT_STYLES[nextNeed.tier].text
-                    }`}
+                    className={`font-display pr-1 text-[12px] font-black italic uppercase ${getVariantTextClass(
+                      nextNeed.tier,
+                      nextNeed.colour
+                    )}`}
                   >
-                    {VARIANT_STYLES[nextNeed.tier].label}
+                    {getVariantLabel(nextNeed.tier, nextNeed.colour)}
                   </span>
                   <span className="rounded bg-black/80 px-1.5 py-0.5 font-mono-tabular text-[10px] font-black text-white">
                     RB {nextNeed.rb}
@@ -193,11 +204,12 @@ export const LiveCardToast: React.FC<LiveCardToastProps> = ({
                   </div>
                   <div className="mt-0.5 flex items-center justify-between gap-1">
                     <span
-                      className={`font-display pr-1 text-[12px] font-black italic uppercase ${
-                        VARIANT_STYLES[maxNeed.tier].text
-                      }`}
+                      className={`font-display pr-1 text-[12px] font-black italic uppercase ${getVariantTextClass(
+                        maxNeed.tier,
+                        maxNeed.colour
+                      )}`}
                     >
-                      {VARIANT_STYLES[maxNeed.tier].label}
+                      {getVariantLabel(maxNeed.tier, maxNeed.colour)}
                     </span>
                     <span className="rounded bg-black/80 px-1.5 py-0.5 font-mono-tabular text-[10px] font-black text-white">
                       RB {maxNeed.rb}
@@ -216,8 +228,13 @@ export const LiveCardToast: React.FC<LiveCardToastProps> = ({
                 Fuse → {timeline.fusionNeed.targetDroid}
               </span>
               <span className="rounded bg-black/80 px-1.5 py-0.5 font-mono-tabular shrink-0 text-[10px] font-black text-white">
-                <span className={VARIANT_STYLES[timeline.fusionNeed.tier].text}>
-                  {VARIANT_STYLES[timeline.fusionNeed.tier].label}
+                <span
+                  className={getVariantTextClass(
+                    timeline.fusionNeed.tier,
+                    timeline.fusionNeed.colour
+                  )}
+                >
+                  {getVariantLabel(timeline.fusionNeed.tier, timeline.fusionNeed.colour)}
                 </span>{' '}
                 · RB {timeline.fusionNeed.rb}
               </span>
@@ -238,7 +255,7 @@ export const LiveCardToast: React.FC<LiveCardToastProps> = ({
             {friendMatches[0].viaShortcutFor ? ` (for ${friendMatches[0].viaShortcutFor})` : ''}
           </span>
           <span className="shrink-0 rounded bg-black/75 px-1.5 py-0.5 font-mono-tabular text-[9.5px] font-bold text-sky-100">
-            {VARIANT_STYLES[friendMatches[0].requiredTier]?.label ?? friendMatches[0].requiredTier} · RB{' '}
+            {getVariantLabel(friendMatches[0].requiredTier)} · RB{' '}
             {friendMatches[0].firstNeededRb}
           </span>
         </div>

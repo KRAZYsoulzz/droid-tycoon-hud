@@ -23,6 +23,9 @@ import {
 } from './data';
 import { parseScannerFrame, type OcrScanOutput } from './lib/ocrParser';
 import {
+  canReachRequirement,
+  copyMeetsRequirement,
+  copyStrengthRank,
   evaluateInventory,
   evaluateScannedCardVerdict,
   getDroidNeedTimeline,
@@ -585,12 +588,18 @@ export function App() {
   );
 
   const handleFulfillRebirthReq = useCallback(
-    (droidId: string, requiredTier: VariantId) => {
-      const reqRank = VARIANT_RANK[requiredTier] ?? 1;
+    (droidId: string, requiredTier: VariantId, requiredColour?: string | null) => {
       const ownedMatches = state.inventory
         .filter((i) => i.droidId === droidId)
-        .sort((a, b) => (VARIANT_RANK[b.variant] ?? 1) - (VARIANT_RANK[a.variant] ?? 1));
-      const directMet = ownedMatches.find((i) => (VARIANT_RANK[i.variant] ?? 1) >= reqRank);
+        .sort(
+          (a, b) =>
+            (canReachRequirement(b.variant, b.kyberColor, requiredTier, requiredColour) ? 1 : 0) -
+              (canReachRequirement(a.variant, a.kyberColor, requiredTier, requiredColour) ? 1 : 0) ||
+            copyStrengthRank(b.variant, b.kyberColor) - copyStrengthRank(a.variant, a.kyberColor)
+        );
+      const directMet = ownedMatches.find((i) =>
+        copyMeetsRequirement(i.variant, i.kyberColor, requiredTier, requiredColour)
+      );
 
       if (directMet) {
         removeDroid(directMet.uid);
@@ -599,7 +608,7 @@ export function App() {
           kind: 'removed',
           titleLabel: 'Removed from Base',
           source: 'manual',
-          message: `Unmarked ${directMet.droidId} (${VARIANT_STYLES[directMet.variant].label})`,
+          message: `Unmarked ${directMet.droidId} (${getVariantLabel(directMet.variant, directMet.kyberColor)})`,
           droidId: directMet.droidId,
           variant: directMet.variant,
           removedItem: directMet,
@@ -611,7 +620,10 @@ export function App() {
       // Check covering fusion (all fusion recipes + shortcuts, e.g. LOW-MO -> LOADLIFTER, RIV-3T -> RIC/IG/KX)
       const shortcutMet = state.inventory.find((i) => {
         const covers = getFusionCoveredBaseIds(i.droidId);
-        return covers.includes(droidId) && (VARIANT_RANK[i.variant] ?? 1) >= reqRank;
+        return (
+          covers.includes(droidId) &&
+          copyMeetsRequirement(i.variant, i.kyberColor, requiredTier, requiredColour)
+        );
       });
       if (shortcutMet) {
         removeDroid(shortcutMet.uid);
@@ -620,7 +632,7 @@ export function App() {
           kind: 'removed',
           titleLabel: 'Removed from Base',
           source: 'manual',
-          message: `Unmarked ${shortcutMet.droidId} (${VARIANT_STYLES[shortcutMet.variant].label})`,
+          message: `Unmarked ${shortcutMet.droidId} (${getVariantLabel(shortcutMet.variant, shortcutMet.kyberColor)})`,
           droidId: shortcutMet.droidId,
           variant: shortcutMet.variant,
           removedItem: shortcutMet,
@@ -629,15 +641,18 @@ export function App() {
         return;
       }
 
-      const ownedLower = ownedMatches[0];
-      fulfillRebirthReq(droidId, requiredTier);
+      const ownedLower = ownedMatches.find((i) =>
+        canReachRequirement(i.variant, i.kyberColor, requiredTier, requiredColour)
+      );
+      const reqLabel = getVariantLabel(requiredTier, requiredColour);
+      fulfillRebirthReq(droidId, requiredTier, requiredColour);
       if (ownedLower) {
         setUndoNotice({
           id: `${Date.now()}`,
           kind: 'upgraded',
           titleLabel: 'Tier Upgraded',
           source: 'manual',
-          message: `Upgraded ${droidId} (${VARIANT_STYLES[ownedLower.variant].label} → ${VARIANT_STYLES[requiredTier].label})`,
+          message: `Upgraded ${droidId} (${getVariantLabel(ownedLower.variant, ownedLower.kyberColor)} → ${reqLabel})`,
           droidId,
           variant: requiredTier,
           prevVariant: ownedLower.variant,
@@ -649,7 +664,7 @@ export function App() {
           kind: 'added',
           titleLabel: 'Added to Base',
           source: 'manual',
-          message: `Added ${droidId} (${VARIANT_STYLES[requiredTier].label})`,
+          message: `Added ${droidId} (${reqLabel})`,
           droidId,
           variant: requiredTier,
           timestamp: Date.now(),
@@ -2974,6 +2989,7 @@ export function App() {
             options: state.advisorOptions,
             droidId: activeCardToast.droidId,
             variant: activeCardToast.variant,
+            kyberColor: activeCardToast.kyberColor,
             isIconic: activeCardToast.isIconic,
           });
           const timeline = getDroidNeedTimeline(

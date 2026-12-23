@@ -11,11 +11,18 @@ import {
 } from '../sellAdvisor';
 import type { OwnedDroid } from '../../types/game';
 
-function mkDroid(uid: string, droidId: string, variant: OwnedDroid['variant'], location: OwnedDroid['location'] = 'work'): OwnedDroid {
+function mkDroid(
+  uid: string,
+  droidId: string,
+  variant: OwnedDroid['variant'],
+  location: OwnedDroid['location'] = 'work',
+  kyberColor?: OwnedDroid['kyberColor']
+): OwnedDroid {
   return {
     uid,
     droidId,
     variant,
+    ...(kyberColor ? { kyberColor } : {}),
     location,
     addedAt: 1,
     updatedAt: 1,
@@ -455,5 +462,196 @@ describe('sellAdvisor', () => {
         options: DEFAULT_ADVISOR_OPTIONS,
       })
     ).toEqual([]);
+  });
+
+  it('never marks BOTH a direct droid and its covering fusion SAFE_TO_SELL at the same time', () => {
+    const opts = { ...DEFAULT_ADVISOR_OPTIONS, lookaheadScope: 'target' as const, targetRebirth: 35 };
+    // RBC3 RB 25..33 needs LOADLIFTER (up to GALACTIC), LOW-MO is NOT directly required on RBC3 up to RB 35
+    const bothOwned = [
+      mkDroid('ll', 'LOADLIFTER', 'GALACTIC'),
+      mkDroid('lm', 'LOW-MO', 'GALACTIC'),
+    ];
+    const verdicts = evaluateInventory(bothOwned, 'RBC3', 24, opts);
+    // Exactly ONE is kept (LOADLIFTER direct) and the redundant unrequired fusion (LOW-MO) is SAFE_TO_SELL — never both!
+    expect(verdicts['ll'].kind).toBe('KEEP_CURRENT_RB');
+    expect(verdicts['lm'].kind).toBe('SAFE_TO_SELL');
+
+    // Conversely, when a fusion IS directly needed (N-UL on RBC1 RB 50, PURPLE KYBER) and already meets an ingredient (GUNRUNNER RB 43 KYBER):
+    // Keep N-UL for RB 50, mark GUNRUNNER SAFE_TO_SELL with clear fusion coverage detail!
+    const keptFusionInv = [
+      mkDroid('nul', 'N-UL', 'KYBER', 'work', 'PURPLE'),
+      mkDroid('gun', 'GUNRUNNER', 'KYBER', 'work', 'GREEN'),
+    ];
+    const keptFusionVerdicts = evaluateInventory(keptFusionInv, 'RBC1', 42, DEFAULT_ADVISOR_OPTIONS);
+    expect(keptFusionVerdicts['nul'].kind).not.toBe('SAFE_TO_SELL');
+    expect(keptFusionVerdicts['gun'].kind).toBe('SAFE_TO_SELL');
+    expect(keptFusionVerdicts['gun'].detail).toContain('Covered by N-UL');
+
+    // When a covering fusion (RIV-3T) is needed for one uncovered ingredient (IG), it ALSO covers another ingredient (RIC) owned directly!
+    const multiCovInv = [
+      mkDroid('riv', 'RIV-3T', 'KYBER', 'work', 'GREEN'),
+      mkDroid('ric', 'RIC', 'BESKAR'),
+      mkDroid('ig', 'IG', 'BASE'),
+    ];
+    const multiCovVerdicts = evaluateInventory(multiCovInv, 'RBC1', 31, {
+      ...DEFAULT_ADVISOR_OPTIONS,
+      lookaheadScope: 'target',
+      targetRebirth: 40,
+    });
+    expect(multiCovVerdicts['riv'].kind).not.toBe('SAFE_TO_SELL');
+    expect(multiCovVerdicts['ig'].kind).toBe('SAFE_TO_SELL');
+    expect(multiCovVerdicts['ric'].kind).toBe('SAFE_TO_SELL');
+  });
+
+  it('sums fusion ingredient copies across distinct unowned fusions (instead of taking Math.max)', () => {
+    // On RBC1 after RB 38, BB9 is no longer needed directly,
+    // but HV-EE (RB 42, 2x BB9) AND RO-TOR (RB 46, 1x BB9) BOTH consume BB9 = 3 copies total!
+    const inv = [
+      mkDroid('bb1', 'BB9', 'BASE'),
+      mkDroid('bb2', 'BB9', 'BASE'),
+      mkDroid('bb3', 'BB9', 'BASE'),
+      mkDroid('bb4', 'BB9', 'BASE'),
+    ];
+    const verdicts = evaluateInventory(inv, 'RBC1', 38, DEFAULT_ADVISOR_OPTIONS);
+    const keepFusion = inv.filter((i) => verdicts[i.uid].kind === 'KEEP_FUSION');
+    const safeSell = inv.filter((i) => verdicts[i.uid].kind === 'SAFE_TO_SELL');
+    expect(keepFusion).toHaveLength(3);
+    expect(safeSell).toHaveLength(1);
+    expect(keepFusion.map((i) => verdicts[i.uid].fusionTarget).sort()).toEqual([
+      'HV-EE',
+      'HV-EE',
+      'RO-TOR',
+    ]);
+  });
+
+  it('enforces RB 43-50 Kyber minimum activation colors (GREEN < BLUE < PURPLE < YELLOW) and keeps highest color copy', () => {
+    // Verify synced gameData.json has zero UNKNOWN colors and exact RB 49/50 Nova rewards
+    let unknownCount = 0;
+    const colorCounts: Record<string, number> = {};
+    for (const cyc of GAME_DATA.cycles) {
+      for (const step of cyc.steps) {
+        for (const req of step.reqs) {
+          if (req.colour === 'UNKNOWN') unknownCount++;
+          if (req.colour) colorCounts[req.colour] = (colorCounts[req.colour] ?? 0) + 1;
+        }
+      }
+    }
+    expect(unknownCount).toBe(0);
+    expect(colorCounts).toEqual({ BLUE: 42, PURPLE: 48, YELLOW: 24 });
+    expect(GAME_DATA.cycles[0].steps[48].nova).toBe(450);
+    expect(GAME_DATA.cycles[0].steps[49].nova).toBe(500);
+
+    // RBC1 RB 49 requires TRAK-R at YELLOW KYBER
+    // 1. Owning GREEN first + YELLOW second -> MUST keep YELLOW and mark GREEN SAFE_TO_SELL!
+    const invBoth = [
+      mkDroid('trak_green', 'TRAK-R', 'KYBER', 'work', 'GREEN'),
+      mkDroid('trak_yellow', 'TRAK-R', 'KYBER', 'work', 'YELLOW'),
+    ];
+    const vBoth = evaluateInventory(invBoth, 'RBC1', 48, DEFAULT_ADVISOR_OPTIONS);
+    expect(vBoth['trak_yellow'].kind).toBe('KEEP_CURRENT_RB');
+    expect(vBoth['trak_green'].kind).toBe('SAFE_TO_SELL');
+
+    // 2. Owning ONLY BLUE KYBER -> NOT MET! Marked UPGRADE_OWNED / KEEP_UPGRADE needing Yellow Kyber (0 upgrade chips)
+    const invBlue = [mkDroid('trak_blue', 'TRAK-R', 'KYBER', 'work', 'BLUE')];
+    const progBlue = getNextRebirthProgress(invBlue, 'RBC1', 48);
+    const trakSlot = progBlue.slots.find((s) => s.droid === 'TRAK-R')!;
+    expect(trakSlot.requiredColour).toBe('YELLOW');
+    expect(trakSlot.status).toBe('UPGRADE_OWNED');
+    expect(trakSlot.upgradeChipsNeeded).toBeUndefined();
+
+    const vBlue = evaluateInventory(invBlue, 'RBC1', 48, DEFAULT_ADVISOR_OPTIONS);
+    expect(vBlue['trak_blue'].kind).toBe('KEEP_UPGRADE');
+    expect(vBlue['trak_blue'].targetKyberColor).toBe('YELLOW');
+    expect(vBlue['trak_blue'].headline).toContain('Yellow Kyber');
+    expect(vBlue['trak_blue'].upgradeChipsNeeded).toBeUndefined();
+
+    // 3. Owning YELLOW KYBER -> MET!
+    const progYellow = getNextRebirthProgress(
+      [mkDroid('trak_y', 'TRAK-R', 'KYBER', 'work', 'YELLOW')],
+      'RBC1',
+      48
+    );
+    expect(progYellow.slots.find((s) => s.droid === 'TRAK-R')?.status).toBe('MET');
+  });
+
+  it('enforces Scourge vs colored Kyber rules (Scourge covers uncolored RB 36-40 Kyber, never colored RB 43-50 Kyber)', () => {
+    // 1. RBC1 RB 37 needs B1 HEAVY at uncolored KYBER -> SCOURGE satisfies it!
+    const rb37Prog = getNextRebirthProgress(
+      [mkDroid('b1_sc', 'B1 HEAVY', 'SCOURGE')],
+      'RBC1',
+      36
+    );
+    expect(rb37Prog.slots.find((s) => s.droid === 'B1 HEAVY')?.status).toBe('MET');
+
+    // 2. RBC1 RB 50 needs J09-4MN at YELLOW KYBER -> SCOURGE does NOT satisfy it and does NOT hide STELLAR!
+    const rb50ScourgeOnly = [mkDroid('j_sc', 'J09-4MN', 'SCOURGE')];
+    const rb50Prog = getNextRebirthProgress(rb50ScourgeOnly, 'RBC1', 49);
+    expect(rb50Prog.slots.find((s) => s.droid === 'J09-4MN')?.status).toBe('MISSING');
+
+    const rb50Both = [
+      mkDroid('j_sc', 'J09-4MN', 'SCOURGE'),
+      mkDroid('j_st', 'J09-4MN', 'STELLAR'),
+    ];
+    const rb50Verdicts = evaluateInventory(rb50Both, 'RBC1', 49, DEFAULT_ADVISOR_OPTIONS);
+    expect(rb50Verdicts['j_st'].kind).toBe('KEEP_UPGRADE');
+    expect(rb50Verdicts['j_st'].targetKyberColor).toBe('YELLOW');
+    expect(rb50Verdicts['j_sc'].kind).toBe('SAFE_TO_SELL');
+
+    // 3. Owning ONLY N-UL [SCOURGE] at RB 49 (RB 50 needs N-UL PURPLE KYBER) STILL reserves non-Scourge fusion ingredients!
+    const fusionScourgeInv = [
+      mkDroid('nul_sc', 'N-UL', 'SCOURGE'),
+      mkDroid('gun_base', 'GUNRUNNER', 'BASE'),
+      mkDroid('gun_sc', 'GUNRUNNER', 'SCOURGE'),
+    ];
+    const fVerdicts = evaluateInventory(fusionScourgeInv, 'RBC1', 49, DEFAULT_ADVISOR_OPTIONS);
+    expect(fVerdicts['gun_base'].kind).toBe('KEEP_FUSION');
+    expect(fVerdicts['gun_base'].fusionTarget).toBe('N-UL');
+    // Scourge ingredient would fuse into a Scourge N-UL (can't meet Purple Kyber), so don't reserve it for N-UL!
+    expect(fVerdicts['gun_sc'].kind).toBe('SAFE_TO_SELL');
+  });
+
+  it('distinguishes Kyber colors in evaluateScannedCardVerdict so scanning Yellow Kyber never flags as Extra Copy Safe to Sell', () => {
+    const inv = [
+      mkDroid('ty', 'TRAK-R', 'KYBER', 'work', 'YELLOW'),
+      mkDroid('tg', 'TRAK-R', 'KYBER', 'work', 'GREEN'),
+    ];
+    const verdicts = evaluateInventory(inv, 'RBC1', 48, DEFAULT_ADVISOR_OPTIONS);
+
+    const yellowScan = evaluateScannedCardVerdict({
+      inventory: inv,
+      verdicts,
+      cycleId: 'RBC1',
+      currentRebirth: 48,
+      options: DEFAULT_ADVISOR_OPTIONS,
+      droidId: 'TRAK-R',
+      variant: 'KYBER',
+      kyberColor: 'YELLOW',
+    });
+    expect(yellowScan?.kind).toBe('KEEP_CURRENT_RB');
+
+    const greenScan = evaluateScannedCardVerdict({
+      inventory: inv,
+      verdicts,
+      cycleId: 'RBC1',
+      currentRebirth: 48,
+      options: DEFAULT_ADVISOR_OPTIONS,
+      droidId: 'TRAK-R',
+      variant: 'KYBER',
+      kyberColor: 'GREEN',
+    });
+    expect(greenScan?.kind).toBe('SAFE_TO_SELL');
+
+    // Scanning an unlogged BLUE KYBER when YELLOW KYBER is already owned -> SAFE_TO_SELL
+    const blueScan = evaluateScannedCardVerdict({
+      inventory: [mkDroid('ty', 'TRAK-R', 'KYBER', 'work', 'YELLOW')],
+      verdicts: evaluateInventory([mkDroid('ty', 'TRAK-R', 'KYBER', 'work', 'YELLOW')], 'RBC1', 48, DEFAULT_ADVISOR_OPTIONS),
+      cycleId: 'RBC1',
+      currentRebirth: 48,
+      options: DEFAULT_ADVISOR_OPTIONS,
+      droidId: 'TRAK-R',
+      variant: 'KYBER',
+      kyberColor: 'BLUE',
+    });
+    expect(blueScan?.kind).toBe('SAFE_TO_SELL');
   });
 });

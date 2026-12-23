@@ -140,6 +140,7 @@ export interface SellVerdict {
   detail: string;
   targetRb?: number;
   targetVariant?: VariantId;
+  targetKyberColor?: KyberColor;
   fusionTarget?: string;
   upgradeChipsNeeded?: number;
   estimatedChips: number;
@@ -150,7 +151,9 @@ export interface UpgradeOption {
   droidId: string;
   ownedUid: string;
   currentVariant: VariantId;
+  currentKyberColor?: KyberColor;
   targetVariant: VariantId;
+  targetKyberColor?: KyberColor | null;
   upgradeChipsNeeded?: number;
   isFusion: boolean;
 }
@@ -170,11 +173,14 @@ export interface UpcomingNeed {
   droidId: string;
   /** Exact variant required at `firstNeededRb` (the next unmet rebirth step). */
   nextRequiredVariant: VariantId;
+  nextRequiredColour?: KyberColor | null;
   maxRequiredVariant: VariantId;
+  maxRequiredColour?: KyberColor | null;
   firstNeededRb: number;
   rebirthsNeededIn: number[];
   forFusionOf: string[];
   bestOwnedVariant: VariantId | null;
+  bestOwnedKyberColor?: KyberColor;
   bestOwnedDroidId?: string | null;
   status: 'READY' | 'NEEDS_UPGRADE' | 'MISSING';
   upgradeChipsNeeded?: number;

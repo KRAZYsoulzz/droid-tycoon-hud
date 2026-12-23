@@ -2,7 +2,7 @@ import React, { useEffect } from 'react';
 import { Check, Gem, HandHelping, ScanSearch, ShieldCheck, Sparkles, X } from 'lucide-react';
 import { BrandMark } from './Badges';
 
-export const CURRENT_CHANGELOG_VERSION = '2.0.20';
+export const CURRENT_CHANGELOG_VERSION = '2.0.21';
 export const CHANGELOG_SEEN_KEY = 'droid_hud_changelog_seen_version';
 
 interface ChangelogModalProps {
@@ -17,6 +17,20 @@ interface ChangelogEntry {
 }
 
 const CHANGELOG_ITEMS: ChangelogEntry[] = [
+  {
+    title: 'Sell Advisor Accuracy Overhaul',
+    detail:
+      'Fixed the circular direct+fusion bug that could flag both copies Safe to Sell, summed ingredients across multiple unowned fusions instead of taking the max, and separated Kyber colors on live card scans so Yellow Kyber never flags as an extra duplicate.',
+    icon: ShieldCheck,
+    accent: 'text-emerald-300 bg-emerald-500/15 border-emerald-400/35',
+  },
+  {
+    title: 'RB 43–50 Exact Kyber Colors & Scourge Rules',
+    detail:
+      'Synced all 112 exact Blue / Purple / Yellow Kyber minimum color requirements across Paths 1–6 (plus exact RB 20–50 Nova rewards). Enforces GREEN < BLUE < PURPLE < YELLOW and the in-game rule that Scourge counts for uncolored RB 36–40 Kyber, never colored RB 43–50 Kyber.',
+    icon: Gem,
+    accent: 'text-cyan-300 bg-cyan-500/15 border-cyan-400/35',
+  },
   {
     title: 'Rebirth Preview False-Bump Fixed',
     detail:

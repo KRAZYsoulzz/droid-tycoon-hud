@@ -22,6 +22,7 @@ import {
   formatCompactNumber,
   getNextVariant,
   getVariantLabel,
+  getVariantTextClass,
 } from '../../data';
 import type { TrackerState } from '../../store/useTrackerStore';
 import type {
@@ -56,7 +57,7 @@ interface OverviewWorkspaceProps {
   safeToSell: OwnedDroid[];
   safeSellChips: number;
   onCompleteRebirth: (nextRb: number) => void;
-  onFulfillRebirthReq: (droidId: string, requiredTier: VariantId) => void;
+  onFulfillRebirthReq: (droidId: string, requiredTier: VariantId, requiredColour?: string | null) => void;
   onAddDroid: (droidId: string, variant: VariantId, location: DroidLocation) => void;
   onUpdateVariant: (uid: string, variant: VariantId) => void;
   onUpdateLocation: (uid: string, location: DroidLocation) => void;
@@ -220,9 +221,15 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
                 {nextRb.slots.map((slot) => {
                   const isMet = slot.status === 'MET';
                   const isUpgrade = slot.status === 'UPGRADE_OWNED';
-                  const vStyle = VARIANT_STYLES[slot.requiredTier];
+                  const needLabel = getVariantLabel(slot.requiredTier, slot.requiredColour);
+                  const needText = getVariantTextClass(slot.requiredTier, slot.requiredColour);
                   const meta = GAME_DATA.droids[slot.droid];
-                  const ownedStyle = slot.matchedOwned ? VARIANT_STYLES[slot.matchedOwned.variant] : null;
+                  const ownedLabel = slot.matchedOwned
+                    ? getVariantLabel(slot.matchedOwned.variant, slot.matchedOwned.kyberColor)
+                    : null;
+                  const ownedText = slot.matchedOwned
+                    ? getVariantTextClass(slot.matchedOwned.variant, slot.matchedOwned.kyberColor)
+                    : null;
                   const upgradeTargetId =
                     isUpgrade && slot.matchedOwned ? slot.matchedOwned.droidId : slot.droid;
                   const secondaryOptions =
@@ -235,17 +242,19 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
                       title={
                         isMet
                           ? 'Click to unmark owned'
-                          : isUpgrade && ownedStyle
+                          : isUpgrade && ownedLabel
                           ? `${
                               slot.fulfilledViaShortcut ? `Via ${slot.fulfilledViaShortcut} · ` : ''
-                            }Have ${ownedStyle.label} → Upgrade to ${vStyle.label}${
+                            }Have ${ownedLabel} → Upgrade to ${needLabel}${
                               typeof slot.upgradeChipsNeeded === 'number'
                                 ? ` (${slot.upgradeChipsNeeded.toLocaleString()} chips)`
                                 : ''
                             }`
                           : 'Click to mark owned'
                       }
-                      onClick={() => onFulfillRebirthReq(upgradeTargetId, slot.requiredTier)}
+                      onClick={() =>
+                        onFulfillRebirthReq(upgradeTargetId, slot.requiredTier, slot.requiredColour)
+                      }
                       className={`group relative flex flex-col justify-between overflow-hidden rounded-xl text-left cursor-pointer transition-all px-3 py-2.5 ${
                         isMet
                           ? 'glass-tile-emerald hover:brightness-110'
@@ -270,7 +279,7 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
                         )}
                       </div>
                       <div className="mt-1.5 flex items-center justify-between gap-1.5 text-xs">
-                        {isUpgrade && ownedStyle ? (
+                        {isUpgrade && ownedLabel && ownedText ? (
                           <div className="w-full space-y-1">
                             {slot.fulfilledViaShortcut && (
                               <div className="text-[10.5px] font-semibold text-fuchsia-300">
@@ -279,14 +288,10 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
                             )}
                             <div className="flex flex-wrap items-center gap-x-1 gap-y-0.5 text-[11px] leading-snug">
                               <span className="text-slate-300">Have</span>
-                              <span className={`font-semibold ${ownedStyle.text}`}>
-                                {ownedStyle.label}
-                              </span>
+                              <span className={`font-semibold ${ownedText}`}>{ownedLabel}</span>
                               <span className="text-sky-200/75" aria-hidden="true">→</span>
                               <span className="text-slate-300">Need</span>
-                              <span className={`font-semibold ${vStyle.text}`}>
-                                {vStyle.label}
-                              </span>
+                              <span className={`font-semibold ${needText}`}>{needLabel}</span>
                               {typeof slot.upgradeChipsNeeded === 'number' && (
                                 <>
                                   <span className="text-sky-200/45" aria-hidden="true">·</span>
@@ -314,7 +319,11 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
                           </div>
                         ) : (
                           <>
-                            <VariantBadge variant={slot.requiredTier} compact />
+                            <VariantBadge
+                              variant={slot.requiredTier}
+                              kyberColor={slot.requiredColour}
+                              compact
+                            />
                             <span
                               className={`text-[11px] font-semibold shrink-0 ${
                                 isMet ? 'text-emerald-300' : 'text-rose-300'
@@ -580,7 +589,10 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
                   const isUpgrade = verdict?.kind === 'KEEP_UPGRADE';
                   const needsHigher = Boolean(
                     verdict?.targetVariant &&
-                      (VARIANT_RANK[verdict.targetVariant] ?? 1) > (VARIANT_RANK[item.variant] ?? 1)
+                      ((VARIANT_RANK[verdict.targetVariant] ?? 1) > (VARIANT_RANK[item.variant] ?? 1) ||
+                        (verdict.kind === 'KEEP_UPGRADE' &&
+                          verdict.targetVariant === 'KYBER' &&
+                          Boolean(verdict.targetKyberColor)))
                   );
                   const incomeVal = meta?.income?.[item.variant];
                   const incomeLabel =
@@ -658,8 +670,13 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
                             </span>
                             <span className="text-slate-500" aria-hidden="true">→</span>
                             <span className="text-slate-400">Need</span>
-                            <span className={`font-semibold ${VARIANT_STYLES[verdict.targetVariant].text}`}>
-                              {VARIANT_STYLES[verdict.targetVariant].label}
+                            <span
+                              className={`font-semibold ${getVariantTextClass(
+                                verdict.targetVariant,
+                                verdict.targetKyberColor
+                              )}`}
+                            >
+                              {getVariantLabel(verdict.targetVariant, verdict.targetKyberColor)}
                             </span>
                             {typeof verdict.upgradeChipsNeeded === 'number' && (
                               <>
@@ -722,7 +739,10 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
                 const isUpgrade = verdict?.kind === 'KEEP_UPGRADE';
                 const needsHigher = Boolean(
                   verdict?.targetVariant &&
-                    (VARIANT_RANK[verdict.targetVariant] ?? 1) > (VARIANT_RANK[item.variant] ?? 1)
+                    ((VARIANT_RANK[verdict.targetVariant] ?? 1) > (VARIANT_RANK[item.variant] ?? 1) ||
+                      (verdict.kind === 'KEEP_UPGRADE' &&
+                        verdict.targetVariant === 'KYBER' &&
+                        Boolean(verdict.targetKyberColor)))
                 );
 
                 return (
@@ -794,8 +814,13 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
                             </span>
                             <span className="text-slate-500" aria-hidden="true">→</span>
                             <span className="text-slate-400">Need</span>
-                            <span className={`font-semibold ${VARIANT_STYLES[verdict.targetVariant].text}`}>
-                              {VARIANT_STYLES[verdict.targetVariant].label}
+                            <span
+                              className={`font-semibold ${getVariantTextClass(
+                                verdict.targetVariant,
+                                verdict.targetKyberColor
+                              )}`}
+                            >
+                              {getVariantLabel(verdict.targetVariant, verdict.targetKyberColor)}
                             </span>
                             {typeof verdict.upgradeChipsNeeded === 'number' && (
                               <>
@@ -922,10 +947,18 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
                               </span>
                             )}
                             <span className="text-slate-400">Have</span>
-                            <VariantBadge variant={need.bestOwnedVariant} compact />
+                            <VariantBadge
+                              variant={need.bestOwnedVariant}
+                              kyberColor={need.bestOwnedKyberColor}
+                              compact
+                            />
                             <span className="text-slate-500" aria-hidden="true">→</span>
                             <span className="text-slate-400">Need</span>
-                            <VariantBadge variant={need.nextRequiredVariant} compact />
+                            <VariantBadge
+                              variant={need.nextRequiredVariant}
+                              kyberColor={need.nextRequiredColour}
+                              compact
+                            />
                             {typeof need.upgradeChipsNeeded === 'number' && (
                               <>
                                 <span className="text-white/25" aria-hidden="true">·</span>
@@ -955,16 +988,24 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
 
                       <div className="flex items-center gap-2 shrink-0">
                         {!isUpgradeNeed && (
-                          <VariantBadge variant={need.nextRequiredVariant} compact />
+                          <VariantBadge
+                            variant={need.nextRequiredVariant}
+                            kyberColor={need.nextRequiredColour}
+                            compact
+                          />
                         )}
                         <button
                           type="button"
                           onClick={() =>
-                            onFulfillRebirthReq(primaryDroidId, need.nextRequiredVariant)
+                            onFulfillRebirthReq(
+                              primaryDroidId,
+                              need.nextRequiredVariant,
+                              need.nextRequiredColour
+                            )
                           }
                           title={
                             isUpgradeNeed && need.bestOwnedVariant
-                              ? `${isPrimaryFusion ? `Upgrade ${need.bestOwnedDroidId}: ` : 'Upgrade '}${VARIANT_STYLES[need.bestOwnedVariant].label} → ${VARIANT_STYLES[need.nextRequiredVariant].label}${
+                              ? `${isPrimaryFusion ? `Upgrade ${need.bestOwnedDroidId}: ` : 'Upgrade '}${getVariantLabel(need.bestOwnedVariant, need.bestOwnedKyberColor)} → ${getVariantLabel(need.nextRequiredVariant, need.nextRequiredColour)}${
                                   typeof need.upgradeChipsNeeded === 'number'
                                     ? ` (${need.upgradeChipsNeeded.toLocaleString()} chips)`
                                     : ''
@@ -997,9 +1038,17 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
                               <span className="font-semibold text-slate-300">
                                 {opt.isFusion ? `Via ${opt.droidId}` : opt.droidId}
                               </span>
-                              <VariantBadge variant={opt.currentVariant} compact />
+                              <VariantBadge
+                                variant={opt.currentVariant}
+                                kyberColor={opt.currentKyberColor}
+                                compact
+                              />
                               <span className="text-slate-500" aria-hidden="true">→</span>
-                              <VariantBadge variant={opt.targetVariant} compact />
+                              <VariantBadge
+                                variant={opt.targetVariant}
+                                kyberColor={opt.targetKyberColor}
+                                compact
+                              />
                               {typeof opt.upgradeChipsNeeded === 'number' && (
                                 <span className="font-mono-tabular text-slate-300">
                                   · {formatChipCost(opt.upgradeChipsNeeded)}
@@ -1008,8 +1057,14 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
                             </div>
                             <button
                               type="button"
-                              onClick={() => onFulfillRebirthReq(opt.droidId, opt.targetVariant)}
-                              title={`Upgrade ${opt.droidId}: ${VARIANT_STYLES[opt.currentVariant].label} → ${VARIANT_STYLES[opt.targetVariant].label}`}
+                              onClick={() =>
+                                onFulfillRebirthReq(
+                                  opt.droidId,
+                                  opt.targetVariant,
+                                  opt.targetKyberColor
+                                )
+                              }
+                              title={`Upgrade ${opt.droidId}: ${getVariantLabel(opt.currentVariant, opt.currentKyberColor)} → ${getVariantLabel(opt.targetVariant, opt.targetKyberColor)}`}
                               className="shrink-0 rounded border border-white/[0.12] bg-white/[0.04] p-1 text-slate-300 hover:border-sky-300/40 hover:text-sky-200 transition-colors"
                             >
                               <ArrowUp className="h-3 w-3" />
