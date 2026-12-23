@@ -2,7 +2,7 @@ import React, { useEffect } from 'react';
 import { Check, Gem, HandHelping, ScanSearch, ShieldCheck, Sparkles, X } from 'lucide-react';
 import { BrandMark } from './Badges';
 
-export const CURRENT_CHANGELOG_VERSION = '2.0.19';
+export const CURRENT_CHANGELOG_VERSION = '2.0.20';
 export const CHANGELOG_SEEN_KEY = 'droid_hud_changelog_seen_version';
 
 interface ChangelogModalProps {
@@ -17,6 +17,20 @@ interface ChangelogEntry {
 }
 
 const CHANGELOG_ITEMS: ChangelogEntry[] = [
+  {
+    title: 'Rebirth Preview False-Bump Fixed',
+    detail:
+      'Opening the pre-rebirth menu to check requirements can no longer bump your RB level — only the real Rank completion screen with LET\'S GO! advances RB.',
+    icon: ShieldCheck,
+    accent: 'text-emerald-300 bg-emerald-500/15 border-emerald-400/35',
+  },
+  {
+    title: 'Cleaner Sandcrawler Spawn Alerts',
+    detail:
+      'Added a toggle in Watcher settings and a dismiss X button, shortened auto-hide to 30s, and matched Needed strictly to your upcoming path rarities.',
+    icon: ScanSearch,
+    accent: 'text-amber-300 bg-amber-500/15 border-amber-400/35',
+  },
   {
     title: 'Exact 923 Droidex Counter & Scourge Fix',
     detail:

@@ -110,6 +110,7 @@ export function App() {
     updateAdvisorOptions,
     updateTelemetry,
     pushAlert,
+    dismissAlert,
     pushDetection,
     fulfillRebirthReq,
     setScannerConfig,
@@ -1193,20 +1194,26 @@ export function App() {
         }
       }
 
-      // Sandcrawler spawn alerts
-      for (const spawn of parsed.sandcrawlerSpawns) {
-        const isNeeded = upcomingNeeds.some((n) => n.status !== 'READY');
-        pushAlert({
-          variant: spawn.variant,
-          rarity: spawn.rarity,
-          rawText: spawn.rawText,
-          isNeeded,
-        });
-        pushDetection({
-          type: 'sandcrawler',
-          summary: `Sandcrawler Spawn: ${spawn.variant}${spawn.rarity ? ` (${spawn.rarity})` : ''}`,
-          rawLines: [spawn.rawText],
-        });
+      // Sandcrawler spawn alerts (respect toggle & match rarity against actual unready path needs)
+      if (state.sandcrawlerAlerts !== false) {
+        for (const spawn of parsed.sandcrawlerSpawns) {
+          const isNeeded = upcomingNeeds.some((n) => {
+            if (n.status === 'READY') return false;
+            if (!spawn.rarity) return true;
+            return GAME_DATA.droids[n.droidId]?.rarity === spawn.rarity;
+          });
+          pushAlert({
+            variant: spawn.variant,
+            rarity: spawn.rarity,
+            rawText: spawn.rawText,
+            isNeeded,
+          });
+          pushDetection({
+            type: 'sandcrawler',
+            summary: `Sandcrawler Spawn: ${spawn.variant}${spawn.rarity ? ` (${spawn.rarity})` : ''}${isNeeded ? ' · Needed' : ''}`,
+            rawLines: [spawn.rawText],
+          });
+        }
       }
 
       // Commit or cancel a pending Upgrade when the modal closes (also cancel an armed chip-verification
@@ -1692,6 +1699,7 @@ export function App() {
       state.currentRebirth,
       state.cycleId,
       state.inventory,
+      state.sandcrawlerAlerts,
       state.scourgedex,
       state.telemetry.upgradeChipsText,
       state.visitingMode,
@@ -3054,6 +3062,7 @@ export function App() {
           undoNotice={undoNotice}
           onUndoNotice={handleUndoNotice}
           onDismissUndo={() => setUndoNotice(null)}
+          onDismissAlert={dismissAlert}
           onTabChange={setDeckTab}
           onToggleMode={handleToggleMode}
           onMinimize={() => window.droidHud?.minimize()}
@@ -3231,6 +3240,7 @@ export function App() {
         activeCardToast={useFloatingToast ? null : activeCardToast}
         onUndoNotice={handleUndoNotice}
         onDismissUndo={() => setUndoNotice(null)}
+        onDismissAlert={dismissAlert}
         onToggleMode={handleToggleMode}
         onToggleClickThrough={handleToggleClickThrough}
         onScanNow={() => runLiveScan(true)}

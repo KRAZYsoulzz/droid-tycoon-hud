@@ -73,6 +73,7 @@ interface CompactHudProps {
   } | null;
   onUndoNotice: () => void;
   onDismissUndo: () => void;
+  onDismissAlert?: (id?: string) => void;
   onToggleMode: () => void;
   onToggleClickThrough: () => void;
   onScanNow: () => void;
@@ -117,6 +118,7 @@ export const CompactHud: React.FC<CompactHudProps> = ({
   activeCardToast,
   onUndoNotice,
   onDismissUndo,
+  onDismissAlert,
   onToggleMode,
   onToggleClickThrough,
   onScanNow,
@@ -538,7 +540,9 @@ export const CompactHud: React.FC<CompactHudProps> = ({
         />
       )}
 
-      {latestAlert && Date.now() - latestAlert.timestamp < 120_000 && (
+      {state.sandcrawlerAlerts !== false &&
+        latestAlert &&
+        Date.now() - latestAlert.timestamp < 30_000 && (
         <div className="mx-3.5 mt-2 flex items-center justify-between gap-2 rounded-xl glass-tile-amber px-3 py-1.5 text-[11px] text-amber-100">
           <div className="flex items-center gap-1.5 truncate">
             <Radar className="h-3.5 w-3.5 shrink-0 text-amber-300" />
@@ -557,9 +561,21 @@ export const CompactHud: React.FC<CompactHudProps> = ({
               )}
             </span>
           </div>
-          {latestAlert.isNeeded && (
-            <span className="shrink-0 font-bold text-emerald-300">Needed</span>
-          )}
+          <div className="flex items-center gap-1.5 shrink-0">
+            {latestAlert.isNeeded && (
+              <span className="font-bold text-emerald-300">Needed</span>
+            )}
+            {onDismissAlert && (
+              <button
+                type="button"
+                onClick={() => onDismissAlert(latestAlert.id)}
+                aria-label="Dismiss Sandcrawler alert"
+                className="rounded p-0.5 text-amber-200/70 transition-colors hover:bg-white/10 hover:text-white"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            )}
+          </div>
         </div>
       )}
 

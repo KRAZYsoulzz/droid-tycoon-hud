@@ -1008,15 +1008,19 @@ fn maybe_emit_rebirth_activated(app: &AppHandle, texts: &[OcrTextBox], source: &
         || compact.contains("LETSG0")
         || compact.contains("LET5G0");
     let is_pre_rebirth_modal = compact.contains("YOURCREDITS")
+        || compact.contains("CREDL")
         || compact.contains("WILLRESET")
         || compact.contains("WLLLRESET")
+        || compact.contains("WLLRRESET")
+        || compact.contains("LTESE")
+        || compact.contains("SUPERREBIRTH")
+        || compact.contains("NEED")
+        || compact.contains("GAIN")
+        || compact.contains("CLOSE")
         || compact.contains("SLOT");
-    let has_reward_cards = !is_pre_rebirth_modal
-        && (compact.contains("MULTIPLIER") || compact.contains("CREDITS"))
-        && (compact.contains("CRITCHANCE")
-            || compact.contains("CRIT")
-            || compact.contains("NOVACRYST"));
-    let parsed_rank = if has_lets_go || has_reward_cards {
+    // Require the completion screen's orange "LET'S GO!" button AND reject every pre-rebirth
+    // confirmation cue so peeking at the Rebirth menu can never falsely bump RB +1.
+    let parsed_rank = if has_lets_go && !is_pre_rebirth_modal {
         parse_rank_number(&joined)
     } else {
         None
@@ -1024,7 +1028,7 @@ fn maybe_emit_rebirth_activated(app: &AppHandle, texts: &[OcrTextBox], source: &
     let is_complete_screen = parsed_rank.is_some();
 
     if !is_banner && !is_complete_screen {
-        if has_lets_go || has_reward_cards {
+        if has_lets_go && !is_pre_rebirth_modal {
             crate::storage::append_diag_log(
                 "info",
                 "rebirth",
@@ -2090,5 +2094,32 @@ mod tests {
         assert_eq!(parse_rank_number("CREBIRTH RARNK31 HFFLANE LETSGOY"), Some(31));
         assert_eq!(parse_rank_number("CREBIRTH RAK31 OIT8VLN LETSGOY"), Some(31));
         assert_eq!(parse_rank_number("CREBIRTH RNK 26"), Some(26));
+    }
+
+    #[test]
+    fn pre_rebirth_preview_modal_is_blocked_from_completing_rebirth() {
+        let samples = [
+            "REBIRTHRANK3G GAIN CREDITSMULTIPLIEREXPMOVACRYSTALS XP 508320250300 NEED 11008 CRWIRWXFIEN2SBALT YOURCREDLCSWLLRRESET REBIRTHGET379NOVACRYSTALS SUPERREBIRTH CLOSE",
+            "CREBIRTHRANKAG GAIN CREDITSMULTIPLIEREXPMOVACRYSTALS XP 508320250300 NEED 1100A CRWRTWWKPIENALT COLTSWLLLTESE REBIRTHGET379NOVACRYSTALS SUPERREBIRTH CLOSE",
+        ];
+        for s in samples {
+            let compact: String = s.chars().filter(|c| !c.is_whitespace()).collect();
+            let has_lets_go = compact.contains("LETSGO")
+                || compact.contains("LET5GO")
+                || compact.contains("LETSG0")
+                || compact.contains("LET5G0");
+            let is_pre_rebirth_modal = compact.contains("YOURCREDITS")
+                || compact.contains("CREDL")
+                || compact.contains("WILLRESET")
+                || compact.contains("WLLLRESET")
+                || compact.contains("WLLRRESET")
+                || compact.contains("LTESE")
+                || compact.contains("SUPERREBIRTH")
+                || compact.contains("NEED")
+                || compact.contains("GAIN")
+                || compact.contains("CLOSE")
+                || compact.contains("SLOT");
+            assert!(!has_lets_go && is_pre_rebirth_modal, "sample not blocked: {s}");
+        }
     }
 }

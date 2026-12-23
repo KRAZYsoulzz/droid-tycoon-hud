@@ -50,6 +50,7 @@ export interface TrackerState {
   geminiDecisionEnabled: boolean;
   hideFromCapture?: boolean;
   floatingCardToast?: boolean;
+  sandcrawlerAlerts?: boolean;
   hudLayout?: HudLayoutCalibration | null;
   friendSync: FriendSyncConfig;
 }
@@ -131,6 +132,7 @@ export function createInitialState(isElectronOverride?: boolean): TrackerState {
     geminiDecisionEnabled: false,
     hideFromCapture: false,
     floatingCardToast: true,
+    sandcrawlerAlerts: true,
     friendSync: {
       enabled: false,
       shareCode: generateShareCode(),
@@ -682,6 +684,13 @@ export function useTrackerStore() {
     });
   }, []);
 
+  const dismissAlert = useCallback((id?: string) => {
+    setState((s) => ({
+      ...s,
+      alerts: id ? s.alerts.filter((a) => a.id !== id) : [],
+    }));
+  }, []);
+
   const pushDetection = useCallback((event: Omit<DetectionEvent, 'id' | 'timestamp'>) => {
     setState((s) => ({
       ...s,
@@ -753,6 +762,7 @@ export function useTrackerStore() {
           | 'geminiDecisionEnabled'
           | 'hideFromCapture'
           | 'floatingCardToast'
+          | 'sandcrawlerAlerts'
           | 'hudLayout'
         >
       >
@@ -893,6 +903,7 @@ export function useTrackerStore() {
     updateAdvisorOptions,
     updateTelemetry,
     pushAlert,
+    dismissAlert,
     pushDetection,
     fulfillRebirthReq,
     setScannerConfig,

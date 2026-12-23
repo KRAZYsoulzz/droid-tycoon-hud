@@ -57,6 +57,7 @@ interface CommandDeckProps {
   undoNotice: UndoableNotice | null;
   onUndoNotice: () => void;
   onDismissUndo: () => void;
+  onDismissAlert?: (id?: string) => void;
   onTabChange: (tab: DeckTab) => void;
   onToggleMode: () => void;
   onMinimize: () => void;
@@ -115,6 +116,7 @@ interface CommandDeckProps {
         | 'geminiDecisionEnabled'
         | 'hideFromCapture'
         | 'floatingCardToast'
+        | 'sandcrawlerAlerts'
         | 'hudLayout'
         | 'captureEngine'
       >
@@ -163,6 +165,7 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
   undoNotice,
   onUndoNotice,
   onDismissUndo,
+  onDismissAlert,
   onTabChange,
   onToggleMode,
   onMinimize,
@@ -415,7 +418,9 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
           />
         )}
 
-        {latestAlert && Date.now() - latestAlert.timestamp < 120_000 && (
+        {state.sandcrawlerAlerts !== false &&
+          latestAlert &&
+          Date.now() - latestAlert.timestamp < 30_000 && (
           <div className="mx-5 mt-3 flex items-center justify-between gap-3 rounded-xl glass-tile-amber px-4 py-2 text-xs text-amber-100">
             <div className="flex items-center gap-2 truncate">
               <Radar className="h-3.5 w-3.5 shrink-0 text-amber-300" />
@@ -434,11 +439,23 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
                 )}
               </span>
             </div>
-            {latestAlert.isNeeded && (
-              <span className="shrink-0 font-mono-tabular text-xs font-bold text-emerald-300">
-                NEEDED FOR PATH
-              </span>
-            )}
+            <div className="flex items-center gap-2 shrink-0">
+              {latestAlert.isNeeded && (
+                <span className="font-mono-tabular text-xs font-bold text-emerald-300">
+                  NEEDED FOR PATH
+                </span>
+              )}
+              {onDismissAlert && (
+                <button
+                  type="button"
+                  onClick={() => onDismissAlert(latestAlert.id)}
+                  aria-label="Dismiss Sandcrawler alert"
+                  className="rounded p-0.5 text-amber-200/70 transition-colors hover:bg-white/10 hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
           </div>
         )}
 

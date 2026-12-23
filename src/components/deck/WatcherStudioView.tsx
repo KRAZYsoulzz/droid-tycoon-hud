@@ -60,6 +60,7 @@ interface WatcherStudioViewProps {
         | 'geminiDecisionEnabled'
         | 'hideFromCapture'
         | 'floatingCardToast'
+        | 'sandcrawlerAlerts'
         | 'hudLayout'
         | 'captureEngine'
       >
@@ -300,6 +301,11 @@ export const WatcherStudioView: React.FC<WatcherStudioViewProps> = ({
               checked={state.floatingCardToast !== false}
               onChange={(v) => onSetScannerConfig({ floatingCardToast: v })}
               label="Floating card overlay (above game card)"
+            />
+            <ToggleSwitch
+              checked={state.sandcrawlerAlerts !== false}
+              onChange={(v) => onSetScannerConfig({ sandcrawlerAlerts: v })}
+              label="Sandcrawler spawn alerts (chat feed)"
             />
           </div>
         </section>
