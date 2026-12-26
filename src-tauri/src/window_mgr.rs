@@ -10,6 +10,10 @@ use tauri::{
 #[cfg(windows)]
 use windows::Win32::Foundation::{COLORREF, HWND, RECT};
 #[cfg(windows)]
+use windows::Win32::Graphics::Dwm::{
+    DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+};
+#[cfg(windows)]
 use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
 #[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -117,6 +121,32 @@ pub fn apply_rounded_corners(win: &WebviewWindow, clear: bool, radius_px: i32) -
         apply_rounded_corners_for_size(win, rect.right - rect.left, rect.bottom - rect.top, radius_px)
     }
 }
+
+/// Uses Windows 11 DWM rounded corners on the floating toast window (clearing any stale GDI HRGN).
+#[cfg(windows)]
+fn apply_toast_corners(win: &WebviewWindow, w: i32, h: i32) {
+    let Some(hwnd) = get_hwnd(win) else {
+        return;
+    };
+    unsafe {
+        let pref = DWMWCP_ROUND;
+        let ok = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            &pref as *const _ as *const _,
+            std::mem::size_of_val(&pref) as u32,
+        )
+        .is_ok();
+        if ok {
+            let _ = SetWindowRgn(hwnd, None, true);
+        } else {
+            let _ = apply_rounded_corners_for_size(win, w, h, 16);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn apply_toast_corners(_win: &WebviewWindow, _w: i32, _h: i32) {}
 
 #[cfg(not(windows))]
 pub fn apply_rounded_corners(_win: &WebviewWindow, _clear: bool, _radius_px: i32) -> bool {
@@ -711,12 +741,12 @@ pub fn init_toast_window(app: &AppHandle, state: &Mutex<WindowManagerState>) -> 
     set_window_capture_protection(&win, capture_protected);
     let _ = win.set_size(PhysicalSize::new(w as u32, h as u32));
     let _ = win.set_position(PhysicalPosition::new(x, y));
-    apply_rounded_corners_for_size(&win, w, h, 16);
+    apply_toast_corners(&win, w, h);
     let toast_for_ev = win.clone();
     win.on_window_event(move |ev| {
         if let tauri::WindowEvent::Resized(sz) = ev {
             if sz.width > 0 && sz.height > 0 {
-                apply_rounded_corners_for_size(&toast_for_ev, sz.width as i32, sz.height as i32, 16);
+                apply_toast_corners(&toast_for_ev, sz.width as i32, sz.height as i32);
             }
         }
     });
@@ -750,13 +780,13 @@ pub fn show_card_toast(app: &AppHandle, state: &Mutex<WindowManagerState>, paylo
     if moved_or_resized {
         let _ = win.set_size(PhysicalSize::new(w as u32, hh as u32));
         let _ = win.set_position(PhysicalPosition::new(x, y));
-        apply_rounded_corners_for_size(&win, w, hh, 16);
+        apply_toast_corners(&win, w, hh);
     }
     let was_vis = win.is_visible().unwrap_or(false);
     if !was_vis {
         make_toast_non_activating(&win);
         show_window_no_activate(&win);
-        apply_rounded_corners_for_size(&win, w, hh, 16);
+        apply_toast_corners(&win, w, hh);
     }
     true
 }
@@ -775,7 +805,7 @@ pub fn mark_toast_ready(app: &AppHandle, state: &Mutex<WindowManagerState>) -> O
             let _ = win.set_position(PhysicalPosition::new(x, y));
             make_toast_non_activating(&win);
             show_window_no_activate(&win);
-            apply_rounded_corners_for_size(&win, w, hh, 16);
+            apply_toast_corners(&win, w, hh);
         }
     }
     payload
@@ -799,7 +829,7 @@ pub fn resize_card_toast(app: &AppHandle, state: &Mutex<WindowManagerState>, hei
     let (x, y, w, h) = compute_toast_bounds(app, state, monitor_index, next_h, scale);
     let _ = win.set_size(PhysicalSize::new(w as u32, h as u32));
     let _ = win.set_position(PhysicalPosition::new(x, y));
-    apply_rounded_corners_for_size(&win, w, h, 16);
+    apply_toast_corners(&win, w, h);
     next_h
 }
 

@@ -766,6 +766,7 @@ unsafe extern "system" fn visibility_enum_proc(hwnd: HWND, lparam: LPARAM) -> BO
             || cname == "WorkerW"
             || cname == "Shell_TrayWnd"
             || cname == "Shell_SecondaryTrayWnd"
+            || cname == "SmoothShell"
         {
             return BOOL(1);
         }
