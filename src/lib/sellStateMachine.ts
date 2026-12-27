@@ -24,6 +24,7 @@ export interface SellMachineState {
   activeCard: ActiveCardSnapshot | null;
   leftCardAt: number | null;
   pendingSell: PendingSellSnapshot | null;
+  recentlyCancelledSell: { droidId: string; variant: VariantId | null; at: number } | null;
   completedSellAwaitingCard: CompletedSellAwaitingCard | null;
   lastCommittedSaleAt: number;
   lastSellCancelledAt: number;
@@ -43,6 +44,7 @@ export function createInitialSellMachineState(): SellMachineState {
     activeCard: null,
     leftCardAt: null,
     pendingSell: null,
+    recentlyCancelledSell: null,
     completedSellAwaitingCard: null,
     lastCommittedSaleAt: 0,
     lastSellCancelledAt: 0,
@@ -219,10 +221,14 @@ export function onInputSignal(
 
   if (signal.action === 'cancel_sell') {
     const prevId = freshPending?.droidId ?? recentCard?.droidId ?? null;
+    const prevVariant = freshPending?.variant ?? recentCard?.variant ?? null;
     return {
       next: {
         ...state,
         pendingSell: null,
+        recentlyCancelledSell: prevId
+          ? { droidId: prevId, variant: prevVariant, at: now }
+          : state.recentlyCancelledSell,
         completedSellAwaitingCard: null,
         lastSellCancelledAt: now,
       },
@@ -265,6 +271,7 @@ export function onInputSignal(
           activeCard: null,
           leftCardAt: null,
           pendingSell: null,
+          recentlyCancelledSell: null,
           completedSellAwaitingCard: null,
           lastCommittedSaleAt: now,
         },
@@ -378,8 +385,16 @@ export function onModalTransition(
         action: { type: 'none' },
       };
     }
-    const targetDroidId = freshPending?.droidId ?? recentCard?.droidId ?? null;
-    const targetVariant = freshPending?.variant ?? recentCard?.variant ?? null;
+    // If a stray/mismapped mouse cancel fired moments before DROID SOLD! proved the sale succeeded,
+    // recover the exact droid & variant instead of dropping the sale.
+    const cancelledFallback =
+      state.recentlyCancelledSell && now - state.recentlyCancelledSell.at <= 2_500
+        ? state.recentlyCancelledSell
+        : null;
+    const targetDroidId =
+      freshPending?.droidId ?? recentCard?.droidId ?? cancelledFallback?.droidId ?? null;
+    const targetVariant =
+      freshPending?.variant ?? recentCard?.variant ?? cancelledFallback?.variant ?? null;
     if (targetDroidId) {
       return {
         next: {
@@ -388,6 +403,7 @@ export function onModalTransition(
           activeCard: null,
           leftCardAt: null,
           pendingSell: null,
+          recentlyCancelledSell: null,
           completedSellAwaitingCard: null,
           lastCommittedSaleAt: now,
         },
@@ -395,7 +411,9 @@ export function onModalTransition(
           type: 'commit_sell',
           droidId: targetDroidId,
           variant: targetVariant,
-          source: 'droid_sold_banner',
+          source: cancelledFallback && !freshPending?.droidId && !recentCard?.droidId
+            ? 'droid_sold_after_cancel'
+            : 'droid_sold_banner',
         },
       };
     }

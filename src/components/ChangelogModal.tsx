@@ -2,7 +2,7 @@ import React, { useEffect } from 'react';
 import { Check, Gem, HandHelping, ScanSearch, ShieldCheck, Sparkles, X } from 'lucide-react';
 import { BrandMark } from './Badges';
 
-export const CURRENT_CHANGELOG_VERSION = '2.0.25';
+export const CURRENT_CHANGELOG_VERSION = '2.0.26';
 export const CHANGELOG_SEEN_KEY = 'droid_hud_changelog_seen_version';
 
 interface ChangelogModalProps {
@@ -17,6 +17,13 @@ interface ChangelogEntry {
 }
 
 const CHANGELOG_ITEMS: ChangelogEntry[] = [
+  {
+    title: 'Stronger Anti-Flicker Card Lock, Sales & Fast Upgrades',
+    detail:
+      'Hard-locked open droid cards to their first confirmed tier to stop multi-logging flicker tiers, recovered sales when a stray cancel click fires right before DROID SOLD!, fixed switching upgrade modals dropping the previous promotion, and tightened upgrade timers.',
+    icon: ShieldCheck,
+    accent: 'text-emerald-300 bg-emerald-500/15 border-emerald-400/35',
+  },
   {
     title: 'Fixed World Signs & Chat Hijacking Card Variants',
     detail:

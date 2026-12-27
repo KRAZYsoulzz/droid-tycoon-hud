@@ -246,4 +246,35 @@ describe('sellStateMachine', () => {
     );
     expect(jump.action.type).toBe('none');
   });
+
+  it('recovers and commits a sale when DROID SOLD! appears right after a stray cancel_sell click (DRK-1 PROBE episode)', () => {
+    let st = createInitialSellMachineState();
+    st = onDroidCardResolved(st, { droidId: 'DRK-1 PROBE', variant: 'KYBER' }, 1000).next;
+    st = onInputSignal(st, { action: 'click_sell', source: 'hook_mouse_sell', screenKind: 'droid_card' }, 1100).next;
+    st = onModalTransition(st, 'sell_modal', 1200).next;
+    st = onInputSignal(st, { action: 'cancel_sell', source: 'hook_mouse_cancel', screenKind: 'sell_modal' }, 1500).next;
+
+    // 72ms later DROID SOLD! proves the sale actually went through (activeCard still fresh)!
+    const sold = onModalTransition(st, 'droid_sold', 1572);
+    expect(sold.action).toEqual({
+      type: 'commit_sell',
+      droidId: 'DRK-1 PROBE',
+      variant: 'KYBER',
+      source: 'droid_sold_banner',
+    });
+
+    // Even if activeCard had already expired after leaving the card (>1.8s), recentlyCancelledSell still recovers it!
+    let st2 = createInitialSellMachineState();
+    st2 = onDroidCardResolved(st2, { droidId: 'DRK-1 PROBE', variant: 'KYBER' }, 1000).next;
+    st2 = onModalTransition(st2, 'hud', 1100).next;
+    st2 = onInputSignal(st2, { action: 'click_sell', source: 'hook_mouse_sell', screenKind: 'sell_modal' }, 1200).next;
+    st2 = onInputSignal(st2, { action: 'cancel_sell', source: 'hook_mouse_cancel', screenKind: 'sell_modal' }, 2950).next;
+    const soldLate = onModalTransition(st2, 'droid_sold', 3500);
+    expect(soldLate.action).toEqual({
+      type: 'commit_sell',
+      droidId: 'DRK-1 PROBE',
+      variant: 'KYBER',
+      source: 'droid_sold_after_cancel',
+    });
+  });
 });
