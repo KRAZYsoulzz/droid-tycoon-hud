@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { CheckCircle2, Sparkles, Trash2, X } from 'lucide-react';
 import { formatCompactNumber } from '../data';
 import type { NewlySellableDroid } from '../lib/sellAdvisor';
@@ -21,6 +21,18 @@ export const RebirthSellModal: React.FC<RebirthSellModalProps> = ({
   onSellAll,
   onDismiss,
 }) => {
+  const onDismissRef = useRef(onDismiss);
+  onDismissRef.current = onDismiss;
+  const pausedRef = useRef(false);
+
+  // Auto-dismiss 5s after RB unless the user hovers over the popup
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      if (!pausedRef.current) onDismissRef.current();
+    }, 5000);
+    return () => window.clearInterval(id);
+  }, [notice.prevRb, notice.nextRb, notice.items.length]);
+
   const totalCredits = notice.items.reduce((sum, i) => sum + (i.estimatedCredits || 0), 0);
   const totalChips = notice.items.reduce((sum, i) => sum + (i.estimatedChips || 0), 0);
 
@@ -32,6 +44,12 @@ export const RebirthSellModal: React.FC<RebirthSellModalProps> = ({
       aria-label="Newly Safe to Sell after Rebirth"
     >
       <div
+        onMouseEnter={() => {
+          pausedRef.current = true;
+        }}
+        onMouseLeave={() => {
+          pausedRef.current = false;
+        }}
         className="w-full max-w-[340px] overflow-hidden rounded-2xl border-2 border-[#10f0a0]/85 text-slate-100 shadow-[0_0_28px_rgba(16,240,160,0.28)]"
         style={{
           backgroundColor: '#050b10',

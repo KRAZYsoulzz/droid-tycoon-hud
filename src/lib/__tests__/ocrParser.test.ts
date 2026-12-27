@@ -1284,6 +1284,40 @@ describe('ocrParser', () => {
       rarity: 'MYTHIC',
     });
   });
+
+  it('recognizes COURGE/QUAGE typos for SCOURGE DRFT-R and strips glued ICRAFTED KYBER sign', () => {
+    const drftScourge = parseScannerFrame({
+      ok: true,
+      screenKind: 'droid_card',
+      rois: {
+        droid_card_name: ['DRFT-R', 'ICRAFTED KYBER.'],
+        droid_card_meta: ['ICRAFTED KYBER.', 'DRFT-R', 'COURGE MYTHIC', '649.60K/s'],
+        droid_card_actions: ['WORK 33/33', 'FUSION 3/3', 'LOUNGE 13/13', 'CUSTOMIZE', 'SELL', 'CLOSE'],
+      },
+    });
+    expect(drftScourge.modal).toMatchObject({
+      kind: 'droid_card',
+      droidId: 'DRFT-R',
+      variant: 'SCOURGE',
+      rarity: 'MYTHIC',
+    });
+
+    const drftQuage = parseScannerFrame({
+      ok: true,
+      screenKind: 'droid_card',
+      rois: {
+        droid_card_name: ['DRFT-R', 'ROIDS CRAFTED KYBER,'],
+        droid_card_meta: ['DRFT-R', 'QUAGE MYTHIC', '649.60K/s'],
+        droid_card_actions: ['WORK 33/33', 'FUSION 3/3', 'LOUNGE 13/13', 'CUSTOMIZE', 'SELL', 'CLOSE'],
+      },
+    });
+    expect(drftQuage.modal).toMatchObject({
+      kind: 'droid_card',
+      droidId: 'DRFT-R',
+      variant: 'SCOURGE',
+      rarity: 'MYTHIC',
+    });
+  });
 });
 
 

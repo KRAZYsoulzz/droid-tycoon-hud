@@ -2,7 +2,7 @@ import React, { useEffect } from 'react';
 import { Check, Gem, HandHelping, ScanSearch, ShieldCheck, Sparkles, X } from 'lucide-react';
 import { BrandMark } from './Badges';
 
-export const CURRENT_CHANGELOG_VERSION = '2.0.27';
+export const CURRENT_CHANGELOG_VERSION = '2.0.28';
 export const CHANGELOG_SEEN_KEY = 'droid_hud_changelog_seen_version';
 
 interface ChangelogModalProps {
@@ -17,6 +17,13 @@ interface ChangelogEntry {
 }
 
 const CHANGELOG_ITEMS: ChangelogEntry[] = [
+  {
+    title: 'Post-RB Safe-to-Sell Auto-Dismiss & Better Scourge OCR',
+    detail:
+      'The post-rebirth Safe-to-Sell popup now auto-dismisses after 5 seconds (pauses on hover). Added COURGE/QUAGE OCR aliases and stripped glued ICRAFTED signs so Scourge cards like DRFT-R log cleanly.',
+    icon: ShieldCheck,
+    accent: 'text-emerald-300 bg-emerald-500/15 border-emerald-400/35',
+  },
   {
     title: 'Ignore Own Toast/HUD in OCR & Match Glued Sell Buttons',
     detail:

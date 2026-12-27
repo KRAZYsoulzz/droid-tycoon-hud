@@ -465,6 +465,8 @@ const VARIANT_OCR_ALIASES: Record<string, VariantId> = {
   SCOURCE: 'SCOURGE',
   SCOUR6E: 'SCOURGE',
   SCOURG: 'SCOURGE',
+  COURGE: 'SCOURGE',
+  QUAGE: 'SCOURGE',
 };
 
 function normalizeVariantOcrToken(word: string): string {
@@ -1426,7 +1428,7 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
       rawSummary.push('Ignored Rebirth/Status modal inside card pass');
     } else if (ownerControlsPresent) {
       const isNoiseCardLine = (l: string) =>
-        /spawned|spawne?d\s+a[t)]|sandcrawler|live\s*panel|ltve\s*pangl|safe\s*to\b|sefe\s*to\s*sel|stellar\s*s[u1i]rg|crafting\s*b[o0]{2}st|fish\s*f[o0]r\s*scrap|protocol\s*crate|droid\s*\(|keep\s*[·.]|logged\s+to\s+base|next\s+needed|max\s+needed|kept\s+copy\s+covers|\+(?:green|blue|purple|yellow|red|unact[a-z]*)?\s*kyber|upgrade\s*for|covers\s+|\bc[ra]{2}fted\b|(?:d|t|r)?[o0][i1h]ds?\s*c[ra]{2}ft|\b(?:kyber|kvber|hyber)\s+dro[i1l]d\b|\brol(?:l|a)e?d?\s+a\b|\brai?n[sz][ud]w\s+tr/i.test(
+        /spawned|spawne?d\s+a[t)]|sandcrawler|live\s*panel|ltve\s*pangl|safe\s*to\b|sefe\s*to\s*sel|stellar\s*s[u1i]rg|crafting\s*b[o0]{2}st|fish\s*f[o0]r\s*scrap|protocol\s*crate|droid\s*\(|keep\s*[·.]|logged\s+to\s+base|next\s+needed|max\s+needed|kept\s+copy\s+covers|\+(?:green|blue|purple|yellow|red|unact[a-z]*)?\s*kyber|upgrade\s*for|covers\s+|c[ra]{2}fted|(?:d|t|r)?[o0][i1h]ds?\s*c[ra]{2}ft|\b(?:kyber|kvber|hyber)\s+dro[i1l]d\b|\brol(?:l|a)e?d?\s+a\b|\brai?n[sz][ud]w\s+tr/i.test(
           l
         );
       const cleanCardName = cardName.filter((l) => !isNoiseCardLine(l));
