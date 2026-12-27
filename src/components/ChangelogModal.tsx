@@ -2,7 +2,7 @@ import React, { useEffect } from 'react';
 import { Check, Gem, HandHelping, ScanSearch, ShieldCheck, Sparkles, X } from 'lucide-react';
 import { BrandMark } from './Badges';
 
-export const CURRENT_CHANGELOG_VERSION = '2.0.29';
+export const CURRENT_CHANGELOG_VERSION = '2.0.30';
 export const CHANGELOG_SEEN_KEY = 'droid_hud_changelog_seen_version';
 
 interface ChangelogModalProps {
@@ -17,6 +17,13 @@ interface ChangelogEntry {
 }
 
 const CHANGELOG_ITEMS: ChangelogEntry[] = [
+  {
+    title: 'Inactive Kyber Color Fix',
+    detail:
+      'Cards showing INACTIVE / VISIT HUYANG TO ACTIVATE! no longer inherit a Kyber color (like Purple Kyber) from another copy in your base or from stray header text.',
+    icon: Gem,
+    accent: 'text-cyan-300 bg-cyan-500/15 border-cyan-400/35',
+  },
   {
     title: 'Windows Soul Compatibility Fix',
     detail:

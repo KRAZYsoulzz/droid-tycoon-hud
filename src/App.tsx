@@ -688,7 +688,8 @@ export function App() {
       kyberColor?: KyberColor,
       detectedLocation: DroidLocation = 'work',
       frameHash?: string,
-      explicitIconic?: boolean
+      explicitIconic?: boolean,
+      isInactiveKyber = false
     ) => {
       const iconicCard = isIconicDroidId(droidId, explicitIconic);
 
@@ -729,9 +730,10 @@ export function App() {
         executeSellAction(action);
       }
 
-      // Always show the live Droid Info Panel toast while the card is open (even if already in base)
+      // Always show the live Droid Info Panel toast while the card is open (even if already in base).
+      // Never inherit a color from another Kyber copy in inventory when the card on screen is explicitly INACTIVE.
       const existingKyberColor =
-        variant === 'KYBER'
+        variant === 'KYBER' && !isInactiveKyber
           ? kyberColor ??
             state.inventory.find((i) => i.droidId === droidId && i.variant === 'KYBER')?.kyberColor
           : undefined;
@@ -1687,7 +1689,8 @@ export function App() {
           card.kyberColor,
           card.detectedLocation ?? 'work',
           res.frameHash,
-          card.isIconic
+          card.isIconic,
+          Boolean(card.isInactiveKyber)
         );
         return {
           needsDecisionFallback: false,

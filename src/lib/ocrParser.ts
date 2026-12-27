@@ -42,6 +42,7 @@ export interface ParsedDroidCard {
   droidId: string;
   variant: VariantId | null;
   kyberColor?: KyberColor;
+  isInactiveKyber?: boolean;
   rarity: RarityId | null;
   isIconic?: boolean;
   unlistedIconic?: boolean;
@@ -1598,11 +1599,15 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
             ocrMetaVariant ??
             visualHint ??
             (isIconicDroid ? 'BASE' : null);
-          const kyberColor =
-            resolved.kyberColor ??
-            (variant === 'KYBER'
-              ? headerKyberColor ?? extractKyberColorFromLines(cardAllMeta)
-              : undefined);
+          const isInactiveKyberCard =
+            variant === 'KYBER' &&
+            /\b(?:INACT[I1]V[E3]|VISIT\s+HUYANG|HUYANG\s+TO\s+ACTIVAT)\b/i.test(cardTextUpper);
+          const kyberColor = isInactiveKyberCard
+            ? undefined
+            : resolved.kyberColor ??
+              (variant === 'KYBER'
+                ? headerKyberColor ?? extractKyberColorFromLines(cardAllMeta)
+                : undefined);
           const rarity = canonicalRarity ?? explicitCardRarity ?? null;
 
           modal = {
@@ -1610,6 +1615,7 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
             droidId: resolved.droidId,
             variant,
             ...(kyberColor ? { kyberColor } : {}),
+            ...(isInactiveKyberCard ? { isInactiveKyber: true } : {}),
             rarity,
             ...(isIconicDroid ? { isIconic: true } : {}),
             hasOwnerControls: true,

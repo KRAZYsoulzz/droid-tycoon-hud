@@ -1318,6 +1318,28 @@ describe('ocrParser', () => {
       rarity: 'MYTHIC',
     });
   });
+
+  it('never assigns a Kyber color on an explicitly INACTIVE card even with stray color text', () => {
+    const inactiveB2 = parseScannerFrame({
+      ok: true,
+      screenKind: 'droid_card',
+      rois: {
+        droid_card_name: ['B2 HEAVY', 'INACTIVE', 'VISIT HUYANG TO ACTIVATE!'],
+        droid_card_meta: ['KYBER EPIC', 'PURPLE', 'INACTIVE', 'VISIT HUYANG TO ACTIVATE!'],
+        droid_card_actions: ['WORK 9/20', 'SWAP 2/2', 'FUSION 0/3'],
+      },
+    });
+    expect(inactiveB2.modal).toMatchObject({
+      kind: 'droid_card',
+      droidId: 'B2 HEAVY',
+      variant: 'KYBER',
+      rarity: 'EPIC',
+      isInactiveKyber: true,
+    });
+    if (inactiveB2.modal?.kind === 'droid_card') {
+      expect(inactiveB2.modal.kyberColor).toBeUndefined();
+    }
+  });
 });
 
 
