@@ -1134,7 +1134,7 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
                     type="button"
                     onClick={() =>
                       onUpdateAdvisorOptions({
-                        targetRebirth: Math.min(50, state.advisorOptions.targetRebirth + 1),
+                        targetRebirth: Math.min(55, state.advisorOptions.targetRebirth + 1),
                       })
                     }
                     className="px-2 py-0.5 text-slate-300 hover:text-white"

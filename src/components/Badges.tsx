@@ -36,9 +36,18 @@ export const VariantBadge: React.FC<{
   size?: 'sm' | 'md';
 }> = ({ variant, kyberColor, size = 'sm' }) => {
   const normColor = normalizeKyberColor(kyberColor);
+  const isUnactivatedKyber = variant === 'KYBER' && !normColor;
   const st =
     variant === 'KYBER' && normColor && KYBER_COLOR_STYLES[normColor]
       ? KYBER_COLOR_STYLES[normColor]
+      : isUnactivatedKyber
+      ? {
+          label: 'Kyber · Unact',
+          badgeBg: 'bg-slate-200/10',
+          border: 'border-slate-200/35',
+          text: 'text-slate-100',
+          swatch: 'bg-white',
+        }
       : VARIANT_STYLES[variant] ?? VARIANT_STYLES.BASE;
   return (
     <span

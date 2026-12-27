@@ -9,7 +9,7 @@ export type VariantId =
   | 'KYBER'
   | 'SCOURGE';
 
-export type KyberColor = 'GREEN' | 'BLUE' | 'PURPLE' | 'YELLOW';
+export type KyberColor = 'GREEN' | 'BLUE' | 'PURPLE' | 'YELLOW' | 'RED';
 export type RarityId = 'COMMON' | 'RARE' | 'EPIC' | 'LEGENDARY' | 'MYTHIC' | 'ICONIC';
 export type DroidTypeId = 'WORKER' | 'ASTROMECH' | 'BATTLE' | 'PROTOCOL';
 export type CycleId = 'RBC1' | 'RBC2' | 'RBC3' | 'RBC4' | 'RBC5' | 'RBC6';

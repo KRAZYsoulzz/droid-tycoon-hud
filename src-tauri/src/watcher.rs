@@ -559,8 +559,10 @@ pub fn scan_droidex_active_tab(hdr: &HeaderSlice) -> Option<String> {
                     let pg = strip[o + 1];
                     let pb = strip[o + 2];
                     let is_orange = pr >= 190 && pg >= 55 && pg <= 165 && pb <= 60;
+                    // On KYBER, the active sidebar border cycles/tints to yellow/orange/colors.
+                    let is_kyber_yellow = variant == "KYBER" && pr >= 190 && pg >= 170 && pb <= 90;
                     let is_scourge_magenta = variant == "SCOURGE" && pr >= 140 && pb >= 140 && pg <= 80;
-                    if is_orange || is_scourge_magenta {
+                    if is_orange || is_kyber_yellow || is_scourge_magenta {
                         orange += 1;
                     }
                 }
@@ -574,35 +576,64 @@ pub fn scan_droidex_active_tab(hdr: &HeaderSlice) -> Option<String> {
     best.map(|(v, _)| v.to_string())
 }
 
-/// Detects which Kyber color filter dot is active on the Droidex KYBER tab via the yellow
-/// triangle pointer sitting strictly above the 5 COLOR dots:
-/// White=UNACTIVATED, Green, Blue, Purple, Yellow (none of the 5 dots is "ALL"!).
+/// Shift-proof Droidex KYBER color filter detector:
+/// Finds the yellow triangle pointer anywhere along `y: 0.155..0.175, x: 0.28..0.54`,
+/// then samples the RGB color of the circular dot directly below it (`y: 0.182..0.198`).
+/// Immune to badge-width shifts (`1/101` vs `67/101` vs `100/101`) and supports all 6 colors:
+/// White=UNACTIVATED, Green, Blue, Purple, Yellow, Red.
 pub fn scan_droidex_kyber_filter(hdr: &HeaderSlice) -> Option<String> {
-    const DOTS: [(&str, f64, f64); 5] = [
-        ("UNACTIVATED", 0.324, 0.346),
-        ("GREEN", 0.349, 0.371),
-        ("BLUE", 0.374, 0.396),
-        ("PURPLE", 0.399, 0.421),
-        ("YELLOW", 0.424, 0.446),
-    ];
-    let mut best: Option<(&str, u32)> = None;
-    for &(label, x0, x1) in &DOTS {
-        if let Some((strip, sw, sh)) = slice_norm_from_header(hdr, x0, 0.155, x1, 0.175) {
-            let mut yellow = 0u32;
-            for y in 0..sh {
-                for x in 0..sw {
-                    let o = (y * sw + x) * 4;
-                    if strip[o] > 200 && strip[o + 1] > 180 && strip[o + 2] < 90 {
-                        yellow += 1;
-                    }
-                }
-            }
-            if yellow >= 20 && best.map(|(_, b)| yellow > b).unwrap_or(true) {
-                best = Some((label, yellow));
+    let (strip, sw, sh) = slice_norm_from_header(hdr, 0.28, 0.155, 0.54, 0.175)?;
+    let mut sum_x = 0u64;
+    let mut count = 0u64;
+    for y in 0..sh {
+        for x in 0..sw {
+            let o = (y * sw + x) * 4;
+            if strip[o] > 200 && strip[o + 1] > 180 && strip[o + 2] < 90 {
+                sum_x += x as u64;
+                count += 1;
             }
         }
     }
-    best.map(|(l, _)| l.to_string())
+    if count < 20 {
+        return None;
+    }
+    let tx = 0.28 + ((sum_x as f64) / (count as f64)) / (sw.max(1) as f64) * (0.54 - 0.28);
+    let (dot, dw, dh) = slice_norm_from_header(hdr, tx - 0.005, 0.182, tx + 0.005, 0.198)?;
+    let mut sr = 0u64;
+    let mut sg = 0u64;
+    let mut sb = 0u64;
+    let mut n = 0u64;
+    for y in 0..dh {
+        for x in 0..dw {
+            let o = (y * dw + x) * 4;
+            sr += dot[o] as u64;
+            sg += dot[o + 1] as u64;
+            sb += dot[o + 2] as u64;
+            n += 1;
+        }
+    }
+    if n == 0 {
+        return None;
+    }
+    let r = sr / n;
+    let g = sg / n;
+    let b = sb / n;
+    let label = if r > 200 && g > 200 && b > 200 {
+        "UNACTIVATED"
+    } else if g > 190 && r < 180 && b < 90 {
+        "GREEN"
+    } else if b > 190 && g > 140 && r < 90 {
+        "BLUE"
+    } else if b > 190 && r > 110 && g < 90 {
+        "PURPLE"
+    } else if r > 200 && g > 180 && b < 90 {
+        "YELLOW"
+    } else if r > 190 && g < 90 && b < 140 {
+        "RED"
+    } else {
+        return None;
+    };
+    Some(label.to_string())
 }
 
 /// Scans all 10 slots of the 5x2 SELECT DROID modal grid (used by Syndicate & Scourgedex turn-ins)
@@ -694,6 +725,141 @@ struct CenterOcrOutput {
     droidex_active_tab: Option<String>,
     droidex_kyber_filter: Option<String>,
     select_droid_slots: Option<Vec<SelectDroidSlotScan>>,
+}
+
+/// Samples the pixels inside a Droid Card's "KYBER" text bounding box in the native header slice
+/// so activated Kyber cards (where the word "KYBER" itself is tinted Red/Yellow/Purple/Blue/Green
+/// instead of spelling the color name!) resolve accurately without extra OCR.
+/// Returns `None` for white/grey Unactivated Kyber text.
+fn classify_kyber_text_color_in_rect(
+    hdr: &HeaderSlice,
+    x0: usize,
+    y0: usize,
+    x1: usize,
+    y1: usize,
+) -> Option<&'static str> {
+    let hx1 = hdr.x0 + hdr.w;
+    let hy1 = hdr.y0 + hdr.h;
+    let cx0 = x0.clamp(hdr.x0, hx1.saturating_sub(1));
+    let cy0 = y0.clamp(hdr.y0, hy1.saturating_sub(1));
+    let cx1 = x1.clamp((cx0 + 1).min(hx1), hx1);
+    let cy1 = y1.clamp((cy0 + 1).min(hy1), hy1);
+    if cx1 <= cx0 + 2 || cy1 <= cy0 + 2 {
+        return None;
+    }
+
+    // Estimate background median from the top & bottom rows so glowing rarity backdrops
+    // (EPIC purple, MYTHIC pink, LEGENDARY orange) never drown out the painted "KYBER" letters!
+    let mut brs = Vec::with_capacity((cx1 - cx0) * 4);
+    let mut bgs = Vec::with_capacity((cx1 - cx0) * 4);
+    let mut bbs = Vec::with_capacity((cx1 - cx0) * 4);
+    for y in [cy0, cy0 + 1, cy1 - 2, cy1 - 1] {
+        let row = (y - hdr.y0) * hdr.w;
+        for x in cx0..cx1 {
+            let o = (row + (x - hdr.x0)) * 4;
+            brs.push(hdr.rgba[o]);
+            bgs.push(hdr.rgba[o + 1]);
+            bbs.push(hdr.rgba[o + 2]);
+        }
+    }
+    brs.sort_unstable();
+    bgs.sort_unstable();
+    bbs.sort_unstable();
+    let mid = brs.len() / 2;
+    let br = brs[mid] as i32;
+    let bg = bgs[mid] as i32;
+    let bb = bbs[mid] as i32;
+
+    let mut green = 0u32;
+    let mut blue = 0u32;
+    let mut purple = 0u32;
+    let mut yellow = 0u32;
+    let mut red = 0u32;
+    for y in cy0..cy1 {
+        let row = (y - hdr.y0) * hdr.w;
+        for x in cx0..cx1 {
+            let o = (row + (x - hdr.x0)) * 4;
+            let r = hdr.rgba[o];
+            let g = hdr.rgba[o + 1];
+            let b = hdr.rgba[o + 2];
+            let dist = (r as i32 - br).abs() + (g as i32 - bg).abs() + (b as i32 - bb).abs();
+            if dist < 110 || r.max(g).max(b) < 165 {
+                continue;
+            }
+            if g > 180 && r < 195 && b < 110 {
+                green += 1;
+            } else if b > 170 && g > 130 && r < 100 {
+                blue += 1;
+            } else if b > 170 && r > 105 && g < 100 {
+                purple += 1;
+            } else if r > 195 && g > 190 && b < 95 && (r as i32) + 15 >= (g as i32) {
+                yellow += 1;
+            } else if r > 180 && g < 85 && b < 130 {
+                red += 1;
+            }
+        }
+    }
+    let best = [
+        ("GREEN", green),
+        ("BLUE", blue),
+        ("PURPLE", purple),
+        ("YELLOW", yellow),
+        ("RED", red),
+    ]
+    .into_iter()
+    .max_by_key(|&(_, c)| c)?;
+    if best.1 >= 15 {
+        Some(best.0)
+    } else {
+        None
+    }
+}
+
+fn maybe_annotate_kyber_card_color(res: &mut OcrDetectResult, hdr: &HeaderSlice) {
+    let joined: String = res
+        .texts
+        .iter()
+        .map(|t| t.text.to_uppercase())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let has_kyber =
+        joined.contains("KYBER") || joined.contains("KVBER") || joined.contains("KY8ER");
+    let has_explicit_color = ["GREEN", "BLUE", "PURPLE", "YELLOW", "RED"]
+        .iter()
+        .any(|c| joined.contains(c));
+    if !has_kyber || has_explicit_color {
+        return;
+    }
+    let rw = res.resized_image_width.max(1) as f32;
+    let rh = res.resized_image_height.max(1) as f32;
+    let sx = (hdr.full_w as f32) / rw;
+    let sy = (hdr.full_h as f32) / rh;
+    let candidate = res
+        .texts
+        .iter()
+        .find(|tb| {
+            let u = tb.text.to_uppercase();
+            let cx = (tb.bbox[0][0] + tb.bbox[2][0]) * 0.5 / rw;
+            let cy = (tb.bbox[0][1] + tb.bbox[2][1]) * 0.5 / rh;
+            cx < 0.55
+                && cy > 0.22
+                && cy < 0.62
+                && (u.contains("KYBER") || u.contains("KVBER") || u.contains("KY8ER"))
+        })
+        .cloned();
+    if let Some(kb) = candidate {
+        let x0 = (kb.bbox[0][0].min(kb.bbox[3][0]) * sx).max(0.0) as usize;
+        let y0 = (kb.bbox[0][1].min(kb.bbox[1][1]) * sy).max(0.0) as usize;
+        let x1 = (kb.bbox[1][0].max(kb.bbox[2][0]) * sx).max(0.0) as usize;
+        let y1 = (kb.bbox[2][1].max(kb.bbox[3][1]) * sy).max(0.0) as usize;
+        if let Some(color) = classify_kyber_text_color_in_rect(hdr, x0, y0, x1, y1) {
+            res.texts.push(OcrTextBox {
+                text: format!("{color} KYBER"),
+                mean: 0.99,
+                bbox: kb.bbox,
+            });
+        }
+    }
 }
 
 fn extract_center_boxes(
@@ -881,7 +1047,7 @@ fn extract_center_boxes(
                         if [
                             "DEFAULT", "GOLD", "DIAMOND", "RAINBOW", "BESKAR", "GALACTIC",
                             "STELLAR", "KYBER", "KVBER", "KY8ER", "SCOURGE", "PURPLE", "GREEN",
-                            "BLUE", "YELLOW",
+                            "BLUE", "YELLOW", "RED",
                         ]
                         .iter()
                         .any(|kw| u.contains(kw))
@@ -914,6 +1080,12 @@ fn extract_center_boxes(
                     }
                 }
             }
+        }
+    }
+
+    if looks_like_card {
+        if let Some(hdr) = header {
+            maybe_annotate_kyber_card_color(&mut res, hdr);
         }
     }
 
@@ -960,7 +1132,7 @@ fn parse_rank_number(joined: &str) -> Option<u32> {
                             })
                             .collect();
                         if let Ok(n) = normalized.parse::<u32>() {
-                            if (1..=50).contains(&n) {
+                            if (1..=55).contains(&n) {
                                 return Some(n);
                             }
                         }
@@ -2055,6 +2227,52 @@ mod tests {
                 scan_droidex_kyber_filter(&hdr).as_deref(),
                 Some(expected_color),
                 "{fname} kyber color filter mismatch"
+            );
+        }
+
+        // Verify shift-proof 6-dot KYBER filter (RED at 1/101 shifted left, UNACTIVATED at 67/101 shifted right!)
+        let shifted_kyber = vec![
+            ("media_1798328285106_17dad32a.jpg", "RED"),
+            ("media_1798328287500_29588444.jpg", "UNACTIVATED"),
+        ];
+        for (fname, exp) in shifted_kyber {
+            let p = brain.join(fname);
+            assert!(p.exists(), "missing {:?}", p);
+            let img = image::open(&p).expect("open shifted kyber").to_rgba8();
+            let (w, h) = img.dimensions();
+            let hdr = slice_header_band(img.as_raw(), w as usize, h as usize).expect("header");
+            assert_eq!(scan_droidex_active_tab(&hdr).as_deref(), Some("KYBER"));
+            assert_eq!(
+                scan_droidex_kyber_filter(&hdr).as_deref(),
+                Some(exp),
+                "{fname} shifted kyber dot mismatch"
+            );
+        }
+
+        // Verify real painted KYBER header text colors across 5 cards (no color word printed!)
+        let kyber_card_cases: Vec<(&str, f32, f32, f32, f32, &str)> = vec![
+            ("media_1798328970790_a706fa87.jpg", 0.100, 0.372, 0.178, 0.402, "RED"),    // LO
+            ("media_1798328985810_ee8f4f7d.jpg", 0.095, 0.358, 0.175, 0.388, "GREEN"),  // GUNRUNNER
+            ("media_1798329006734_1a114690.jpg", 0.150, 0.355, 0.220, 0.385, "GREEN"),  // IG
+            ("media_1798329021693_188bbdfb.jpg", 0.112, 0.365, 0.180, 0.392, "YELLOW"), // MECHA-DROID
+            ("media_1798329034081_9ae504df.jpg", 0.118, 0.358, 0.185, 0.386, "PURPLE"), // CYCLENS
+        ];
+        for (fname, x0, y0, x1, y1, exp) in kyber_card_cases {
+            let p = brain.join(fname);
+            assert!(p.exists(), "missing {:?}", p);
+            let img = image::open(&p).expect("open kyber card").to_rgba8();
+            let (cw, ch) = img.dimensions();
+            let hdr = slice_header_band(img.as_raw(), cw as usize, ch as usize).expect("hdr");
+            assert_eq!(
+                classify_kyber_text_color_in_rect(
+                    &hdr,
+                    (cw as f32 * x0) as usize,
+                    (ch as f32 * y0) as usize,
+                    (cw as f32 * x1) as usize,
+                    (ch as f32 * y1) as usize,
+                ),
+                Some(exp),
+                "{fname} painted KYBER text color mismatch"
             );
         }
 

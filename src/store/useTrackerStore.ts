@@ -350,7 +350,7 @@ export function useTrackerStore() {
   }, []);
 
   const setCurrentRebirth = useCallback((rb: number) => {
-    const clamped = Math.max(0, Math.min(50, rb));
+    const clamped = Math.max(0, Math.min(55, rb));
     setState((s) => ({
       ...s,
       currentRebirth: clamped,
@@ -642,7 +642,7 @@ export function useTrackerStore() {
   const updateTelemetry = useCallback((patch: Partial<HudTelemetry>) => {
     setState((s) => {
       const nextRebirth =
-        typeof patch.rebirthLevel === 'number' && patch.rebirthLevel >= 0 && patch.rebirthLevel <= 50
+        typeof patch.rebirthLevel === 'number' && patch.rebirthLevel >= 0 && patch.rebirthLevel <= 55
           ? patch.rebirthLevel
           : s.currentRebirth;
 

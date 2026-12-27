@@ -2,7 +2,7 @@ import React, { useEffect } from 'react';
 import { Check, Gem, HandHelping, ScanSearch, ShieldCheck, Sparkles, X } from 'lucide-react';
 import { BrandMark } from './Badges';
 
-export const CURRENT_CHANGELOG_VERSION = '2.0.21';
+export const CURRENT_CHANGELOG_VERSION = '2.0.23';
 export const CHANGELOG_SEEN_KEY = 'droid_hud_changelog_seen_version';
 
 interface ChangelogModalProps {
@@ -17,6 +17,27 @@ interface ChangelogEntry {
 }
 
 const CHANGELOG_ITEMS: ChangelogEntry[] = [
+  {
+    title: 'Rebirth 51–55 Added (All 6 Paths + Red Kyber)',
+    detail:
+      'Synced all 30 new Rebirth Rank 51–55 steps across Paths 1–6 (credits, Nova 500–600, Yellow & Red Kyber requirements) and raised RB max caps from 50 to 55.',
+    icon: ShieldCheck,
+    accent: 'text-emerald-300 bg-emerald-500/15 border-emerald-400/35',
+  },
+  {
+    title: 'Red Kyber & Explicit Unactivated Kyber Logging',
+    detail:
+      'Added Red Kyber (above Yellow) across card OCR, Sell Advisor, badges, and Droidex. Detection logs and badges now clearly specify Unactivated Kyber vs Green, Blue, Purple, Yellow, and Red Kyber.',
+    icon: Gem,
+    accent: 'text-rose-300 bg-rose-500/15 border-rose-400/35',
+  },
+  {
+    title: 'Shift-Proof 6-Dot Kyber Droidex Detector',
+    detail:
+      'Reads the color dot directly beneath the yellow triangle so collection-number shifts (e.g. 1/101 vs 67/101) never misidentify a Kyber filter.',
+    icon: ScanSearch,
+    accent: 'text-cyan-300 bg-cyan-500/15 border-cyan-400/35',
+  },
   {
     title: 'Sell Advisor Accuracy Overhaul',
     detail:

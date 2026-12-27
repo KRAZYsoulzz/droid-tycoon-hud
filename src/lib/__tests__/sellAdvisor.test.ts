@@ -93,7 +93,7 @@ describe('sellAdvisor', () => {
   it('supports switching across all 6 rebirth cycles (RBC1-RBC6)', () => {
     expect(GAME_DATA.cycles).toHaveLength(6);
     for (const cycle of GAME_DATA.cycles) {
-      expect(cycle.steps).toHaveLength(50);
+      expect(cycle.steps).toHaveLength(55);
       const prog = getNextRebirthProgress([], cycle.id, 0);
       expect(prog.step?.to).toBe(1);
       expect(prog.slots).toHaveLength(3);
@@ -537,9 +537,12 @@ describe('sellAdvisor', () => {
       }
     }
     expect(unknownCount).toBe(0);
-    expect(colorCounts).toEqual({ BLUE: 42, PURPLE: 48, YELLOW: 24 });
+    expect(colorCounts).toEqual({ BLUE: 42, PURPLE: 54, YELLOW: 84, RED: 24 });
     expect(GAME_DATA.cycles[0].steps[48].nova).toBe(450);
     expect(GAME_DATA.cycles[0].steps[49].nova).toBe(500);
+    expect(GAME_DATA.cycles[0].steps[50].nova).toBe(500);
+    expect(GAME_DATA.cycles[0].steps[52].nova).toBe(550);
+    expect(GAME_DATA.cycles[0].steps[54].nova).toBe(600);
 
     // RBC1 RB 49 requires TRAK-R at YELLOW KYBER
     // 1. Owning GREEN first + YELLOW second -> MUST keep YELLOW and mark GREEN SAFE_TO_SELL!

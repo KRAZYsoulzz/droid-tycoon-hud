@@ -277,7 +277,7 @@ function getRemainingSteps(
 ) {
   const remaining = cycle.steps.filter((s) => s.to > currentRebirth);
   if (scope === 'target' && typeof targetRebirth === 'number') {
-    const cap = Math.max(currentRebirth + 1, Math.min(50, targetRebirth));
+    const cap = Math.max(currentRebirth + 1, Math.min(55, targetRebirth));
     return remaining.filter((s) => s.to <= cap);
   }
   if (scope === 'next5') return remaining.slice(0, 5);

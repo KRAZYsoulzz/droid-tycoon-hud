@@ -16,6 +16,7 @@ import {
   GAME_DATA,
   VARIANT_RANK,
   VARIANT_STYLES,
+  formatKyberStatusLabel,
   getNextVariant,
   getPreviousVariant,
   getVariantLabel,
@@ -857,14 +858,14 @@ export function App() {
             kind: 'added',
             titleLabel: 'Logged to Base',
             source: 'scan',
-            message: `Logged ${droidId} (${getVariantLabel(variant, kyberColor)})`,
+            message: `Logged ${droidId} (${formatKyberStatusLabel(variant, kyberColor)})`,
             droidId,
             variant,
             timestamp: nowMs,
           });
           pushDetection({
             type: 'droid_card',
-            summary: `${sourceLabel}: ${droidId} [${variant}]`,
+            summary: `${sourceLabel}: ${droidId} [${formatKyberStatusLabel(variant, kyberColor)}]`,
             rawLines: rawSummary,
           });
         }
@@ -872,7 +873,7 @@ export function App() {
         pushDetection({
           type: 'droid_card',
           summary: alreadyInBase
-            ? `In Base (${sourceLabel}): ${droidId} [${variant}]`
+            ? `In Base (${sourceLabel}): ${droidId} [${formatKyberStatusLabel(variant, kyberColor)}]`
             : `Detected Card (${sourceLabel}): ${droidId} [${variant}]`,
           rawLines: rawSummary,
         });
@@ -1402,7 +1403,7 @@ export function App() {
         const dx = parsed.modal;
         const minEntries = dx.variant !== 'BASE' && dx.page === 6 ? 1 : 5;
         if (dx.variant && dx.entries.length >= minEntries && !state.visitingMode) {
-          // On KYBER, NONE of the 5 color dots is "All" (White = Unactivated, plus Green/Blue/Purple/Yellow),
+          // On KYBER, NONE of the 6 color dots is "All" (White = Unactivated, plus Green/Blue/Purple/Yellow/Red),
           // and traded activated colors can be owned without Unactivated — so always sync Kyber additively!
           const additiveOnly = dx.variant === 'KYBER';
           syncDroidexPage(dx.variant, dx.entries, { additiveOnly });
@@ -1742,10 +1743,10 @@ export function App() {
 
       if (ev.event === 'rebirth_activated') {
         const hasExactRank =
-          typeof ev.rank === 'number' && Number.isFinite(ev.rank) && ev.rank >= 1 && ev.rank <= 50;
+          typeof ev.rank === 'number' && Number.isFinite(ev.rank) && ev.rank >= 1 && ev.rank <= 55;
         const targetRb = hasExactRank
           ? Math.round(ev.rank as number)
-          : Math.min(50, state.currentRebirth + 1);
+          : Math.min(55, state.currentRebirth + 1);
         if (hasExactRank && state.currentRebirth >= 10 && targetRb < state.currentRebirth) {
           recordDiag(
             'info',

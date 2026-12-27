@@ -228,7 +228,10 @@ describe('UI Modes & LiveCardToast Render Smoke Suite', () => {
     expect(renderToStaticMarkup(<VariantBadge variant="KYBER" kyberColor="YELLOW" />)).toContain(
       'Yellow Kyber'
     );
-    expect(renderToStaticMarkup(<VariantBadge variant="KYBER" />)).toContain('>Kyber<');
+    expect(renderToStaticMarkup(<VariantBadge variant="KYBER" kyberColor="RED" />)).toContain(
+      'Red Kyber'
+    );
+    expect(renderToStaticMarkup(<VariantBadge variant="KYBER" />)).toContain('>Kyber · Unact<');
 
     const compactListHtml = renderToStaticMarkup(
       <CompactHud

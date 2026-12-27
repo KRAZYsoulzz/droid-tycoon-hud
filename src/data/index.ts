@@ -148,12 +148,19 @@ export const KYBER_COLOR_RANK: Record<KyberColor, number> = {
   BLUE: 2,
   PURPLE: 3,
   YELLOW: 4,
+  RED: 5,
 };
 
 export function normalizeKyberColor(raw?: string | null): KyberColor | null {
   if (!raw) return null;
   const upper = String(raw).trim().toUpperCase();
-  if (upper === 'GREEN' || upper === 'BLUE' || upper === 'PURPLE' || upper === 'YELLOW') {
+  if (
+    upper === 'GREEN' ||
+    upper === 'BLUE' ||
+    upper === 'PURPLE' ||
+    upper === 'YELLOW' ||
+    upper === 'RED'
+  ) {
     return upper;
   }
   return null;
@@ -202,7 +209,22 @@ export const KYBER_COLOR_STYLES: Record<
     text: 'text-yellow-200',
     swatch: 'bg-yellow-300',
   },
+  RED: {
+    label: 'Red Kyber',
+    short: 'Red Kyber',
+    badgeBg: 'bg-rose-500/18',
+    border: 'border-rose-400/50',
+    text: 'text-rose-300',
+    swatch: 'bg-rose-500',
+  },
 };
+
+export function formatKyberStatusLabel(variant: VariantId, kyberColor?: string | null): string {
+  if (variant !== 'KYBER') return VARIANT_STYLES[variant]?.label ?? variant;
+  const norm = normalizeKyberColor(kyberColor);
+  if (norm && KYBER_COLOR_STYLES[norm]) return KYBER_COLOR_STYLES[norm].label;
+  return 'Unactivated Kyber';
+}
 
 export function getVariantLabel(variant: VariantId, kyberColor?: string | null): string {
   const norm = normalizeKyberColor(kyberColor);

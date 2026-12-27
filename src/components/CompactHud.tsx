@@ -834,7 +834,7 @@ export const CompactHud: React.FC<CompactHudProps> = ({
                       type="button"
                       onClick={() =>
                         onUpdateAdvisorOptions({
-                          targetRebirth: Math.min(50, state.advisorOptions.targetRebirth + 1),
+                          targetRebirth: Math.min(55, state.advisorOptions.targetRebirth + 1),
                         })
                       }
                       className="px-1.5 py-0.5 text-[10px] font-bold text-slate-400 hover:text-white"

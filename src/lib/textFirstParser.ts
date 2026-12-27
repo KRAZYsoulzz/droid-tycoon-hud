@@ -526,13 +526,14 @@ export function parseTextFirstFrame(
     }
 
     const rawKf = meta.droidexKyberFilter?.toUpperCase();
-    const kyberFilter: 'UNACTIVATED' | 'GREEN' | 'BLUE' | 'PURPLE' | 'YELLOW' | null =
+    const kyberFilter: 'UNACTIVATED' | 'GREEN' | 'BLUE' | 'PURPLE' | 'YELLOW' | 'RED' | null =
       variant === 'KYBER' &&
       (rawKf === 'UNACTIVATED' ||
         rawKf === 'GREEN' ||
         rawKf === 'BLUE' ||
         rawKf === 'PURPLE' ||
-        rawKf === 'YELLOW')
+        rawKf === 'YELLOW' ||
+        rawKf === 'RED')
         ? rawKf
         : null;
 

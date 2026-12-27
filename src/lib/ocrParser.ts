@@ -115,7 +115,7 @@ export interface ParsedDroidexEntry {
 export interface ParsedDroidexModal {
   kind: 'droidex_modal';
   variant: VariantId | null;
-  kyberFilter?: 'UNACTIVATED' | 'GREEN' | 'BLUE' | 'PURPLE' | 'YELLOW' | null;
+  kyberFilter?: 'UNACTIVATED' | 'GREEN' | 'BLUE' | 'PURPLE' | 'YELLOW' | 'RED' | null;
   page: number | null;
   totalPages: number | null;
   collectedCount: number | null;
@@ -294,7 +294,7 @@ function matchDroidNameUncached(lines: string[], joined: string): string | null 
         }
       }
       const badgeTitleMatch = upperTrim.match(
-        /^([A-Z0-9-]{2})(?:\s+(?:AA|A|[A-Z]?[S5]W[A4]P(?:\s*\d+\/\d+)?|C[O0]MPAN[I1O0]?N[S]?(?:\s*\d+\/\d+)?|TRADE|C[O0]ST|W[O0]R[K5S](?:\s*\d+\/\d+)?|L[O0]UNG?E?(?:\s*\d+\/\d+)?|FUS[I1][O0]N(?:\s*\d+\/\d+)?|(?:DE)?ACTIVAT(?:E|ED)|NOT\s+ACTIVATED|INACTIVE|SLEEPING|DEFAULT|GOLD|DIAMOND|RAINBOW|BESKAR|GALACTIC|STELLAR|KYBER|SCOURGE|GREEN|BLUE|PURPLE|YELLOW|COMMON|RARE|EPIC|LEGENDARY|MYTHIC|RT|LT|L[12]|R[12]|\d+\/\d+))+$/
+        /^([A-Z0-9-]{2})(?:\s+(?:AA|A|[A-Z]?[S5]W[A4]P(?:\s*\d+\/\d+)?|C[O0]MPAN[I1O0]?N[S]?(?:\s*\d+\/\d+)?|TRADE|C[O0]ST|W[O0]R[K5S](?:\s*\d+\/\d+)?|L[O0]UNG?E?(?:\s*\d+\/\d+)?|FUS[I1][O0]N(?:\s*\d+\/\d+)?|(?:DE)?ACTIVAT(?:E|ED)|NOT\s+ACTIVATED|INACTIVE|SLEEPING|DEFAULT|GOLD|DIAMOND|RAINBOW|BESKAR|GALACTIC|STELLAR|KYBER|SCOURGE|GREEN|BLUE|PURPLE|YELLOW|RED|COMMON|RARE|EPIC|LEGENDARY|MYTHIC|RT|LT|L[12]|R[12]|\d+\/\d+))+$/
       );
       if (badgeTitleMatch) {
         const bClean = stripAlphaNum(badgeTitleMatch[1]);
@@ -485,6 +485,7 @@ export function extractKyberColorFromLines(lines: string[]): KyberColor | undefi
   if (/(?:\bBLUE\b|\bBLVE\b|\bB[1L]UE\b|BLUEKYBER)/i.test(upper)) return 'BLUE';
   if (/(?:\bPURPLE\b|\bPURP[1L]E\b|\bPURPIE\b|\bPYRPLE\b|PURPLEKYBER)/i.test(upper)) return 'PURPLE';
   if (/(?:\bYELLOW\b|\bYELL[O0]W\b|\bYE[1L]{2}[O0]W\b|YELLOWKYBER)/i.test(upper)) return 'YELLOW';
+  if (/(?:\bRED\b|REDKYBER)/i.test(upper)) return 'RED';
   return undefined;
 }
 
@@ -513,7 +514,7 @@ export function extractVariantFromLines(lines: string[], allowBareBase = true): 
     if (VARIANT_OCR_ALIASES[cleanRaw]) return VARIANT_OCR_ALIASES[cleanRaw];
 
     const compoundM = cleanRaw.match(
-      /^(?:PURPLE|GREEN|BLUE|YELLOW)?(SCOURGE|KYBER|KVBER|STELLAR|GALACTIC|BESKAR|RAINBOW|DIAMOND|GOLD|DEFAULT|DEFAYLT)(?:COMMON|UNCOMMON|RARE|EPIC|EPN|EPIO|LEGEN|LEGENDARY|LEGEMDARY|MYTH|MYTHIC|MVTHIC|ICON|ICONIC|ICONNC|ICONIG|ACOMG|NCONC)/
+      /^(?:PURPLE|GREEN|BLUE|YELLOW|RED)?(SCOURGE|KYBER|KVBER|STELLAR|GALACTIC|BESKAR|RAINBOW|DIAMOND|GOLD|DEFAULT|DEFAYLT)(?:COMMON|UNCOMMON|RARE|EPIC|EPN|EPIO|LEGEN|LEGENDARY|LEGEMDARY|MYTH|MYTHIC|MVTHIC|ICON|ICONIC|ICONNC|ICONIG|ACOMG|NCONC)/
     );
     if (compoundM) {
       return compoundM[1] === 'DEFAULT' || compoundM[1] === 'DEFAYLT'
@@ -855,6 +856,7 @@ function normalizeIncomeVariantKey(key: string): { variant: VariantId; kyberColo
   if (key === 'KYBER_BLUE') return { variant: 'KYBER', kyberColor: 'BLUE' };
   if (key === 'KYBER_PURPLE') return { variant: 'KYBER', kyberColor: 'PURPLE' };
   if (key === 'KYBER_YELLOW') return { variant: 'KYBER', kyberColor: 'YELLOW' };
+  if (key === 'KYBER_RED') return { variant: 'KYBER', kyberColor: 'RED' };
   const valid: VariantId[] = ['BASE', 'GOLD', 'DIAMOND', 'RAINBOW', 'BESKAR', 'GALACTIC', 'STELLAR', 'KYBER', 'SCOURGE'];
   if (valid.includes(key as VariantId)) return { variant: key as VariantId };
   return null;
@@ -1669,7 +1671,7 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
       const rowBotTokens = invBotInts.length > rawBotInts.length ? invBotInts : rawBotInts;
       if (rowBotTokens.length >= 2) {
         const firstRb = Number(rowBotTokens[0]);
-        if (firstRb >= 1 && firstRb <= 50) rb = firstRb;
+        if (firstRb >= 1 && firstRb <= 55) rb = firstRb;
         ky = rowBotTokens[rowBotTokens.length - 1];
       } else if (rowBotTokens.length === 1) {
         // A lone bottom-row token is Kyber (RB icon is hidden at RB 0 or missed OCR) — never set rb from it
@@ -1739,7 +1741,7 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
     const rbMatch = rbJoined.match(/RANK\s*(\d{1,2})\b/) ?? rbJoined.match(/\b(\d{1,2})\b/);
     if (rbMatch) {
       const n = Number(rbMatch[1]);
-      if (n >= 1 && n <= 50) {
+      if (n >= 1 && n <= 55) {
         hud.rebirthLevel = n;
         rawSummary.push(`HUD RB ${n}`);
       }
