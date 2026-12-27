@@ -2,7 +2,7 @@ import React, { useEffect } from 'react';
 import { Check, Gem, HandHelping, ScanSearch, ShieldCheck, Sparkles, X } from 'lucide-react';
 import { BrandMark } from './Badges';
 
-export const CURRENT_CHANGELOG_VERSION = '2.0.28';
+export const CURRENT_CHANGELOG_VERSION = '2.0.29';
 export const CHANGELOG_SEEN_KEY = 'droid_hud_changelog_seen_version';
 
 interface ChangelogModalProps {
@@ -17,6 +17,13 @@ interface ChangelogEntry {
 }
 
 const CHANGELOG_ITEMS: ChangelogEntry[] = [
+  {
+    title: 'Windows Soul Compatibility Fix',
+    detail:
+      'Allowlisted Windows Soul (`WindowsSoul`) alongside `SmoothShell` in the visibility check so it no longer triggers `paused_covered` (0.0 FPS) while playing Fortnite.',
+    icon: ShieldCheck,
+    accent: 'text-emerald-300 bg-emerald-500/15 border-emerald-400/35',
+  },
   {
     title: 'Post-RB Safe-to-Sell Auto-Dismiss & Better Scourge OCR',
     detail:

@@ -697,6 +697,19 @@ struct VisibilityScanCtx {
     occluders_above: Vec<RECT>,
 }
 
+#[cfg(any(windows, test))]
+fn is_ignored_occluder_class(cname: &str) -> bool {
+    matches!(
+        cname,
+        "Progman"
+            | "WorkerW"
+            | "Shell_TrayWnd"
+            | "Shell_SecondaryTrayWnd"
+            | "SmoothShell"
+            | "WindowsSoul"
+    )
+}
+
 #[cfg(windows)]
 unsafe extern "system" fn visibility_enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
     let ctx = &mut *(lparam.0 as *mut VisibilityScanCtx);
@@ -762,12 +775,7 @@ unsafe extern "system" fn visibility_enum_proc(hwnd: HWND, lparam: LPARAM) -> BO
     let class_len = GetClassNameW(hwnd, &mut class_buf) as usize;
     if class_len > 0 {
         let cname = String::from_utf16_lossy(&class_buf[..class_len]);
-        if cname == "Progman"
-            || cname == "WorkerW"
-            || cname == "Shell_TrayWnd"
-            || cname == "Shell_SecondaryTrayWnd"
-            || cname == "SmoothShell"
-        {
+        if is_ignored_occluder_class(&cname) {
             return BOOL(1);
         }
     }
@@ -996,5 +1004,13 @@ mod tests {
                 idx += 1;
             }
         }
+    }
+
+    #[test]
+    fn ignored_occluder_classes_include_windows_soul_and_smooth_shell() {
+        assert!(is_ignored_occluder_class("WindowsSoul"));
+        assert!(is_ignored_occluder_class("SmoothShell"));
+        assert!(is_ignored_occluder_class("Shell_TrayWnd"));
+        assert!(!is_ignored_occluder_class("Chrome_WidgetWin_1"));
     }
 }
