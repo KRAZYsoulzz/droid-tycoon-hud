@@ -727,29 +727,65 @@ struct CenterOcrOutput {
     select_droid_slots: Option<Vec<SelectDroidSlotScan>>,
 }
 
+/// Finds the byte/char span `(start, end, total)` of the "KYBER" token inside an OCR box
+/// so merged lines like `"KYBER RARE"` or `"2.57T KYBER LEGENDARY"` never sample the rarity pill.
+fn find_kyber_token_span(text: &str) -> (usize, usize, usize) {
+    let u = text.to_uppercase();
+    let total = u.chars().count();
+    for pat in ["KYBER", "KVBER", "KY8ER"] {
+        if let Some(byte_idx) = u.find(pat) {
+            let start = u[..byte_idx].chars().count();
+            let len = pat.chars().count();
+            return (start, start + len, total);
+        }
+    }
+    (0, total, total)
+}
+
 /// Samples the pixels inside a Droid Card's "KYBER" text bounding box in the native header slice
 /// so activated Kyber cards (where the word "KYBER" itself is tinted Red/Yellow/Purple/Blue/Green
 /// instead of spelling the color name!) resolve accurately without extra OCR.
 /// Returns `None` for white/grey Unactivated Kyber text.
-fn classify_kyber_text_color_in_rect(
+fn classify_kyber_text_color_in_text_rect(
     hdr: &HeaderSlice,
     x0: usize,
     y0: usize,
     x1: usize,
     y1: usize,
+    text: &str,
 ) -> Option<&'static str> {
     let hx1 = hdr.x0 + hdr.w;
     let hy1 = hdr.y0 + hdr.h;
-    let cx0 = x0.clamp(hdr.x0, hx1.saturating_sub(1));
+    let mut cx0 = x0.clamp(hdr.x0, hx1.saturating_sub(1));
     let cy0 = y0.clamp(hdr.y0, hy1.saturating_sub(1));
-    let cx1 = x1.clamp((cx0 + 1).min(hx1), hx1);
+    let mut cx1 = x1.clamp((cx0 + 1).min(hx1), hx1);
     let cy1 = y1.clamp((cy0 + 1).min(hy1), hy1);
     if cx1 <= cx0 + 2 || cy1 <= cy0 + 2 {
         return None;
     }
 
+    // Slice horizontally to the "KYBER" token when PaddleOCR merges the adjacent rarity pill
+    // (e.g. "KYBER RARE" or "2.57T KYBER LEGENDARY"), otherwise the bright cyan/pink rarity pill
+    // drowns out the painted "KYBER" letters (R9 Purple read as Blue, Cyclens read as Red).
+    let (tok_s, tok_e, tok_n) = find_kyber_token_span(text);
+    if tok_n > 0 && (tok_s > 0 || tok_e < tok_n) {
+        let bw = (cx1 - cx0) as f32;
+        let nx0 = cx0 + (bw * (tok_s as f32 / tok_n as f32)) as usize;
+        let end_pos = if tok_e < tok_n {
+            (tok_e as f32 - 0.15).max(tok_s as f32 + 1.0)
+        } else {
+            tok_e as f32
+        };
+        let nx1 = cx0 + (bw * (end_pos / tok_n as f32)) as usize;
+        cx0 = nx0.clamp(hdr.x0, hx1.saturating_sub(1));
+        cx1 = nx1.clamp((cx0 + 6).min(hx1), hx1);
+        if cx1 <= cx0 + 2 {
+            return None;
+        }
+    }
+
     // Estimate background median from the top & bottom rows so glowing rarity backdrops
-    // (EPIC purple, MYTHIC pink, LEGENDARY orange) never drown out the painted "KYBER" letters!
+    // (RARE blue, EPIC purple, MYTHIC pink, LEGENDARY orange) never drown out the painted letters!
     let mut brs = Vec::with_capacity((cx1 - cx0) * 4);
     let mut bgs = Vec::with_capacity((cx1 - cx0) * 4);
     let mut bbs = Vec::with_capacity((cx1 - cx0) * 4);
@@ -770,15 +806,30 @@ fn classify_kyber_text_color_in_rect(
     let bg = bgs[mid] as i32;
     let bb = bbs[mid] as i32;
 
+    // Skip solid rarity-pill columns (>= 70% bright non-background pixels vertically)
+    let rh = cy1 - cy0;
     let mut green = 0u32;
     let mut blue = 0u32;
     let mut purple = 0u32;
     let mut yellow = 0u32;
     let mut red = 0u32;
-    for y in cy0..cy1 {
-        let row = (y - hdr.y0) * hdr.w;
-        for x in cx0..cx1 {
-            let o = (row + (x - hdr.x0)) * 4;
+    for x in cx0..cx1 {
+        let mut bright_in_col = 0usize;
+        for y in cy0..cy1 {
+            let o = ((y - hdr.y0) * hdr.w + (x - hdr.x0)) * 4;
+            let r = hdr.rgba[o];
+            let g = hdr.rgba[o + 1];
+            let b = hdr.rgba[o + 2];
+            let dist = (r as i32 - br).abs() + (g as i32 - bg).abs() + (b as i32 - bb).abs();
+            if dist >= 100 && r.max(g).max(b) >= 160 {
+                bright_in_col += 1;
+            }
+        }
+        if bright_in_col * 100 >= rh * 70 {
+            continue;
+        }
+        for y in cy0..cy1 {
+            let o = ((y - hdr.y0) * hdr.w + (x - hdr.x0)) * 4;
             let r = hdr.rgba[o];
             let g = hdr.rgba[o + 1];
             let b = hdr.rgba[o + 2];
@@ -824,9 +875,10 @@ fn maybe_annotate_kyber_card_color(res: &mut OcrDetectResult, hdr: &HeaderSlice)
         .join(" ");
     let has_kyber =
         joined.contains("KYBER") || joined.contains("KVBER") || joined.contains("KY8ER");
-    let has_explicit_color = ["GREEN", "BLUE", "PURPLE", "YELLOW", "RED"]
-        .iter()
-        .any(|c| joined.contains(c));
+    // Word-boundary check so words like "CREDITS" / "REQUIRED" never false-match "RED"
+    let has_explicit_color = joined
+        .split(|ch: char| !ch.is_ascii_alphanumeric())
+        .any(|tok| matches!(tok, "GREEN" | "BLUE" | "PURPLE" | "YELLOW" | "RED"));
     if !has_kyber || has_explicit_color {
         return;
     }
@@ -852,7 +904,7 @@ fn maybe_annotate_kyber_card_color(res: &mut OcrDetectResult, hdr: &HeaderSlice)
         let y0 = (kb.bbox[0][1].min(kb.bbox[1][1]) * sy).max(0.0) as usize;
         let x1 = (kb.bbox[1][0].max(kb.bbox[2][0]) * sx).max(0.0) as usize;
         let y1 = (kb.bbox[2][1].max(kb.bbox[3][1]) * sy).max(0.0) as usize;
-        if let Some(color) = classify_kyber_text_color_in_rect(hdr, x0, y0, x1, y1) {
+        if let Some(color) = classify_kyber_text_color_in_text_rect(hdr, x0, y0, x1, y1, &kb.text) {
             res.texts.push(OcrTextBox {
                 text: format!("{color} KYBER"),
                 mean: 0.99,
@@ -2249,30 +2301,45 @@ mod tests {
             );
         }
 
-        // Verify real painted KYBER header text colors across 5 cards (no color word printed!)
-        let kyber_card_cases: Vec<(&str, f32, f32, f32, f32, &str)> = vec![
-            ("media_1798328970790_a706fa87.jpg", 0.100, 0.372, 0.178, 0.402, "RED"),    // LO
-            ("media_1798328985810_ee8f4f7d.jpg", 0.095, 0.358, 0.175, 0.388, "GREEN"),  // GUNRUNNER
-            ("media_1798329006734_1a114690.jpg", 0.150, 0.355, 0.220, 0.385, "GREEN"),  // IG
-            ("media_1798329021693_188bbdfb.jpg", 0.112, 0.365, 0.180, 0.392, "YELLOW"), // MECHA-DROID
-            ("media_1798329034081_9ae504df.jpg", 0.118, 0.358, 0.185, 0.386, "PURPLE"), // CYCLENS
+        // Verify real painted KYBER header text colors across 7 cards (tight AND merged rarity-pill boxes!)
+        let kyber_card_cases: Vec<(&str, f32, f32, f32, f32, f32, &str, &str)> = vec![
+            ("media_1798328970790_a706fa87.jpg", 0.100, 0.372, 0.178, 0.245, 0.402, "KYBER EPIC", "RED"),         // LO
+            ("media_1798328985810_ee8f4f7d.jpg", 0.095, 0.358, 0.175, 0.242, 0.388, "KYBER EPIC", "GREEN"),       // GUNRUNNER
+            ("media_1798329006734_1a114690.jpg", 0.150, 0.355, 0.220, 0.305, 0.385, "KYBER MYTHIC", "GREEN"),     // IG
+            ("media_1798329021693_188bbdfb.jpg", 0.112, 0.365, 0.180, 0.292, 0.392, "KYBER LEGENDARY", "YELLOW"), // MECHA-DROID
+            ("media_1798329034081_9ae504df.jpg", 0.118, 0.358, 0.185, 0.278, 0.386, "KYBER MYTHIC", "PURPLE"),    // CYCLENS
+            ("media_1798329044367_b3e78484.jpg", 0.105, 0.365, 0.170, 0.255, 0.392, "KYBER MYTHIC", "YELLOW"),    // TRI-TEK
+            ("media_1798331364589_edbb3d62.jpg", 0.095, 0.355, 0.165, 0.250, 0.382, "KYBER RARE", "PURPLE"),      // R9 (blue RARE pill!)
         ];
-        for (fname, x0, y0, x1, y1, exp) in kyber_card_cases {
+        for (fname, x0, y0, x1_tight, x1_merged, y1, merged_text, exp) in kyber_card_cases {
             let p = brain.join(fname);
             assert!(p.exists(), "missing {:?}", p);
             let img = image::open(&p).expect("open kyber card").to_rgba8();
             let (cw, ch) = img.dimensions();
             let hdr = slice_header_band(img.as_raw(), cw as usize, ch as usize).expect("hdr");
             assert_eq!(
-                classify_kyber_text_color_in_rect(
+                classify_kyber_text_color_in_text_rect(
                     &hdr,
                     (cw as f32 * x0) as usize,
                     (ch as f32 * y0) as usize,
-                    (cw as f32 * x1) as usize,
+                    (cw as f32 * x1_tight) as usize,
                     (ch as f32 * y1) as usize,
+                    "KYBER",
                 ),
                 Some(exp),
-                "{fname} painted KYBER text color mismatch"
+                "{fname} tight painted KYBER text color mismatch"
+            );
+            assert_eq!(
+                classify_kyber_text_color_in_text_rect(
+                    &hdr,
+                    (cw as f32 * x0) as usize,
+                    (ch as f32 * y0) as usize,
+                    (cw as f32 * x1_merged) as usize,
+                    (ch as f32 * y1) as usize,
+                    merged_text,
+                ),
+                Some(exp),
+                "{fname} merged ({merged_text}) painted KYBER text color mismatch"
             );
         }
 

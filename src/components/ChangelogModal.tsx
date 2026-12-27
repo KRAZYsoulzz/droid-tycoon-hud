@@ -2,7 +2,7 @@ import React, { useEffect } from 'react';
 import { Check, Gem, HandHelping, ScanSearch, ShieldCheck, Sparkles, X } from 'lucide-react';
 import { BrandMark } from './Badges';
 
-export const CURRENT_CHANGELOG_VERSION = '2.0.23';
+export const CURRENT_CHANGELOG_VERSION = '2.0.24';
 export const CHANGELOG_SEEN_KEY = 'droid_hud_changelog_seen_version';
 
 interface ChangelogModalProps {
@@ -17,6 +17,13 @@ interface ChangelogEntry {
 }
 
 const CHANGELOG_ITEMS: ChangelogEntry[] = [
+  {
+    title: 'Fixed Colored Kyber Detection on Merged Rarity Badges',
+    detail:
+      'When OCR merges "KYBER RARE" or "KYBER MYTHIC" into one line, the bright rarity pill can no longer override the painted KYBER text color (e.g. Purple Kyber R9 on a blue Rare card). Also tightened "RED" matching to whole words.',
+    icon: Gem,
+    accent: 'text-purple-300 bg-purple-500/15 border-purple-400/35',
+  },
   {
     title: 'Rebirth 51–55 Added (All 6 Paths + Red Kyber)',
     detail:
