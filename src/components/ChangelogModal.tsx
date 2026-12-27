@@ -2,7 +2,7 @@ import React, { useEffect } from 'react';
 import { Check, Gem, HandHelping, ScanSearch, ShieldCheck, Sparkles, X } from 'lucide-react';
 import { BrandMark } from './Badges';
 
-export const CURRENT_CHANGELOG_VERSION = '2.0.24';
+export const CURRENT_CHANGELOG_VERSION = '2.0.25';
 export const CHANGELOG_SEEN_KEY = 'droid_hud_changelog_seen_version';
 
 interface ChangelogModalProps {
@@ -17,6 +17,13 @@ interface ChangelogEntry {
 }
 
 const CHANGELOG_ITEMS: ChangelogEntry[] = [
+  {
+    title: 'Fixed World Signs & Chat Hijacking Card Variants',
+    detail:
+      'Explicit "<Variant> <Rarity>" badges (like "DIAMOND MYTHIC" on DRFT-R) now always beat background signs ("KYBER DROIDS CRAFTED") and chat messages ("a Kyber Droid spawned..."), even when noise pushes the badge deeper down the frame.',
+    icon: ShieldCheck,
+    accent: 'text-sky-300 bg-sky-500/15 border-sky-400/35',
+  },
   {
     title: 'Fixed Colored Kyber Detection on Merged Rarity Badges',
     detail:

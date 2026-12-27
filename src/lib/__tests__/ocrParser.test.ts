@@ -1201,6 +1201,56 @@ describe('ocrParser', () => {
     });
     expect(namelessColoredKyberIg.modal).toBeNull();
   });
+
+  it('never lets world signs or chat lines hijack explicit DIAMOND MYTHIC card badges into Kyber (DRFT-R)', () => {
+    const signHijack = parseScannerFrame({
+      ok: true,
+      screenKind: 'droid_card',
+      rois: {
+        droid_card_name: ['DRFT-R', 'TOIDS CRAFTED KYBER'],
+        droid_card_meta: [
+          'TOIDS CRAFTED KYBER',
+          'CRAZVDARO',
+          'VORR',
+          'DRFT-R',
+          'DIAMOND MYTHIC',
+          '23.20K/s NOVA CRATE',
+        ],
+        droid_card_actions: ['SWAP 2/2', 'FUSION 0/3', 'LOUNGE 13/13', 'CUSTOMIZE', 'SELL', 'CLOSE'],
+      },
+    });
+    expect(signHijack.modal).toMatchObject({
+      kind: 'droid_card',
+      droidId: 'DRFT-R',
+      variant: 'DIAMOND',
+      rarity: 'MYTHIC',
+    });
+
+    const chatHijack = parseScannerFrame({
+      ok: true,
+      screenKind: 'droid_card',
+      rois: {
+        droid_card_name: ['DRFT-R', '. Hyber Drold [Eure] xswnsl st hn Sar'],
+        droid_card_meta: [
+          'ROIDS CRAFTED',
+          'CRAZVDARO',
+          'VORR',
+          'DRFT-R',
+          'DIAMOND MYTHIC',
+          '. Hyber Drold [Eure] xswnsl st hn Sar',
+          'CRrzydaku rolal a Rainsuw Trall ce l',
+          '23.20K/s NOVA CRATE',
+        ],
+        droid_card_actions: ['SWAP 2/2', 'FUSION 0/3', 'LOUNGE 13/13', 'CUSTOMIZE', 'SELL', 'CLOSE'],
+      },
+    });
+    expect(chatHijack.modal).toMatchObject({
+      kind: 'droid_card',
+      droidId: 'DRFT-R',
+      variant: 'DIAMOND',
+      rarity: 'MYTHIC',
+    });
+  });
 });
 
 

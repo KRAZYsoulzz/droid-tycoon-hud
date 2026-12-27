@@ -490,6 +490,25 @@ export function extractKyberColorFromLines(lines: string[]): KyberColor | undefi
 }
 
 export function extractVariantFromLines(lines: string[], allowBareBase = true): VariantId | null {
+  // Pass 0: Explicit card badge pair ("<VARIANT> <RARITY>", e.g. "DIAMOND MYTHIC", "KYBER RARE")
+  // always beats stray world signs ("DROIDS CRAFTED KYBER") or chat lines ("a Kyber Droid spawned").
+  const pairRe = new RegExp(
+    `\\b(SCOURGE|KYBER|KVBER|STELLAR|GALACTIC|BESKAR|RAINBOW|DIAMOND|GOLD|${
+      allowBareBase ? 'DEFAULT|DEFAYLT|BASE' : 'DEFAULT|DEFAYLT'
+    })[,\\s]+(COMMON|UNCOMMON|RARE|EPIC|EPN|EPIO|LEGENDARY|LEGEMDARY|MYTHIC|MVTHIC|ICONIC|ICONNC|ICONIG)\\b`
+  );
+  for (const line of lines) {
+    const up = line.toUpperCase();
+    if (/DRO[I1L]D|C[RA]{2}FT|SPAWN|ROL(?:L|A)E?D|TRAIL|\(/.test(up)) continue;
+    const pm = up.match(pairRe);
+    if (pm) {
+      const v = pm[1];
+      if (v === 'DEFAULT' || v === 'DEFAYLT' || v === 'BASE') return 'BASE';
+      if (v === 'KVBER') return 'KYBER';
+      return v as VariantId;
+    }
+  }
+
   const upper = lines.join(' ').toUpperCase();
   const checks: Array<[RegExp, VariantId]> = [
     [/\bSCOURGE\b/, 'SCOURGE'],
@@ -1404,7 +1423,7 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
       rawSummary.push('Ignored Rebirth/Status modal inside card pass');
     } else if (ownerControlsPresent) {
       const isNoiseCardLine = (l: string) =>
-        /spawned|spawne?d\s+a[t)]|sandcrawler|live\s*panel|ltve\s*pangl|safe\s*to\s*sel|sefe\s*to\s*sel|stellar\s*s[u1i]rg|crafting\s*b[o0]{2}st|fish\s*f[o0]r\s*scrap|protocol\s*crate|droid\s*\(|keep\s*[·.]|upgrade\s*for|covers\s+/i.test(
+        /spawned|spawne?d\s+a[t)]|sandcrawler|live\s*panel|ltve\s*pangl|safe\s*to\s*sel|sefe\s*to\s*sel|stellar\s*s[u1i]rg|crafting\s*b[o0]{2}st|fish\s*f[o0]r\s*scrap|protocol\s*crate|droid\s*\(|keep\s*[·.]|upgrade\s*for|covers\s+|\bc[ra]{2}fted\b|(?:d|t|r)?[o0][i1h]ds?\s*c[ra]{2}ft|\b(?:kyber|kvber|hyber)\s+dro[i1l]d\b|\brol(?:l|a)e?d?\s+a\b|\brai?n[sz][ud]w\s+tr/i.test(
           l
         );
       const cleanCardName = cardName.filter((l) => !isNoiseCardLine(l));
@@ -1434,8 +1453,20 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
       ];
       // Colored Kyber cards print e.g. "PURPLE KYBER LEGENDARY"; if "KYBER" itself is clipped/glitched,
       // an explicit Kyber crystal color word in the card header still identifies KYBER cleanly.
-      const headerKyberColor = extractKyberColorFromLines(cardHeaderLines);
+      // Check ALL filtered meta lines for an explicit "<VARIANT> <RARITY>" badge FIRST so noise lines above
+      // the badge (like player name / world sign pushing "DIAMOND MYTHIC" past index 3) never lose to stray words.
+      const badgeVariant = extractVariantFromLines(
+        [...cardHeaderLines, ...cleanCardMeta].filter((l) =>
+          /\b(?:COMMON|UNCOMMON|RARE|EPIC|EPN|EPIO|LEGENDARY|LEGEMDARY|MYTHIC|MVTHIC|ICONIC|ICONNC|ICONIG)\b/i.test(l)
+        ),
+        false
+      );
+      const headerKyberColor =
+        badgeVariant && badgeVariant !== 'KYBER'
+          ? undefined
+          : extractKyberColorFromLines(cardHeaderLines);
       const ocrHeaderVariant =
+        badgeVariant ??
         extractVariantFromLines(cardHeaderLines, false) ??
         extractVariantFromLines(cleanCardActions, false) ??
         (headerKyberColor ? 'KYBER' : null);
