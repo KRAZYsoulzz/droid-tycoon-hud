@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   extractFormattedMetric,
   extractRarityFromLines,
+  extractSellChipCandidates,
+  extractSellCreditCandidates,
   extractVariantFromLines,
   matchDroidName,
   matchScourgedexDroidName,
@@ -1248,6 +1250,37 @@ describe('ocrParser', () => {
       kind: 'droid_card',
       droidId: 'DRFT-R',
       variant: 'DIAMOND',
+      rarity: 'MYTHIC',
+    });
+  });
+
+  it('rescues nameless IG Green Kyber via glued sell button 26.81T210 and ignores toast self-reads (LNG-SHOT +GreenKyber)', () => {
+    expect(extractSellCreditCandidates(['05:09 SELL'], ['2/3 COMPANIONS 26.81T210'])).toContain(26.81e12);
+    expect(extractSellChipCandidates(['05:09 SELL'], ['2/3 COMPANIONS 26.81T210'])).toContain(210);
+
+    const igCard = parseScannerFrame({
+      ok: true,
+      screenKind: 'droid_card',
+      rois: {
+        droid_card_name: ['LNG-SHOT +GreenKyber', '2.39M/s Battle', '+380 Max Health', 'GREEN KYBER'],
+        droid_card_meta: [
+          'LNG-SHOT +GreenKyber',
+          'SAFE TO',
+          'KYBER MYTHIC',
+          'GREEN KYBER',
+          '+380 Max Health',
+          '2.39M/s Battle',
+        ],
+        droid_card_income: ['2.39M/s Battle'],
+        droid_card_actions: ['SAFE TO SELL', 'WORK 32/33', 'SWAP 2/2', 'FUSION 0/3', 'LOUNGE 12/13', 'CUSTOMIZE', 'SELL'],
+        droid_card_sell_btn: ['05:09 SELL', '2/3 COMPANIONS 26.81T210'],
+      },
+    });
+    expect(igCard.modal).toMatchObject({
+      kind: 'droid_card',
+      droidId: 'IG',
+      variant: 'KYBER',
+      kyberColor: 'GREEN',
       rarity: 'MYTHIC',
     });
   });

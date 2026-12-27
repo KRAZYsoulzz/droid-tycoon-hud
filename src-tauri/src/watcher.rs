@@ -10,7 +10,58 @@ use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
+
+/// Last captured center-safe rect in physical screen coords `(x, y, w, h)` so OCR can drop
+/// boxes inside our own visible toast/HUD windows even when `hideFromCapture` is off.
+static LAST_SAFE_X: AtomicI32 = AtomicI32::new(0);
+static LAST_SAFE_Y: AtomicI32 = AtomicI32::new(0);
+static LAST_SAFE_W: AtomicI32 = AtomicI32::new(0);
+static LAST_SAFE_H: AtomicI32 = AtomicI32::new(0);
+
+fn filter_self_overlay_boxes(app: &AppHandle, res: &mut OcrDetectResult) {
+    let sw = LAST_SAFE_W.load(Ordering::Relaxed);
+    let sh = LAST_SAFE_H.load(Ordering::Relaxed);
+    if sw <= 0 || sh <= 0 {
+        return;
+    }
+    let sx = LAST_SAFE_X.load(Ordering::Relaxed) as f32;
+    let sy = LAST_SAFE_Y.load(Ordering::Relaxed) as f32;
+    let mut skip_rects: Vec<(f32, f32, f32, f32)> = Vec::with_capacity(2);
+    for label in ["toast", "main"] {
+        if let Some(win) = app.get_webview_window(label) {
+            if !win.is_visible().unwrap_or(false) {
+                continue;
+            }
+            if let (Ok(pos), Ok(sz)) = (win.outer_position(), win.outer_size()) {
+                // Only exclude compact HUD / Mini / Bar / Toast overlays, never large Command Deck
+                if label == "main" && sz.width >= 680 && sz.height >= 480 {
+                    continue;
+                }
+                let pad = 6.0f32;
+                let x0 = ((pos.x as f32) - pad - sx) / (sw as f32);
+                let y0 = ((pos.y as f32) - pad - sy) / (sh as f32);
+                let x1 = ((pos.x as f32) + (sz.width as f32) + pad - sx) / (sw as f32);
+                let y1 = ((pos.y as f32) + (sz.height as f32) + pad - sy) / (sh as f32);
+                if x1 > 0.0 && y1 > 0.0 && x0 < 1.0 && y0 < 1.0 {
+                    skip_rects.push((x0, y0, x1, y1));
+                }
+            }
+        }
+    }
+    if skip_rects.is_empty() {
+        return;
+    }
+    let rw = res.resized_image_width.max(1) as f32;
+    let rh = res.resized_image_height.max(1) as f32;
+    res.texts.retain(|tb| {
+        let cx = (tb.bbox[0][0] + tb.bbox[2][0]) * 0.5 / rw;
+        let cy = (tb.bbox[0][1] + tb.bbox[2][1]) * 0.5 / rh;
+        !skip_rects
+            .iter()
+            .any(|&(x0, y0, x1, y1)| cx >= x0 && cx <= x1 && cy >= y0 && cy <= y1)
+    });
+}
 
 const CENTER_GRID_W: usize = 16;
 const CENTER_GRID_H: usize = 9;
@@ -1311,9 +1362,10 @@ fn run_center_ocr(
     is_manual: bool,
     is_deep: bool,
 ) {
-    let Some(out) = extract_center_boxes(crop, dw, dh, header) else {
+    let Some(mut out) = extract_center_boxes(crop, dw, dh, header) else {
         return;
     };
+    filter_self_overlay_boxes(app, &mut out.res);
     modal_open.store(out.looks_like_modal, Ordering::Relaxed);
     maybe_emit_rebirth_activated(app, &out.res.texts, "center");
 
@@ -1651,6 +1703,10 @@ impl WatcherController {
 
                     let (game, safe, hud_rect, is_game_ultrawide) =
                         compute_game_crop_regions(mon.width, mon.height, vis.fortnite_rect);
+                    LAST_SAFE_X.store(mon.x + safe.x, Ordering::Relaxed);
+                    LAST_SAFE_Y.store(mon.y + safe.y, Ordering::Relaxed);
+                    LAST_SAFE_W.store(safe.w, Ordering::Relaxed);
+                    LAST_SAFE_H.store(safe.h, Ordering::Relaxed);
                     if last_game_rect != Some(game) {
                         last_game_rect = Some(game);
                         has_prev = false;

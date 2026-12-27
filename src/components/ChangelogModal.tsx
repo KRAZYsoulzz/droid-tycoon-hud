@@ -2,7 +2,7 @@ import React, { useEffect } from 'react';
 import { Check, Gem, HandHelping, ScanSearch, ShieldCheck, Sparkles, X } from 'lucide-react';
 import { BrandMark } from './Badges';
 
-export const CURRENT_CHANGELOG_VERSION = '2.0.26';
+export const CURRENT_CHANGELOG_VERSION = '2.0.27';
 export const CHANGELOG_SEEN_KEY = 'droid_hud_changelog_seen_version';
 
 interface ChangelogModalProps {
@@ -17,6 +17,13 @@ interface ChangelogEntry {
 }
 
 const CHANGELOG_ITEMS: ChangelogEntry[] = [
+  {
+    title: 'Ignore Own Toast/HUD in OCR & Match Glued Sell Buttons',
+    detail:
+      'OCR now skips text inside your visible floating toast and compact HUD even when "Hide from screen capture" is off, preventing cards like IG from reading the previous toast (e.g. LNG-SHOT) or triggering slow deep-fallback loops. Also parses glued sell buttons like "26.81T210".',
+    icon: ShieldCheck,
+    accent: 'text-cyan-300 bg-cyan-500/15 border-cyan-400/35',
+  },
   {
     title: 'Stronger Anti-Flicker Card Lock, Sales & Fast Upgrades',
     detail:

@@ -778,7 +778,7 @@ export function extractSellCreditCandidates(actionLines: string[], sellBtnLines:
   const upper = joined.toUpperCase();
   if (!upper.includes('SELL') && sellBtnLines.length === 0) return [];
   const candidates = new Set<number>();
-  const re = /(?<![A-Za-z0-9.])(\d+(?:\.\d+)?)\s*(Qi|Qa|T|B|M|K)(?![A-Za-z0-9/])/gi;
+  const re = /(?<![A-Za-z0-9.])(\d+(?:\.\d+)?)\s*(Qi|Qa|T|B|M|K)(?![A-Za-z/])/gi;
   for (const m of joined.matchAll(re)) {
     const rawNum = Number(m[1]);
     const suf = m[2].toUpperCase();
@@ -799,7 +799,7 @@ export function extractSellCreditCandidates(actionLines: string[], sellBtnLines:
     .replace(/,/g, '')
     .replace(/\b\d{1,2}\s*:\s*\d{2}\b/g, ' ')
     .replace(/\d+\s*[/\\]\s*\d+/g, ' ')
-    .replace(/\d+(?:\.\d+)?\s*(?:Qi|Qa|T|B|M|K)\b/gi, ' ');
+    .replace(/\d+(?:\.\d+)?\s*(?:Qi|Qa|T|B|M|K)/gi, ' ');
   for (const m of sellFocused.matchAll(/(?<![A-Za-z0-9.])(\d{2,5})(?![A-Za-z0-9.%])/g)) {
     const val = Number(m[1]);
     if (Number.isFinite(val) && val >= 10) {
@@ -812,11 +812,11 @@ export function extractSellCreditCandidates(actionLines: string[], sellBtnLines:
 export function extractSellChipCandidates(actionLines: string[], sellBtnLines: string[] = []): number[] {
   const joined = [...actionLines, ...sellBtnLines].join(' ').replace(/,/g, '').toUpperCase();
   if (!joined.includes('SELL') && sellBtnLines.length === 0) return [];
-  // Strip clock timers like 15:31, slot fractions like 30/33, and suffixed currency numbers like 1.07B
+  // Strip clock timers like 15:31, slot fractions like 30/33, and suffixed currency numbers like 1.07B or glued 26.81T210
   const cleaned = joined
     .replace(/\b\d{1,2}\s*:\s*\d{2}\b/g, ' ')
     .replace(/\d+\s*[/\\]\s*\d+/g, ' ')
-    .replace(/\d+(?:\.\d+)?\s*(?:QI|QA|T|B|M|K)\b/gi, ' ');
+    .replace(/\d+(?:\.\d+)?\s*(?:QI|QA|T|B|M|K)/gi, ' ');
   const nums = new Set<number>();
   for (const m of cleaned.matchAll(/(?<![A-Za-z0-9.])(\d{1,5})(?![A-Za-z0-9.%])/g)) {
     const n = Number(m[1]);
@@ -957,7 +957,10 @@ export function inferDroidAndVariantByStats(
 
       const incomeHit =
         typeof val === 'number' && val > 0 && incomeCandidates.some((c) => closeNumberMatch(c, val));
-      const sellCr = droid.sellCredits?.[norm.variant];
+      const rawCost = droid.cost?.[norm.variant];
+      const sellCr =
+        droid.sellCredits?.[norm.variant] ??
+        (typeof rawCost === 'number' && rawCost > 0 ? rawCost * 0.7 : undefined);
       const sellCrHit =
         typeof sellCr === 'number' &&
         sellCr > 0 &&
@@ -997,7 +1000,7 @@ export function inferDroidAndVariantByStats(
       // stronger droid's base Kyber /s income (e.g. IG [Purple Kyber] ~990K/s vs KX / MO-TRAK 990K/s).
       // Never guess a nameless colored-Kyber droid from plain KYBER income without exact sell-value proof!
       const isColoredKyberCard =
-        ocrVariant === 'KYBER' && /\b(?:BLUE|PURPLE|YELLOW)\b/.test(normMetaUpper);
+        ocrVariant === 'KYBER' && /\b(?:GREEN|BLUE|PURPLE|YELLOW|RED)\b/.test(normMetaUpper);
       if (isColoredKyberCard && key === 'KYBER' && !sellCrHit && !sellChHit) {
         continue;
       }
@@ -1423,7 +1426,7 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
       rawSummary.push('Ignored Rebirth/Status modal inside card pass');
     } else if (ownerControlsPresent) {
       const isNoiseCardLine = (l: string) =>
-        /spawned|spawne?d\s+a[t)]|sandcrawler|live\s*panel|ltve\s*pangl|safe\s*to\s*sel|sefe\s*to\s*sel|stellar\s*s[u1i]rg|crafting\s*b[o0]{2}st|fish\s*f[o0]r\s*scrap|protocol\s*crate|droid\s*\(|keep\s*[·.]|upgrade\s*for|covers\s+|\bc[ra]{2}fted\b|(?:d|t|r)?[o0][i1h]ds?\s*c[ra]{2}ft|\b(?:kyber|kvber|hyber)\s+dro[i1l]d\b|\brol(?:l|a)e?d?\s+a\b|\brai?n[sz][ud]w\s+tr/i.test(
+        /spawned|spawne?d\s+a[t)]|sandcrawler|live\s*panel|ltve\s*pangl|safe\s*to\b|sefe\s*to\s*sel|stellar\s*s[u1i]rg|crafting\s*b[o0]{2}st|fish\s*f[o0]r\s*scrap|protocol\s*crate|droid\s*\(|keep\s*[·.]|logged\s+to\s+base|next\s+needed|max\s+needed|kept\s+copy\s+covers|\+(?:green|blue|purple|yellow|red|unact[a-z]*)?\s*kyber|upgrade\s*for|covers\s+|\bc[ra]{2}fted\b|(?:d|t|r)?[o0][i1h]ds?\s*c[ra]{2}ft|\b(?:kyber|kvber|hyber)\s+dro[i1l]d\b|\brol(?:l|a)e?d?\s+a\b|\brai?n[sz][ud]w\s+tr/i.test(
           l
         );
       const cleanCardName = cardName.filter((l) => !isNoiseCardLine(l));
