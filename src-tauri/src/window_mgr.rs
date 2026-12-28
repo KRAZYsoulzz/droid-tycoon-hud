@@ -14,7 +14,7 @@ use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
 };
 #[cfg(windows)]
-use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
+use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, DeleteObject, SetWindowRgn};
 #[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowLongW, GetWindowRect, SetLayeredWindowAttributes, SetWindowDisplayAffinity,
@@ -80,6 +80,19 @@ fn get_hwnd(win: &WebviewWindow) -> Option<HWND> {
     win.hwnd().ok().map(|h| HWND(h.0 as *mut std::ffi::c_void))
 }
 
+#[cfg(any(windows, test))]
+fn apply_region_or_cleanup<R: Copy>(
+    rgn: R,
+    set_rgn: impl FnOnce(R) -> bool,
+    delete_rgn: impl FnOnce(R),
+) -> bool {
+    let applied = set_rgn(rgn);
+    if !applied {
+        delete_rgn(rgn);
+    }
+    applied
+}
+
 #[cfg(windows)]
 pub fn apply_rounded_corners_for_size(win: &WebviewWindow, w: i32, h: i32, radius_px: i32) -> bool {
     let Some(hwnd) = get_hwnd(win) else {
@@ -95,7 +108,13 @@ pub fn apply_rounded_corners_for_size(win: &WebviewWindow, w: i32, h: i32, radiu
         if rgn.is_invalid() {
             return false;
         }
-        SetWindowRgn(hwnd, rgn, true) != 0
+        apply_region_or_cleanup(
+            rgn,
+            |r| SetWindowRgn(hwnd, r, true) != 0,
+            |r| {
+                let _ = DeleteObject(r);
+            },
+        )
     }
 }
 
@@ -437,7 +456,7 @@ pub fn set_mode(app: &AppHandle, state: &Mutex<WindowManagerState>, mode_str: &s
     let cur_mon = find_monitor_for_point(cur_pos.x + 20, cur_pos.y + 20);
     let cur_scale = cur_mon.scale_factor.max(0.5);
 
-    let mut st = state.lock().unwrap();
+    let mut st = crate::lock_or_recover(state, "win_mgr");
     let prev_mode = st.mode;
     st.mode = next_mode;
 
@@ -577,7 +596,7 @@ pub fn resize_hud(
     let Some(win) = app.get_webview_window("main") else {
         return false;
     };
-    let mode = state.lock().unwrap().mode;
+    let mode = crate::lock_or_recover(state, "win_mgr").mode;
     let scale = win.scale_factor().unwrap_or(1.0);
     let cur_pos = win.outer_position().unwrap_or(PhysicalPosition::new(0, 0));
     let mon = find_monitor_for_point(cur_pos.x + 20, cur_pos.y + 20);
@@ -614,7 +633,7 @@ pub fn resize_hud(
     let _ = win.set_position(PhysicalPosition::new(x, y));
     apply_rounded_corners_for_size(&win, w, h, 18);
     if matches!(mode, HudMode::Hud | HudMode::Mini) {
-        state.lock().unwrap().last_hud_pos = Some((x, y));
+        crate::lock_or_recover(state, "win_mgr").last_hud_pos = Some((x, y));
     }
     if finalize {
         let save_mon = find_monitor_for_point(x + 20, y + 20);
@@ -689,7 +708,7 @@ fn compute_toast_bounds(
     let mut y = (safe_y + (((safe_h as f64) * 0.04).round() as i32).max(margin)).max(mon.work_y + margin);
 
     // Clear Top Bar mode if it's on the same monitor
-    let is_bar = state.lock().unwrap().mode == HudMode::Bar;
+    let is_bar = crate::lock_or_recover(state, "win_mgr").mode == HudMode::Bar;
     if is_bar {
         if let Some(main_win) = app.get_webview_window("main") {
             if main_win.is_visible().unwrap_or(false) {
@@ -712,7 +731,7 @@ pub fn init_toast_window(app: &AppHandle, state: &Mutex<WindowManagerState>) -> 
     if let Some(existing) = app.get_webview_window("toast") {
         return Some(existing);
     }
-    let mon_idx = state.lock().unwrap().last_toast_monitor;
+    let mon_idx = crate::lock_or_recover(state, "win_mgr").last_toast_monitor;
     let win = WebviewWindowBuilder::new(app, "toast", WebviewUrl::App("index.html?window=toast".into()))
         .title("")
         .decorations(false)
@@ -731,7 +750,7 @@ pub fn init_toast_window(app: &AppHandle, state: &Mutex<WindowManagerState>) -> 
         .ok()?;
     let scale = win.scale_factor().unwrap_or(1.0);
     let (last_h, capture_protected) = {
-        let st = state.lock().unwrap();
+        let st = crate::lock_or_recover(state, "win_mgr");
         (st.last_toast_height, st.capture_protected)
     };
     let (x, y, w, h) = compute_toast_bounds(app, state, mon_idx, last_h, scale);
@@ -760,7 +779,7 @@ pub fn show_card_toast(app: &AppHandle, state: &Mutex<WindowManagerState>, paylo
         return hide_card_toast(app, state);
     }
     let (h, ready) = {
-        let mut st = state.lock().unwrap();
+        let mut st = crate::lock_or_recover(state, "win_mgr");
         st.pending_toast_payload = Some(payload.clone());
         st.last_toast_monitor = monitor_index;
         (st.last_toast_height, st.toast_ready)
@@ -793,7 +812,7 @@ pub fn show_card_toast(app: &AppHandle, state: &Mutex<WindowManagerState>, paylo
 
 pub fn mark_toast_ready(app: &AppHandle, state: &Mutex<WindowManagerState>) -> Option<Value> {
     let (payload, mon_idx, h) = {
-        let mut st = state.lock().unwrap();
+        let mut st = crate::lock_or_recover(state, "win_mgr");
         st.toast_ready = true;
         (st.pending_toast_payload.clone(), st.last_toast_monitor, st.last_toast_height)
     };
@@ -813,14 +832,14 @@ pub fn mark_toast_ready(app: &AppHandle, state: &Mutex<WindowManagerState>) -> O
 
 pub fn resize_card_toast(app: &AppHandle, state: &Mutex<WindowManagerState>, height_dip: f64, monitor_index: i32) -> i32 {
     let Some(win) = app.get_webview_window("toast") else {
-        return state.lock().unwrap().last_toast_height;
+        return crate::lock_or_recover(state, "win_mgr").last_toast_height;
     };
     let scale = win.scale_factor().unwrap_or(1.0);
     let min_h = (44.0 * scale).round() as i32;
     let max_h = (360.0 * scale).round() as i32;
     let next_h = ((height_dip * scale).round() as i32).clamp(min_h, max_h);
     {
-        let mut st = state.lock().unwrap();
+        let mut st = crate::lock_or_recover(state, "win_mgr");
         if (next_h - st.last_toast_height).abs() < 2 {
             return st.last_toast_height;
         }
@@ -834,7 +853,7 @@ pub fn resize_card_toast(app: &AppHandle, state: &Mutex<WindowManagerState>, hei
 }
 
 pub fn hide_card_toast(app: &AppHandle, state: &Mutex<WindowManagerState>) -> bool {
-    state.lock().unwrap().pending_toast_payload = None;
+    crate::lock_or_recover(state, "win_mgr").pending_toast_payload = None;
     if let Some(win) = app.get_webview_window("toast") {
         hide_window_direct(&win);
         let _ = win.emit("toast:data", json!({ "card": null, "flash": null }));
@@ -953,7 +972,7 @@ pub fn init_buddy_window(app: &AppHandle, _state: &Mutex<WindowManagerState>) ->
 
     let scale = win.scale_factor().unwrap_or(1.0);
     let (x, y, w, h) = compute_buddy_bounds(app, scale);
-    let capture_protected = _state.lock().unwrap().capture_protected;
+    let capture_protected = crate::lock_or_recover(_state, "win_mgr").capture_protected;
     set_window_topmost(&win, true);
     set_window_capture_protection(&win, capture_protected);
     let _ = win.set_size(PhysicalSize::new(w as u32, h as u32));
@@ -981,7 +1000,7 @@ pub fn init_buddy_window(app: &AppHandle, _state: &Mutex<WindowManagerState>) ->
 
 pub fn open_buddy_window(app: &AppHandle, state: &Mutex<WindowManagerState>, payload: Value) -> bool {
     {
-        let mut st = state.lock().unwrap();
+        let mut st = crate::lock_or_recover(state, "win_mgr");
         st.pending_buddy_payload = Some(payload.clone());
     }
     let Some(win) = init_buddy_window(app, state) else {
@@ -1004,7 +1023,7 @@ pub fn open_buddy_window(app: &AppHandle, state: &Mutex<WindowManagerState>, pay
 }
 
 pub fn update_buddy_window(app: &AppHandle, state: &Mutex<WindowManagerState>, payload: Value) -> bool {
-    state.lock().unwrap().pending_buddy_payload = Some(payload.clone());
+    crate::lock_or_recover(state, "win_mgr").pending_buddy_payload = Some(payload.clone());
     if let Some(win) = app.get_webview_window("buddy") {
         let _ = win.emit("buddy:data", payload);
     }
@@ -1071,7 +1090,7 @@ pub fn resize_buddy_window(
 }
 
 pub fn mark_buddy_ready(app: &AppHandle, state: &Mutex<WindowManagerState>) -> Option<Value> {
-    let mut st = state.lock().unwrap();
+    let mut st = crate::lock_or_recover(state, "win_mgr");
     st.buddy_ready = true;
     let payload = st.pending_buddy_payload.clone();
     drop(st);
@@ -1117,5 +1136,45 @@ mod tests {
         assert_eq!(resolve_monitor_for_phys_in(&mons, -5000, 0, Some(202), Some(0)).index, 1);
         assert_eq!(resolve_monitor_for_phys_in(&mons, -5000, 0, Some(999), Some(1)).index, 1);
         assert_eq!(resolve_monitor_for_phys_in(&mons, -5000, 0, None, None).index, 0);
+    }
+
+    #[test]
+    fn poisoned_window_manager_state_recovers_without_panicking() {
+        let state = std::sync::Arc::new(Mutex::new(WindowManagerState::default()));
+        let state_for_panic = std::sync::Arc::clone(&state);
+        let handle = std::thread::spawn(move || {
+            let mut st = state_for_panic.lock().unwrap();
+            st.mode = HudMode::Deck;
+            st.click_through = true;
+            st.last_opacity = 0.75;
+            panic!("simulated panic while holding win_mgr mutex");
+        });
+        assert!(handle.join().is_err());
+        assert!(state.is_poisoned());
+
+        let recovered = crate::lock_or_recover(&state, "win_mgr");
+        assert_eq!(recovered.mode, HudMode::Deck);
+        assert!(recovered.click_through);
+        assert!((recovered.last_opacity - 0.75).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn apply_region_or_cleanup_deletes_handle_only_on_failure() {
+        let mut deleted = None;
+        let ok = apply_region_or_cleanup(42usize, |_| true, |r| deleted = Some(r));
+        assert!(ok);
+        assert_eq!(
+            deleted, None,
+            "DeleteObject must NOT be called when SetWindowRgn succeeds"
+        );
+
+        let mut deleted_on_fail = None;
+        let fail = apply_region_or_cleanup(99usize, |_| false, |r| deleted_on_fail = Some(r));
+        assert!(!fail);
+        assert_eq!(
+            deleted_on_fail,
+            Some(99usize),
+            "DeleteObject must free the HRGN handle when SetWindowRgn fails"
+        );
     }
 }

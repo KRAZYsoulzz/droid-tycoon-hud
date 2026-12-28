@@ -10,7 +10,7 @@ use capture::{list_monitors, resolve_monitor};
 use ocr::{detect_file, detect_rgba, get_status, init_engine, OcrDetectResult, PaddleEngineStatus};
 use serde_json::{json, Value};
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 use storage::{
     append_diag_log, diag_log_file, export_bug_report, logs_dir, read_json_file, state_file,
     templates_file, write_json_atomic,
@@ -33,6 +33,18 @@ pub struct AppState {
     pub win_mgr: Mutex<WindowManagerState>,
     pub watcher: WatcherController,
     pub pending_update: Mutex<Option<(tauri_plugin_updater::Update, Vec<u8>)>>,
+}
+
+pub(crate) fn lock_or_recover<'a, T>(mutex: &'a Mutex<T>, lock_name: &str) -> MutexGuard<'a, T> {
+    mutex.lock().unwrap_or_else(|e| {
+        append_diag_log(
+            "warn",
+            "mutex",
+            &format!("Recovered poisoned mutex lock: {lock_name}"),
+            None,
+        );
+        e.into_inner()
+    })
 }
 
 fn resolve_models_dir(app: &AppHandle) -> PathBuf {
@@ -87,7 +99,7 @@ fn window_resize_hud(
 #[tauri::command]
 fn window_set_click_through(app: AppHandle, app_state: State<'_, AppState>, enabled: bool) -> bool {
     let opacity = {
-        let mut st = app_state.win_mgr.lock().unwrap();
+        let mut st = lock_or_recover(&app_state.win_mgr, "win_mgr");
         st.click_through = enabled;
         st.last_opacity
     };
@@ -109,7 +121,7 @@ fn window_set_always_on_top(app: AppHandle, enabled: bool) {
 #[tauri::command]
 fn window_set_opacity(app: AppHandle, app_state: State<'_, AppState>, opacity: f64) -> f64 {
     let clamped = opacity.clamp(0.35, 1.0);
-    app_state.win_mgr.lock().unwrap().last_opacity = clamped;
+    lock_or_recover(&app_state.win_mgr, "win_mgr").last_opacity = clamped;
     if let Some(win) = app.get_webview_window("main") {
         return set_window_opacity(&win, clamped);
     }
@@ -122,7 +134,7 @@ fn window_set_capture_protection(
     app_state: State<'_, AppState>,
     enabled: bool,
 ) -> bool {
-    app_state.win_mgr.lock().unwrap().capture_protected = enabled;
+    lock_or_recover(&app_state.win_mgr, "win_mgr").capture_protected = enabled;
     if let Some(toast) = app.get_webview_window("toast") {
         let _ = set_window_capture_protection(&toast, enabled);
     }
@@ -508,7 +520,8 @@ async fn run_updater_check_internal(app: &AppHandle, silent_errors: bool) -> Val
 
             match res {
                 Ok(bytes) => {
-                    *app.state::<AppState>().pending_update.lock().unwrap() = Some((update, bytes));
+                    *lock_or_recover(&app.state::<AppState>().pending_update, "pending_update") =
+                        Some((update, bytes));
                     let _ = app.emit(
                         "updater:status",
                         json!({ "state": "downloaded", "version": next_ver }),
@@ -556,7 +569,7 @@ async fn updater_check(app: AppHandle) -> Value {
 
 #[tauri::command]
 async fn updater_install(app: AppHandle, app_state: State<'_, AppState>) -> Result<(), String> {
-    let pending = app_state.pending_update.lock().unwrap().take();
+    let pending = lock_or_recover(&app_state.pending_update, "pending_update").take();
     let Some((update, bytes)) = pending else {
         return Err("No downloaded update is ready to install".into());
     };
@@ -613,7 +626,7 @@ pub(crate) fn trigger_hotkey(app: &AppHandle, key: &str) {
         "F8" => {
             let st_handle = app.state::<AppState>();
             let (next, opacity) = {
-                let mut st = st_handle.win_mgr.lock().unwrap();
+                let mut st = lock_or_recover(&st_handle.win_mgr, "win_mgr");
                 st.click_through = !st.click_through;
                 (st.click_through, st.last_opacity)
             };
@@ -683,7 +696,7 @@ pub fn run() {
                             return;
                         }
                         let st_handle = app_for_ev.state::<AppState>();
-                        let mut st = st_handle.win_mgr.lock().unwrap();
+                        let mut st = lock_or_recover(&st_handle.win_mgr, "win_mgr");
                         let mode = st.mode;
                         if matches!(mode, HudMode::Hud | HudMode::Mini) {
                             st.last_hud_pos = Some((pos.x, pos.y));
