@@ -1,8 +1,9 @@
 use crate::capture::{
-    capture_rect_rgba, check_fortnite_visibility_on_monitor, compute_game_crop_regions,
-    convert_bgra_subrect_to_rgba, encode_rgba_to_jpeg_data_url, isolate_hud_text_rgba,
-    isolate_purple_tier_rgba, resize_rgba_bilinear, resolve_monitor, sample_grid_bgra_subrect,
-    with_captured_bgra, SafeRect,
+    capture_rect_rgba, check_fortnite_visibility_on_monitor,
+    check_fortnite_visibility_on_monitor_fresh, compute_game_crop_regions,
+    convert_bgra_subrect_to_rgba, encode_rgba_to_jpeg_data_url, invalidate_monitor_cache,
+    isolate_hud_text_rgba, isolate_purple_tier_rgba, resize_rgba_bilinear, resolve_monitor,
+    sample_grid_bgra_subrect, with_captured_bgra, SafeRect,
 };
 use crate::ocr::{detect_rgba, OcrDetectResult, OcrTextBox};
 use serde::Serialize;
@@ -1956,6 +1957,8 @@ impl WatcherController {
                                 },
                             );
                         }
+                    } else {
+                        invalidate_monitor_cache();
                     }
 
                     let fps_goal = target_fps.load(Ordering::Relaxed).clamp(5, 30);
@@ -2028,9 +2031,10 @@ impl WatcherController {
 /// Captures a single downscaled debug JPEG snapshot of `monitor_index` for Save Bug Report.
 pub fn capture_debug_snapshot(monitor_index: i32) -> Value {
     let mon = resolve_monitor(monitor_index);
-    let vis = check_fortnite_visibility_on_monitor(&mon);
+    let vis = check_fortnite_visibility_on_monitor_fresh(&mon);
     let t0 = Instant::now();
     let Some(rgba) = capture_rect_rgba(mon.x, mon.y, mon.width, mon.height) else {
+        invalidate_monitor_cache();
         return json!({
             "ok": false,
             "error": "Failed to capture display frame via Win32 GDI",
@@ -2059,9 +2063,10 @@ pub fn capture_debug_snapshot(monitor_index: i32) -> Value {
 /// Runs an on-demand native Rust Vision Inspector snapshot (Center + HUD + Glare + JPEG previews).
 pub fn inspect_vision_snapshot(monitor_index: i32) -> Value {
     let mon = resolve_monitor(monitor_index);
-    let vis = check_fortnite_visibility_on_monitor(&mon);
+    let vis = check_fortnite_visibility_on_monitor_fresh(&mon);
     let t_cap = Instant::now();
     let Some(full_rgba) = capture_rect_rgba(mon.x, mon.y, mon.width, mon.height) else {
+        invalidate_monitor_cache();
         return json!({
             "ok": false,
             "error": "Failed to capture monitor via Win32 GDI",

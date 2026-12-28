@@ -6,7 +6,10 @@ pub mod watcher;
 pub mod window_mgr;
 
 use base64::Engine as _;
-use capture::{list_monitors, resolve_monitor};
+use capture::{
+    invalidate_monitor_cache, invalidate_visibility_cache, list_monitors, list_monitors_fresh,
+    resolve_monitor,
+};
 use ocr::{detect_file, detect_rgba, get_status, init_engine, OcrDetectResult, PaddleEngineStatus};
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -215,7 +218,7 @@ fn buddy_mark_ready(app: AppHandle, app_state: State<'_, AppState>) -> Option<Va
 
 #[tauri::command]
 fn scanner_monitors() -> Vec<Value> {
-    list_monitors()
+    list_monitors_fresh()
         .into_iter()
         .map(|m| {
             json!({
@@ -679,6 +682,7 @@ pub fn run() {
                 let app_for_ev = handle.clone();
                 main_win.on_window_event(move |ev| match ev {
                     tauri::WindowEvent::Moved(pos) => {
+                        invalidate_visibility_cache();
                         if pos.x <= -10000 || pos.y <= -10000 {
                             return;
                         }
@@ -718,6 +722,7 @@ pub fn run() {
                         }
                     }
                     tauri::WindowEvent::Resized(size) => {
+                        invalidate_visibility_cache();
                         if size.width > 0 && size.height > 0 {
                             apply_rounded_corners_for_size(
                                 &win_for_ev,
@@ -726,6 +731,10 @@ pub fn run() {
                                 18,
                             );
                         }
+                    }
+                    tauri::WindowEvent::ScaleFactorChanged { .. } => {
+                        invalidate_monitor_cache();
+                        invalidate_visibility_cache();
                     }
                     tauri::WindowEvent::CloseRequested { .. } => {
                         save_buddy_bounds(&app_for_ev);

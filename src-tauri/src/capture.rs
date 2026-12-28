@@ -2,6 +2,12 @@ use base64::Engine as _;
 use image::codecs::jpeg::JpegEncoder;
 use image::ExtendedColorType;
 use serde::Serialize;
+#[cfg(any(windows, test))]
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+#[cfg(windows)]
+use std::time::{SystemTime, UNIX_EPOCH};
 
 #[cfg(windows)]
 use windows::Win32::Foundation::{BOOL, HWND, LPARAM, POINT, RECT};
@@ -17,9 +23,9 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 #[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetClassNameW, GetClientRect, GetWindowLongW, GetWindowRect, GetWindowTextW,
-    GetWindowThreadProcessId, IsIconic, IsWindowVisible, GWL_EXSTYLE, WS_EX_TOOLWINDOW,
-    WS_EX_TRANSPARENT,
+    EnumWindows, GetClassNameW, GetClientRect, GetForegroundWindow, GetWindowLongW, GetWindowRect,
+    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, GWL_EXSTYLE,
+    WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
 };
 
 #[derive(Debug, Clone, Serialize)]
@@ -92,7 +98,60 @@ unsafe extern "system" fn monitor_enum_proc(
     BOOL(1)
 }
 
-pub fn list_monitors() -> Vec<MonitorInfo> {
+const MONITOR_CACHE_TTL: Duration = Duration::from_millis(2000);
+const VISIBILITY_CACHE_TTL: Duration = Duration::from_millis(250);
+#[cfg(any(windows, test))]
+const FOREGROUND_CACHE_TTL_MS: u64 = 500;
+
+#[derive(Default)]
+struct MonitorCache {
+    monitors: Option<Vec<MonitorInfo>>,
+    fetched_at: Option<Instant>,
+    generation: u64,
+}
+
+impl MonitorCache {
+    fn get_cached(&self, now: Instant, ttl: Duration) -> Option<&[MonitorInfo]> {
+        let fetched_at = self.fetched_at?;
+        if now.saturating_duration_since(fetched_at) < ttl {
+            self.monitors.as_deref()
+        } else {
+            None
+        }
+    }
+
+    fn store(&mut self, monitors: Vec<MonitorInfo>, now: Instant) {
+        self.monitors = Some(monitors);
+        self.fetched_at = Some(now);
+    }
+
+    fn invalidate(&mut self) {
+        self.monitors = None;
+        self.fetched_at = None;
+        self.generation = self.generation.wrapping_add(1);
+    }
+
+    #[cfg(test)]
+    fn get_or_refresh<F>(&mut self, now: Instant, ttl: Duration, mut enumerate: F) -> Vec<MonitorInfo>
+    where
+        F: FnMut() -> Vec<MonitorInfo>,
+    {
+        if let Some(mons) = self.get_cached(now, ttl) {
+            return mons.to_vec();
+        }
+        let mons = enumerate();
+        self.store(mons.clone(), now);
+        mons
+    }
+}
+
+static MONITOR_CACHE: OnceLock<Mutex<MonitorCache>> = OnceLock::new();
+
+fn monitor_cache() -> &'static Mutex<MonitorCache> {
+    MONITOR_CACHE.get_or_init(|| Mutex::new(MonitorCache::default()))
+}
+
+fn list_monitors_uncached() -> Vec<MonitorInfo> {
     #[cfg(windows)]
     {
         let mut mons: Vec<MonitorInfo> = Vec::new();
@@ -125,8 +184,43 @@ pub fn list_monitors() -> Vec<MonitorInfo> {
     }]
 }
 
-pub fn resolve_monitor(monitor_index: i32) -> MonitorInfo {
-    let mons = list_monitors();
+pub fn invalidate_monitor_cache() {
+    if let Ok(mut cache) = monitor_cache().lock() {
+        cache.invalidate();
+    }
+}
+
+pub fn list_monitors_fresh() -> Vec<MonitorInfo> {
+    let mons = list_monitors_uncached();
+    let now = Instant::now();
+    if let Ok(mut cache) = monitor_cache().lock() {
+        cache.store(mons.clone(), now);
+    }
+    mons
+}
+
+pub fn list_monitors() -> Vec<MonitorInfo> {
+    let now = Instant::now();
+    let gen_before = if let Ok(cache) = monitor_cache().lock() {
+        if let Some(mons) = cache.get_cached(now, MONITOR_CACHE_TTL) {
+            return mons.to_vec();
+        }
+        Some(cache.generation)
+    } else {
+        None
+    };
+
+    let mons = list_monitors_uncached();
+    let fetched_at = Instant::now();
+    if let (Some(gen_before), Ok(mut cache)) = (gen_before, monitor_cache().lock()) {
+        if cache.generation == gen_before {
+            cache.store(mons.clone(), fetched_at);
+        }
+    }
+    mons
+}
+
+fn select_monitor(mons: &[MonitorInfo], monitor_index: i32) -> MonitorInfo {
     if monitor_index >= 0 && (monitor_index as usize) < mons.len() {
         return mons[monitor_index as usize].clone();
     }
@@ -134,6 +228,28 @@ pub fn resolve_monitor(monitor_index: i32) -> MonitorInfo {
         .find(|m| m.primary)
         .cloned()
         .unwrap_or_else(|| mons[0].clone())
+}
+
+pub fn resolve_monitor(monitor_index: i32) -> MonitorInfo {
+    let now = Instant::now();
+    let gen_before = if let Ok(cache) = monitor_cache().lock() {
+        if let Some(mons) = cache.get_cached(now, MONITOR_CACHE_TTL) {
+            return select_monitor(mons, monitor_index);
+        }
+        Some(cache.generation)
+    } else {
+        None
+    };
+
+    let mons = list_monitors_uncached();
+    let selected = select_monitor(&mons, monitor_index);
+    let fetched_at = Instant::now();
+    if let (Some(gen_before), Ok(mut cache)) = (gen_before, monitor_cache().lock()) {
+        if cache.generation == gen_before {
+            cache.store(mons, fetched_at);
+        }
+    }
+    selected
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -417,6 +533,9 @@ where
             Some(f(src, width as usize, height as usize))
         });
         let _ = ReleaseDC(None, screen_dc);
+        if out.is_none() {
+            invalidate_monitor_cache();
+        }
         out
     }
 }
@@ -649,6 +768,136 @@ fn is_window_cloaked(hwnd: HWND) -> bool {
     }
 }
 
+#[cfg(any(windows, test))]
+fn is_utf16_whitespace(u: u16) -> bool {
+    u <= 0x20 || char::from_u32(u as u32).is_some_and(char::is_whitespace)
+}
+
+#[cfg(any(windows, test))]
+fn utf16_trim(mut buf: &[u16]) -> &[u16] {
+    while let Some(&first) = buf.first() {
+        if is_utf16_whitespace(first) {
+            buf = &buf[1..];
+        } else {
+            break;
+        }
+    }
+    while let Some(&last) = buf.last() {
+        if is_utf16_whitespace(last) {
+            buf = &buf[..buf.len() - 1];
+        } else {
+            break;
+        }
+    }
+    buf
+}
+
+#[cfg(any(windows, test))]
+fn utf16_eq_ascii(buf: &[u16], ascii: &str) -> bool {
+    buf.len() == ascii.len() && buf.iter().zip(ascii.bytes()).all(|(&u, b)| u == b as u16)
+}
+
+#[cfg(any(windows, test))]
+fn utf16_eq_ignore_ascii_case(buf: &[u16], ascii: &str) -> bool {
+    buf.len() == ascii.len()
+        && buf
+            .iter()
+            .zip(ascii.bytes())
+            .all(|(&u, b)| u <= 0x7F && (u as u8).eq_ignore_ascii_case(&b))
+}
+
+#[cfg(any(windows, test))]
+fn utf16_starts_with_ignore_ascii_case(buf: &[u16], ascii: &str) -> bool {
+    buf.len() >= ascii.len() && utf16_eq_ignore_ascii_case(&buf[..ascii.len()], ascii)
+}
+
+#[cfg(any(windows, test))]
+fn is_fortnite_class_and_title_utf16(class_buf: &[u16], title_buf: &[u16]) -> bool {
+    if class_buf.is_empty() || title_buf.is_empty() {
+        return false;
+    }
+    let trimmed = utf16_trim(title_buf);
+    (utf16_eq_ignore_ascii_case(class_buf, "UnrealWindow")
+        && utf16_starts_with_ignore_ascii_case(trimmed, "Fortnite"))
+        || utf16_eq_ignore_ascii_case(trimmed, "Fortnite")
+}
+
+#[cfg(any(windows, test))]
+fn is_ignored_occluder_class_utf16(class_buf: &[u16]) -> bool {
+    utf16_eq_ascii(class_buf, "Progman")
+        || utf16_eq_ascii(class_buf, "WorkerW")
+        || utf16_eq_ascii(class_buf, "Shell_TrayWnd")
+        || utf16_eq_ascii(class_buf, "Shell_SecondaryTrayWnd")
+        || utf16_eq_ascii(class_buf, "SmoothShell")
+        || utf16_eq_ascii(class_buf, "WindowsSoul")
+}
+
+#[cfg(any(windows, test))]
+struct ForegroundCache {
+    last_hwnd: AtomicIsize,
+    last_is_fortnite: AtomicBool,
+    last_check_ms: AtomicU64,
+}
+
+#[cfg(any(windows, test))]
+impl ForegroundCache {
+    const fn new() -> Self {
+        Self {
+            last_hwnd: AtomicIsize::new(0),
+            last_is_fortnite: AtomicBool::new(false),
+            last_check_ms: AtomicU64::new(0),
+        }
+    }
+
+    fn check<F>(&self, raw_hwnd: isize, now_ms: u64, ttl_ms: u64, check_fn: F) -> bool
+    where
+        F: FnOnce() -> bool,
+    {
+        if raw_hwnd == 0 {
+            self.last_hwnd.store(0, Ordering::Relaxed);
+            self.last_is_fortnite.store(false, Ordering::Relaxed);
+            return false;
+        }
+        if raw_hwnd == self.last_hwnd.load(Ordering::Relaxed)
+            && now_ms.saturating_sub(self.last_check_ms.load(Ordering::Relaxed)) < ttl_ms
+        {
+            return self.last_is_fortnite.load(Ordering::Relaxed);
+        }
+        let is_fn = check_fn();
+        self.last_hwnd.store(raw_hwnd, Ordering::Relaxed);
+        self.last_is_fortnite.store(is_fn, Ordering::Relaxed);
+        self.last_check_ms.store(now_ms, Ordering::Relaxed);
+        is_fn
+    }
+}
+
+#[cfg(windows)]
+static FOREGROUND_CACHE: ForegroundCache = ForegroundCache::new();
+
+#[cfg(windows)]
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+#[cfg(windows)]
+pub fn is_fortnite_foreground_cached() -> bool {
+    unsafe {
+        let fg = GetForegroundWindow();
+        let raw = fg.0 as isize;
+        FOREGROUND_CACHE.check(raw, now_ms(), FOREGROUND_CACHE_TTL_MS, || {
+            is_fortnite_hwnd(fg)
+        })
+    }
+}
+
+#[cfg(not(windows))]
+pub fn is_fortnite_foreground_cached() -> bool {
+    false
+}
+
 /// Fast Win32 check (zero OpenProcess handles — 100% EasyAntiCheat-friendly)
 /// verifying whether `hwnd` is the live Unreal Engine Fortnite client window.
 #[cfg(windows)]
@@ -667,25 +916,18 @@ pub fn is_fortnite_hwnd(hwnd: HWND) -> bool {
         }
 
         let mut class_buf = [0u16; 64];
-        let class_len = GetClassNameW(hwnd, &mut class_buf) as usize;
+        let class_len = (GetClassNameW(hwnd, &mut class_buf) as usize).min(class_buf.len());
         if class_len == 0 {
             return false;
         }
-        let class_name = String::from_utf16_lossy(&class_buf[..class_len]);
 
         let mut title_buf = [0u16; 64];
-        let title_len = GetWindowTextW(hwnd, &mut title_buf) as usize;
+        let title_len = (GetWindowTextW(hwnd, &mut title_buf) as usize).min(title_buf.len());
         if title_len == 0 {
             return false;
         }
-        let title = String::from_utf16_lossy(&title_buf[..title_len]);
-        let trimmed = title.trim();
 
-        (class_name.eq_ignore_ascii_case("UnrealWindow")
-            && trimmed
-                .get(..8)
-                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("Fortnite")))
-            || trimmed.eq_ignore_ascii_case("Fortnite")
+        is_fortnite_class_and_title_utf16(&class_buf[..class_len], &title_buf[..title_len])
     }
 }
 
@@ -697,7 +939,7 @@ struct VisibilityScanCtx {
     occluders_above: Vec<RECT>,
 }
 
-#[cfg(any(windows, test))]
+#[cfg(test)]
 fn is_ignored_occluder_class(cname: &str) -> bool {
     matches!(
         cname,
@@ -727,7 +969,28 @@ unsafe extern "system" fn visibility_enum_proc(hwnd: HWND, lparam: LPARAM) -> BO
         return BOOL(1);
     }
 
-    if is_fortnite_hwnd(hwnd) {
+    let mut pid: u32 = 0;
+    GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    if pid == ctx.self_pid {
+        let ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+        if (ex_style & WS_EX_TRANSPARENT.0) != 0 {
+            return BOOL(1);
+        }
+        // Ignore our compact HUD, Mini, Bar, Toast, Buddy, and click-through Radar overlays;
+        // ONLY treat non-click-through Command Deck (large workspace >= 680x480) as an occluder!
+        if w >= 680 && h >= 480 {
+            ctx.occluders_above.push(rect);
+        }
+        return BOOL(1);
+    }
+
+    let mut class_buf = [0u16; 64];
+    let class_len = (GetClassNameW(hwnd, &mut class_buf) as usize).min(class_buf.len());
+    let mut title_buf = [0u16; 64];
+    let title_len = (GetWindowTextW(hwnd, &mut title_buf) as usize).min(title_buf.len());
+
+    if pid != 0 && is_fortnite_class_and_title_utf16(&class_buf[..class_len], &title_buf[..title_len])
+    {
         let mut game_rect = rect;
         let mut client = RECT::default();
         let mut pt = POINT { x: 0, y: 0 };
@@ -755,38 +1018,122 @@ unsafe extern "system" fn visibility_enum_proc(hwnd: HWND, lparam: LPARAM) -> BO
         return BOOL(1);
     }
 
-    let mut pid: u32 = 0;
-    GetWindowThreadProcessId(hwnd, Some(&mut pid));
-    if pid == ctx.self_pid {
-        // Ignore our compact HUD, Mini, Bar, Toast, Buddy, and click-through Radar overlays;
-        // ONLY treat non-click-through Command Deck (large workspace >= 680x480) as an occluder!
-        if w >= 680 && h >= 480 {
-            ctx.occluders_above.push(rect);
-        }
-        return BOOL(1);
-    }
-
     if (ex_style & WS_EX_TOOLWINDOW.0) != 0 && (w < 480 || h < 320) {
         return BOOL(1);
     }
 
     // Ignore the desktop wallpaper/shell background host windows
-    let mut class_buf = [0u16; 48];
-    let class_len = GetClassNameW(hwnd, &mut class_buf) as usize;
-    if class_len > 0 {
-        let cname = String::from_utf16_lossy(&class_buf[..class_len]);
-        if is_ignored_occluder_class(&cname) {
-            return BOOL(1);
-        }
+    if class_len > 0 && is_ignored_occluder_class_utf16(&class_buf[..class_len]) {
+        return BOOL(1);
     }
 
     ctx.occluders_above.push(rect);
     BOOL(1)
 }
 
-/// Checks whether Fortnite is visible on `mon` (supports dual-monitor unfocused play)
-/// and whether non-overlay windows (e.g. Command Deck, browser, Discord) cover its Center or HUD zones.
-pub fn check_fortnite_visibility_on_monitor(mon: &MonitorInfo) -> MonitorVisibility {
+struct VisibilityCacheEntry {
+    monitor_id: i64,
+    fg_hwnd: isize,
+    visibility: MonitorVisibility,
+    fetched_at: Instant,
+}
+
+#[derive(Default)]
+struct VisibilityCache {
+    last_fg_hwnd: isize,
+    entries: Vec<VisibilityCacheEntry>,
+    generation: u64,
+}
+
+impl VisibilityCache {
+    fn lookup(&mut self, monitor_id: i64, fg_hwnd: isize, now: Instant, ttl: Duration) -> Option<MonitorVisibility> {
+        if self.last_fg_hwnd != fg_hwnd {
+            self.entries.clear();
+            self.last_fg_hwnd = fg_hwnd;
+            self.generation = self.generation.wrapping_add(1);
+            return None;
+        }
+        self.entries
+            .iter()
+            .find(|e| e.monitor_id == monitor_id)
+            .and_then(|e| {
+                if e.fg_hwnd == fg_hwnd && now.saturating_duration_since(e.fetched_at) < ttl {
+                    Some(e.visibility)
+                } else {
+                    None
+                }
+            })
+    }
+
+    fn store(&mut self, monitor_id: i64, fg_hwnd: isize, visibility: MonitorVisibility, now: Instant) {
+        if self.last_fg_hwnd != fg_hwnd {
+            self.entries.clear();
+            self.last_fg_hwnd = fg_hwnd;
+        }
+        if let Some(entry) = self.entries.iter_mut().find(|e| e.monitor_id == monitor_id) {
+            entry.fg_hwnd = fg_hwnd;
+            entry.visibility = visibility;
+            entry.fetched_at = now;
+        } else {
+            self.entries.push(VisibilityCacheEntry {
+                monitor_id,
+                fg_hwnd,
+                visibility,
+                fetched_at: now,
+            });
+        }
+    }
+
+    fn invalidate(&mut self) {
+        self.entries.clear();
+        self.generation = self.generation.wrapping_add(1);
+    }
+
+    #[cfg(test)]
+    fn get_or_scan<F>(
+        &mut self,
+        monitor_id: i64,
+        fg_hwnd: isize,
+        now: Instant,
+        ttl: Duration,
+        mut scan: F,
+    ) -> MonitorVisibility
+    where
+        F: FnMut() -> MonitorVisibility,
+    {
+        if let Some(vis) = self.lookup(monitor_id, fg_hwnd, now, ttl) {
+            return vis;
+        }
+        let vis = scan();
+        self.store(monitor_id, fg_hwnd, vis, now);
+        vis
+    }
+}
+
+static VISIBILITY_CACHE: OnceLock<Mutex<VisibilityCache>> = OnceLock::new();
+
+fn visibility_cache() -> &'static Mutex<VisibilityCache> {
+    VISIBILITY_CACHE.get_or_init(|| Mutex::new(VisibilityCache::default()))
+}
+
+pub fn invalidate_visibility_cache() {
+    if let Ok(mut cache) = visibility_cache().lock() {
+        cache.invalidate();
+    }
+}
+
+fn current_foreground_hwnd_raw() -> isize {
+    #[cfg(windows)]
+    unsafe {
+        GetForegroundWindow().0 as isize
+    }
+    #[cfg(not(windows))]
+    {
+        0
+    }
+}
+
+fn check_fortnite_visibility_on_monitor_uncached(mon: &MonitorInfo) -> MonitorVisibility {
     #[cfg(windows)]
     {
         let mut ctx = VisibilityScanCtx {
@@ -897,6 +1244,42 @@ pub fn check_fortnite_visibility_on_monitor(mon: &MonitorInfo) -> MonitorVisibil
             fortnite_rect: None,
         }
     }
+}
+
+/// Checks whether Fortnite is visible on `mon` (supports dual-monitor unfocused play)
+/// and whether non-overlay windows (e.g. Command Deck, browser, Discord) cover its Center or HUD zones.
+/// Cached for 250ms per monitor and invalidated immediately when the foreground HWND changes.
+pub fn check_fortnite_visibility_on_monitor(mon: &MonitorInfo) -> MonitorVisibility {
+    let fg_hwnd = current_foreground_hwnd_raw();
+    let now = Instant::now();
+    let gen_before = if let Ok(mut cache) = visibility_cache().lock() {
+        if let Some(vis) = cache.lookup(mon.id, fg_hwnd, now, VISIBILITY_CACHE_TTL) {
+            return vis;
+        }
+        Some(cache.generation)
+    } else {
+        None
+    };
+
+    let vis = check_fortnite_visibility_on_monitor_uncached(mon);
+    let fetched_at = Instant::now();
+    if let (Some(gen_before), Ok(mut cache)) = (gen_before, visibility_cache().lock()) {
+        if cache.generation == gen_before {
+            cache.store(mon.id, fg_hwnd, vis, fetched_at);
+        }
+    }
+    vis
+}
+
+/// Fresh visibility scan bypassing the 250ms cache (used by debug & Vision Inspector snapshots).
+pub fn check_fortnite_visibility_on_monitor_fresh(mon: &MonitorInfo) -> MonitorVisibility {
+    let fg_hwnd = current_foreground_hwnd_raw();
+    let vis = check_fortnite_visibility_on_monitor_uncached(mon);
+    let fetched_at = Instant::now();
+    if let Ok(mut cache) = visibility_cache().lock() {
+        cache.store(mon.id, fg_hwnd, vis, fetched_at);
+    }
+    vis
 }
 
 #[cfg(test)]
@@ -1012,5 +1395,247 @@ mod tests {
         assert!(is_ignored_occluder_class("SmoothShell"));
         assert!(is_ignored_occluder_class("Shell_TrayWnd"));
         assert!(!is_ignored_occluder_class("Chrome_WidgetWin_1"));
+    }
+
+    fn make_test_monitor(id: i64, width: i32, height: i32) -> MonitorInfo {
+        MonitorInfo {
+            index: 0,
+            id,
+            label: format!("Display 1 ({width}x{height}) · Primary"),
+            primary: true,
+            x: 0,
+            y: 0,
+            width,
+            height,
+            work_x: 0,
+            work_y: 0,
+            work_width: width,
+            work_height: height - 40,
+            scale_factor: 1.0,
+        }
+    }
+
+    fn to_utf16(s: &str) -> Vec<u16> {
+        s.encode_utf16().collect()
+    }
+
+    #[test]
+    fn monitor_cache_hits_within_ttl_and_refreshes_on_expiry_or_invalidation() {
+        let mut cache = MonitorCache::default();
+        let t0 = Instant::now();
+        let mut calls = 0usize;
+
+        let m1 = cache.get_or_refresh(t0, MONITOR_CACHE_TTL, || {
+            calls += 1;
+            vec![make_test_monitor(101, 1920, 1080)]
+        });
+        assert_eq!(calls, 1);
+        assert_eq!(m1[0].id, 101);
+
+        // Within 2000ms TTL -> cache hit, no re-enumeration
+        let m2 = cache.get_or_refresh(t0 + Duration::from_millis(1999), MONITOR_CACHE_TTL, || {
+            calls += 1;
+            vec![make_test_monitor(202, 2560, 1440)]
+        });
+        assert_eq!(calls, 1);
+        assert_eq!(m2[0].id, 101);
+
+        // At/past 2000ms TTL -> cache expired, re-enumerates
+        let m3 = cache.get_or_refresh(t0 + Duration::from_millis(2000), MONITOR_CACHE_TTL, || {
+            calls += 1;
+            vec![make_test_monitor(202, 2560, 1440)]
+        });
+        assert_eq!(calls, 2);
+        assert_eq!(m3[0].id, 202);
+
+        // Explicit invalidation forces immediate refresh inside TTL
+        cache.invalidate();
+        let m4 = cache.get_or_refresh(t0 + Duration::from_millis(2050), MONITOR_CACHE_TTL, || {
+            calls += 1;
+            vec![make_test_monitor(303, 3840, 2160)]
+        });
+        assert_eq!(calls, 3);
+        assert_eq!(m4[0].id, 303);
+    }
+
+    #[test]
+    fn visibility_cache_hits_within_ttl_and_invalidates_on_fg_hwnd_change_or_explicit_invalidation() {
+        let mut cache = VisibilityCache::default();
+        let t0 = Instant::now();
+        let mut scans = 0usize;
+
+        let visible = MonitorVisibility {
+            fortnite_found: true,
+            fortnite_on_monitor: true,
+            center_visible: true,
+            hud_visible: true,
+            fortnite_rect: None,
+        };
+        let covered = MonitorVisibility {
+            fortnite_found: true,
+            fortnite_on_monitor: true,
+            center_visible: false,
+            hud_visible: false,
+            fortnite_rect: None,
+        };
+
+        let v1 = cache.get_or_scan(1, 1001, t0, VISIBILITY_CACHE_TTL, || {
+            scans += 1;
+            visible
+        });
+        assert_eq!(scans, 1);
+        assert!(v1.center_visible);
+
+        // Same foreground HWND within 250ms -> cache hit
+        let v2 = cache.get_or_scan(1, 1001, t0 + Duration::from_millis(200), VISIBILITY_CACHE_TTL, || {
+            scans += 1;
+            covered
+        });
+        assert_eq!(scans, 1);
+        assert!(v2.center_visible);
+
+        // Foreground HWND changes inside TTL -> immediate invalidation & rescan
+        let v3 = cache.get_or_scan(1, 2002, t0 + Duration::from_millis(210), VISIBILITY_CACHE_TTL, || {
+            scans += 1;
+            covered
+        });
+        assert_eq!(scans, 2);
+        assert!(!v3.center_visible);
+
+        // Explicit invalidation inside TTL -> immediate rescan
+        cache.invalidate();
+        let v4 = cache.get_or_scan(1, 2002, t0 + Duration::from_millis(220), VISIBILITY_CACHE_TTL, || {
+            scans += 1;
+            visible
+        });
+        assert_eq!(scans, 3);
+        assert!(v4.center_visible);
+
+        // Expiry after 250ms -> rescan
+        let v5 = cache.get_or_scan(1, 2002, t0 + Duration::from_millis(470), VISIBILITY_CACHE_TTL, || {
+            scans += 1;
+            covered
+        });
+        assert_eq!(scans, 4);
+        assert!(!v5.center_visible);
+    }
+
+    #[test]
+    fn foreground_cache_hits_within_ttl_and_invalidates_on_hwnd_change() {
+        let cache = ForegroundCache::new();
+        let mut checks = 0usize;
+
+        assert!(cache.check(42, 1000, FOREGROUND_CACHE_TTL_MS, || {
+            checks += 1;
+            true
+        }));
+        assert_eq!(checks, 1);
+
+        // Same HWND within 500ms -> cached
+        assert!(cache.check(42, 1499, FOREGROUND_CACHE_TTL_MS, || {
+            checks += 1;
+            false
+        }));
+        assert_eq!(checks, 1);
+
+        // Different HWND -> immediate re-check
+        assert!(!cache.check(99, 1500, FOREGROUND_CACHE_TTL_MS, || {
+            checks += 1;
+            false
+        }));
+        assert_eq!(checks, 2);
+
+        // Null HWND -> false immediately without calling check_fn
+        assert!(!cache.check(0, 1510, FOREGROUND_CACHE_TTL_MS, || {
+            checks += 1;
+            true
+        }));
+        assert_eq!(checks, 2);
+
+        // Same HWND after TTL expiry -> re-check
+        assert!(cache.check(42, 2100, FOREGROUND_CACHE_TTL_MS, || {
+            checks += 1;
+            true
+        }));
+        assert_eq!(checks, 3);
+    }
+
+    #[test]
+    fn utf16_stack_matching_fortnite_and_ignored_occluders() {
+        assert!(is_fortnite_class_and_title_utf16(
+            &to_utf16("UnrealWindow"),
+            &to_utf16("Fortnite  ")
+        ));
+        assert!(is_fortnite_class_and_title_utf16(
+            &to_utf16("unrealwindow"),
+            &to_utf16("  FORTNITE (DX12)")
+        ));
+        assert!(is_fortnite_class_and_title_utf16(
+            &to_utf16("SomeOtherClass"),
+            &to_utf16(" Fortnite ")
+        ));
+        assert!(!is_fortnite_class_and_title_utf16(
+            &to_utf16("Chrome_WidgetWin_1"),
+            &to_utf16("Fortnite Wiki - Google Chrome")
+        ));
+        assert!(!is_fortnite_class_and_title_utf16(&[], &to_utf16("Fortnite")));
+        assert!(!is_fortnite_class_and_title_utf16(
+            &to_utf16("UnrealWindow"),
+            &[]
+        ));
+
+        for cls in [
+            "Progman",
+            "WorkerW",
+            "Shell_TrayWnd",
+            "Shell_SecondaryTrayWnd",
+            "SmoothShell",
+            "WindowsSoul",
+        ] {
+            assert!(
+                is_ignored_occluder_class_utf16(&to_utf16(cls)),
+                "expected {cls} to be ignored"
+            );
+        }
+        assert!(!is_ignored_occluder_class_utf16(&to_utf16("Chrome_WidgetWin_1")));
+    }
+
+    #[test]
+    fn simulated_100_tick_loop_enumerates_once_per_ttl_window() {
+        let mut mon_cache = MonitorCache::default();
+        let mut vis_cache = VisibilityCache::default();
+        let t0 = Instant::now();
+        let mut mon_enums = 0usize;
+        let mut vis_enums = 0usize;
+
+        let vis_result = MonitorVisibility {
+            fortnite_found: true,
+            fortnite_on_monitor: true,
+            center_visible: true,
+            hud_visible: true,
+            fortnite_rect: None,
+        };
+
+        // 100 ticks within a single 200ms window (< 250ms visibility TTL and < 2000ms monitor TTL)
+        for tick in 0..100u64 {
+            let now = t0 + Duration::from_millis(tick * 2);
+            let mons = mon_cache.get_or_refresh(now, MONITOR_CACHE_TTL, || {
+                mon_enums += 1;
+                vec![make_test_monitor(1, 1920, 1080)]
+            });
+            let _ = vis_cache.get_or_scan(mons[0].id, 777, now, VISIBILITY_CACHE_TTL, || {
+                vis_enums += 1;
+                vis_result
+            });
+        }
+
+        assert_eq!(
+            mon_enums, 1,
+            "monitor enumeration must run at most once inside a TTL window"
+        );
+        assert_eq!(
+            vis_enums, 1,
+            "visibility enumeration must run at most once inside a TTL window"
+        );
     }
 }
