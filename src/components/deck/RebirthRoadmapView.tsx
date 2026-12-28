@@ -1,4 +1,4 @@
-﻿import React, { useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Check, Compass, Search } from 'lucide-react';
 import {
   GAME_DATA,
@@ -41,22 +41,39 @@ export const RebirthRoadmapView: React.FC<RebirthRoadmapViewProps> = ({
     [state.cycleId]
   );
 
+  const getStepMatches = useMemo(() => {
+    const cache = new Map<
+      number,
+      { metCount: number; matches: ReturnType<typeof findBestMatchForReq>[] }
+    >();
+    return (step: (typeof currentCycle.steps)[number]) => {
+      const cached = cache.get(step.to);
+      if (cached) return cached;
+      const matches = step.reqs.map((req) =>
+        findBestMatchForReq(state.inventory, req.droid, req.tier, req.colour)
+      );
+      const metCount = matches.reduce((acc, m) => acc + (m.metBy ? 1 : 0), 0);
+      const entry = { metCount, matches };
+      cache.set(step.to, entry);
+      return entry;
+    };
+  }, [currentCycle.steps, state.inventory]);
+
   const cycleReadyStepsCount = useMemo(() => {
     return currentCycle.steps.filter((s) => {
       if (s.to <= state.currentRebirth) return false;
-      return s.reqs.every((req) => Boolean(findBestMatchForReq(state.inventory, req.droid, req.tier, req.colour).metBy));
+      const entry = getStepMatches(s);
+      return entry.metCount === s.reqs.length;
     }).length;
-  }, [currentCycle.steps, state.currentRebirth, state.inventory]);
+  }, [currentCycle.steps, state.currentRebirth, getStepMatches]);
 
   const visibleSteps = useMemo(() => {
     const q = rbSearch.trim().toUpperCase();
     return currentCycle.steps.filter((s) => {
       if (onlyRemainingRb && s.to <= state.currentRebirth) return false;
       if (onlyMissingRb) {
-        const allMet = s.reqs.every((req) =>
-          Boolean(findBestMatchForReq(state.inventory, req.droid, req.tier, req.colour).metBy)
-        );
-        if (allMet) return false;
+        const entry = getStepMatches(s);
+        if (entry.metCount === s.reqs.length) return false;
       }
       if (!q) return true;
       return (
@@ -70,7 +87,18 @@ export const RebirthRoadmapView: React.FC<RebirthRoadmapViewProps> = ({
         Boolean(s.unlocks && s.unlocks.toUpperCase().includes(q))
       );
     });
-  }, [currentCycle.steps, onlyMissingRb, onlyRemainingRb, rbSearch, state.currentRebirth, state.inventory]);
+  }, [currentCycle.steps, onlyMissingRb, onlyRemainingRb, rbSearch, state.currentRebirth, getStepMatches]);
+
+  const visibleStepEntries = useMemo(() => {
+    return visibleSteps.map((step) => {
+      const entry = getStepMatches(step);
+      return {
+        step,
+        metCount: entry.metCount,
+        matches: entry.matches,
+      };
+    });
+  }, [visibleSteps, state.inventory, getStepMatches]);
 
   return (
     <div className="space-y-5">
@@ -169,12 +197,9 @@ export const RebirthRoadmapView: React.FC<RebirthRoadmapViewProps> = ({
         </div>
 
         <div className="divide-y divide-white/[0.07]">
-          {visibleSteps.map((step) => {
+          {visibleStepEntries.map(({ step, metCount, matches }) => {
             const isNext = step.to === state.currentRebirth + 1;
             const isDone = step.to <= state.currentRebirth;
-            const metCount = step.reqs.filter((req) =>
-              Boolean(findBestMatchForReq(state.inventory, req.droid, req.tier, req.colour).metBy)
-            ).length;
 
             return (
               <div
@@ -201,8 +226,8 @@ export const RebirthRoadmapView: React.FC<RebirthRoadmapViewProps> = ({
                 </div>
 
                 <div className="col-span-12 sm:col-span-8 grid grid-cols-1 sm:grid-cols-3 gap-2 min-w-0">
-                  {step.reqs.map((req) => {
-                    const match = findBestMatchForReq(state.inventory, req.droid, req.tier, req.colour);
+                  {step.reqs.map((req, reqIdx) => {
+                    const match = matches[reqIdx] ?? findBestMatchForReq(state.inventory, req.droid, req.tier, req.colour);
                     const met = Boolean(match.metBy);
                     const owned = match.upgradeCandidate;
                     const needsUpgrade = Boolean(owned && !met);
