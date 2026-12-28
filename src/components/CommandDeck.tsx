@@ -8,7 +8,7 @@ import {
   VARIANT_RANK,
   VARIANT_STYLES,
 } from '../data';
-import { getNextRebirthProgress, getUpcomingNeeds } from '../lib/sellAdvisor';
+import { useRebirthDerivedState } from '../lib/hudRebirth';
 import type { TrackerState } from '../store/useTrackerStore';
 import type {
   AdvisorOptions,
@@ -226,33 +226,7 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
 }) => {
   const [showCycleFinder, setShowCycleFinder] = useState(false);
 
-  const nextRb = useMemo(
-    () => getNextRebirthProgress(state.inventory, state.cycleId, state.currentRebirth),
-    [state.inventory, state.cycleId, state.currentRebirth]
-  );
-
-  const upcomingNeeds = useMemo(
-    () =>
-      getUpcomingNeeds(
-        state.inventory,
-        state.cycleId,
-        state.currentRebirth,
-        state.advisorOptions.lookaheadScope,
-        state.advisorOptions.targetRebirth
-      ),
-    [
-      state.inventory,
-      state.cycleId,
-      state.currentRebirth,
-      state.advisorOptions.lookaheadScope,
-      state.advisorOptions.targetRebirth,
-    ]
-  );
-
-  const remainingNeeds = useMemo(
-    () => upcomingNeeds.filter((n) => n.status !== 'READY'),
-    [upcomingNeeds]
-  );
+  const { nextRb, pendingNeeds: remainingNeeds } = useRebirthDerivedState(state);
 
   const safeToSell = useMemo(
     () => state.inventory.filter((i) => verdicts[i.uid]?.kind === 'SAFE_TO_SELL'),
