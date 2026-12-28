@@ -18,7 +18,6 @@ import {
   VARIANT_STYLES,
   formatKyberStatusLabel,
   getNextVariant,
-  getPreviousVariant,
   getVariantLabel,
   parseCompactNumber,
 } from './data';
@@ -41,10 +40,19 @@ import {
   onDroidCardResolved,
   onInputSignal,
   onModalTransition,
-  verifyUpgradeOutcome,
   type SellMachineAction,
   type SellMachineState,
 } from './lib/sellStateMachine';
+import {
+  createInitialUpgradeMachineState,
+  onHudChipsObserved,
+  onUpgradeDroidCardScanned,
+  onUpgradeModalSeen,
+  onUpgradeModalTransition,
+  onUpgradeVerificationTimeout,
+  type UpgradeMachineAction,
+  type UpgradeMachineState,
+} from './lib/upgradeStateMachine';
 import { WgcLiveWatcher } from './lib/wgcWatcher';
 import {
   buildMyFriendSnapshot,
@@ -247,15 +255,8 @@ export function App() {
       >
     >
   >({});
-  const pendingUpgradeRef = useRef<{
-    droidId: string;
-    fromVariant: VariantId;
-    toVariant: VariantId;
-    chipCost: number | null;
-    preChips: number | null;
-    closedAt: number | null;
-    fallbackTimerId?: number;
-  } | null>(null);
+  const upgradeMachineRef = useRef<UpgradeMachineState>(createInitialUpgradeMachineState());
+  const upgradeExpiryTimerRef = useRef<number | null>(null);
   const lastUpgradeLogKeyRef = useRef<string | null>(null);
   const scourgedexSessionRef = useRef<Map<string, boolean>>(new Map());
   const lastScourgedexCountRef = useRef<number | null>(null);
@@ -306,11 +307,12 @@ export function App() {
     };
   }, []);
 
-  // Clear pending upgrade verification timer on unmount
+  // Clear pending upgrade verification expiry timer on unmount
   useEffect(() => {
     return () => {
-      if (pendingUpgradeRef.current?.fallbackTimerId) {
-        window.clearTimeout(pendingUpgradeRef.current.fallbackTimerId);
+      if (upgradeExpiryTimerRef.current !== null) {
+        window.clearTimeout(upgradeExpiryTimerRef.current);
+        upgradeExpiryTimerRef.current = null;
       }
     };
   }, []);
@@ -485,6 +487,94 @@ export function App() {
       }
     },
     [findBestSellMatch, pushDetection, removeDroid, state.autoRemoveSold, state.inventory]
+  );
+
+  const clearUpgradeExpiryTimer = useCallback(() => {
+    if (upgradeExpiryTimerRef.current !== null) {
+      window.clearTimeout(upgradeExpiryTimerRef.current);
+      upgradeExpiryTimerRef.current = null;
+    }
+  }, []);
+
+  const executeUpgradeAction = useCallback(
+    (action: UpgradeMachineAction, nextState: UpgradeMachineState) => {
+      clearUpgradeExpiryTimer();
+      const deadlineAt = nextState.pending?.verificationDeadlineAt ?? null;
+      if (deadlineAt !== null) {
+        const delayMs = Math.max(0, deadlineAt - Date.now());
+        upgradeExpiryTimerRef.current = window.setTimeout(() => {
+          upgradeExpiryTimerRef.current = null;
+          const res = onUpgradeVerificationTimeout(upgradeMachineRef.current, Date.now());
+          upgradeMachineRef.current = res.next;
+          if (res.action.type === 'expired') {
+            lastUpgradeLogKeyRef.current = null;
+            recordDiag(
+              'info',
+              'parser',
+              `Upgrade Expired (${res.action.reason}): ${res.action.droidId}`
+            );
+          }
+        }, delayMs);
+      }
+
+      if (action.type === 'request_hud_refresh') {
+        wgcWatcherRef.current?.triggerImmediateHudRefresh();
+        void window.droidHud?.triggerHudRefresh?.();
+        return;
+      }
+
+      if (action.type === 'commit_upgrade') {
+        lastUpgradeLogKeyRef.current = null;
+        if (state.autoApplyUpgrades) {
+          const nowUp = Date.now();
+          promoteDroidByNameAndVariant(action.droidId, action.fromVariant, action.toVariant);
+          const sourceLabel =
+            action.source === 'chips_verified'
+              ? 'Chips verified'
+              : action.source === 'card_verified'
+                ? 'Card verified'
+                : 'Rapid';
+          recordDiag(
+            'info',
+            'parser',
+            `Auto-Promoted (${sourceLabel}): ${action.droidId} (${action.fromVariant} -> ${action.toVariant})`
+          );
+          setUndoNotice({
+            id: `${nowUp}`,
+            kind: 'upgraded',
+            titleLabel: 'Tier Upgraded',
+            source: 'scan',
+            message: `Upgraded ${action.droidId} to ${VARIANT_STYLES[action.toVariant].label}`,
+            droidId: action.droidId,
+            variant: action.toVariant,
+            prevVariant: action.fromVariant,
+            timestamp: nowUp,
+          });
+          pushDetection({
+            type: 'upgrade_modal',
+            summary: `Auto-Promoted (${sourceLabel}): ${action.droidId} (${action.fromVariant} -> ${action.toVariant})`,
+          });
+        }
+        return;
+      }
+
+      if (action.type === 'cancelled') {
+        lastUpgradeLogKeyRef.current = null;
+        if (action.reason === 'chips_unchanged') {
+          pushDetection({
+            type: 'upgrade_modal',
+            summary: `Upgrade Cancelled (Chips unchanged): ${action.droidId}`,
+          });
+        }
+        return;
+      }
+
+      if (action.type === 'expired') {
+        lastUpgradeLogKeyRef.current = null;
+        recordDiag('info', 'parser', `Upgrade Expired (${action.reason}): ${action.droidId}`);
+      }
+    },
+    [clearUpgradeExpiryTimer, promoteDroidByNameAndVariant, pushDetection, state.autoApplyUpgrades]
   );
 
   const handleUndoNotice = useCallback(() => {
@@ -751,44 +841,23 @@ export function App() {
       const nowMs = Date.now();
 
       // If the player just closed an Upgrade Modal for this droid and opens the upgraded card
-      // before the 2.4s chip-verification timer expires, confirm the upgrade in place instead of
+      // before the verification window expires, confirm the upgrade in place instead of
       // letting auto-add create a ghost duplicate alongside the pending promotion!
-      const pendingUp = pendingUpgradeRef.current;
-      if (
-        hasOwnerControls &&
-        !state.visitingMode &&
-        pendingUp &&
-        pendingUp.droidId === droidId
-      ) {
-        if (pendingUp.toVariant === variant) {
-          if (pendingUp.fallbackTimerId) window.clearTimeout(pendingUp.fallbackTimerId);
-          pendingUpgradeRef.current = null;
-          pendingCardAddRef.current = null;
-          lastCardKeyRef.current = cardKey;
-          recentCardVariantRef.current = { droidId, variant, ts: nowMs };
-          if (state.autoApplyUpgrades) {
-            promoteDroidByNameAndVariant(pendingUp.droidId, pendingUp.fromVariant, pendingUp.toVariant);
-            setUndoNotice({
-              id: `${nowMs}`,
-              kind: 'upgraded',
-              titleLabel: 'Tier Upgraded',
-              source: 'scan',
-              message: `Upgraded ${pendingUp.droidId} to ${VARIANT_STYLES[pendingUp.toVariant].label}`,
-              droidId: pendingUp.droidId,
-              variant: pendingUp.toVariant,
-              prevVariant: pendingUp.fromVariant,
-              timestamp: nowMs,
-            });
-            pushDetection({
-              type: 'upgrade_modal',
-              summary: `Auto-Promoted (Card verified): ${pendingUp.droidId} (${pendingUp.fromVariant} -> ${pendingUp.toVariant})`,
-            });
-          }
-          return;
+      if (hasOwnerControls && !state.visitingMode) {
+        const upgCard = onUpgradeDroidCardScanned(
+          upgradeMachineRef.current,
+          { droidId, variant },
+          nowMs
+        );
+        upgradeMachineRef.current = upgCard.next;
+        if (upgCard.action.type !== 'none') {
+          executeUpgradeAction(upgCard.action, upgCard.next);
         }
-        if (pendingUp.fromVariant !== variant) {
-          // Different tier while an upgrade verification for this droid is still in flight:
-          // don't auto-add a second copy while the promotion timer resolves.
+        if (upgCard.suppressCardAdd) {
+          if (upgCard.action.type === 'commit_upgrade') {
+            pendingCardAddRef.current = null;
+            recentCardVariantRef.current = { droidId, variant, ts: nowMs };
+          }
           lastCardKeyRef.current = cardKey;
           return;
         }
@@ -901,10 +970,9 @@ export function App() {
       addDroidFromScan,
       clearHideCardToastTimer,
       executeSellAction,
-      promoteDroidByNameAndVariant,
+      executeUpgradeAction,
       pushDetection,
       state.autoApplyCardAdds,
-      state.autoApplyUpgrades,
       state.inventory,
       state.visitingMode,
     ]
@@ -1114,39 +1182,13 @@ export function App() {
           }
         }
 
-        // Chip-drop verification for a recently closed Upgrade Modal (catches PS5 B-CLOSE cancels!)
-        if (parsed.hud.upgradeChipsText && pendingUpgradeRef.current?.closedAt) {
-          const pending = pendingUpgradeRef.current;
-          const postChips = parseCompactNumber(parsed.hud.upgradeChipsText);
-          const outcome = verifyUpgradeOutcome(pending.preChips, pending.chipCost, postChips);
-          if (outcome === 'confirmed') {
-            if (pending.fallbackTimerId) window.clearTimeout(pending.fallbackTimerId);
-            pendingUpgradeRef.current = null;
-            if (state.autoApplyUpgrades) {
-              promoteDroidByNameAndVariant(pending.droidId, pending.fromVariant, pending.toVariant);
-              setUndoNotice({
-                id: `${Date.now()}`,
-                kind: 'upgraded',
-                titleLabel: 'Tier Upgraded',
-                source: 'scan',
-                message: `Upgraded ${pending.droidId} to ${VARIANT_STYLES[pending.toVariant].label}`,
-                droidId: pending.droidId,
-                variant: pending.toVariant,
-                prevVariant: pending.fromVariant,
-                timestamp: Date.now(),
-              });
-              pushDetection({
-                type: 'upgrade_modal',
-                summary: `Auto-Promoted (Chips verified): ${pending.droidId} (${pending.fromVariant} -> ${pending.toVariant})`,
-              });
-            }
-          } else if (outcome === 'cancelled') {
-            if (pending.fallbackTimerId) window.clearTimeout(pending.fallbackTimerId);
-            pendingUpgradeRef.current = null;
-            pushDetection({
-              type: 'upgrade_modal',
-              summary: `Upgrade Cancelled (Chips unchanged): ${pending.droidId}`,
-            });
+        // Record latest raw parsed chip count alongside guardCurrency and verify any closed pending upgrade
+        if (parsed.hud.upgradeChipsText) {
+          const rawPostChips = parseCompactNumber(parsed.hud.upgradeChipsText);
+          const chipStep = onHudChipsObserved(upgradeMachineRef.current, rawPostChips, Date.now());
+          upgradeMachineRef.current = chipStep.next;
+          if (chipStep.action.type !== 'none') {
+            executeUpgradeAction(chipStep.action, chipStep.next);
           }
         }
       }
@@ -1250,62 +1292,25 @@ export function App() {
         }
       }
 
-      // Commit or cancel a pending Upgrade when the modal closes (also cancel an armed chip-verification
-      // timer if the player cancelled back to the unupgraded Droid Card).
-      if (pendingUpgradeRef.current && parsed.modal?.kind !== 'upgrade_modal') {
-        const pending = pendingUpgradeRef.current;
-        const returnedToUnupgradedCard =
-          parsed.modal?.kind === 'droid_card' &&
-          parsed.modal.droidId === pending.droidId &&
-          parsed.modal.variant === pending.fromVariant;
-
-        if (returnedToUnupgradedCard) {
-          if (pending.fallbackTimerId) window.clearTimeout(pending.fallbackTimerId);
-          pendingUpgradeRef.current = null;
-        } else if (!pending.closedAt) {
-          const canVerifyChips =
-            pending.preChips != null &&
-            pending.chipCost != null &&
-            pending.chipCost >= Math.max(20, pending.preChips * 0.015) &&
-            Boolean(
-              (wgcWatcherRef.current?.isRunning() && wgcWatcherRef.current?.isPaddleReady()) ||
-                (state.autoScanEnabled && window.droidHud?.triggerHudRefresh && paddleStatus?.ready)
-            );
-          pending.closedAt = Date.now();
-          if (canVerifyChips) {
-            wgcWatcherRef.current?.triggerImmediateHudRefresh();
-            void window.droidHud?.triggerHudRefresh?.();
-          }
-          // Wait 650ms even when chips aren't verifiable so a 180–400ms upgrade animation
-          // flicker (upgrade_modal -> hud -> upgrade_modal) cancels cleanly without double-promoting!
-          const waitMs = canVerifyChips ? 900 : 450;
-          if (pending.fallbackTimerId) window.clearTimeout(pending.fallbackTimerId);
-          pending.fallbackTimerId = window.setTimeout(() => {
-            const cur = pendingUpgradeRef.current;
-            if (!cur || cur !== pending) return;
-            pendingUpgradeRef.current = null;
-            lastUpgradeLogKeyRef.current = null;
-            if (state.autoApplyUpgrades) {
-              promoteDroidByNameAndVariant(cur.droidId, cur.fromVariant, cur.toVariant);
-              recordDiag('info', 'parser', `Auto-Promoted: ${cur.droidId} (${cur.fromVariant} -> ${cur.toVariant})`);
-              setUndoNotice({
-                id: `${Date.now()}`,
-                kind: 'upgraded',
-                titleLabel: 'Tier Upgraded',
-                source: 'scan',
-                message: `Upgraded ${cur.droidId} to ${VARIANT_STYLES[cur.toVariant].label}`,
-                droidId: cur.droidId,
-                variant: cur.toVariant,
-                prevVariant: cur.fromVariant,
-                timestamp: Date.now(),
-              });
-              pushDetection({
-                type: 'upgrade_modal',
-                summary: `Auto-Promoted: ${cur.droidId} (${cur.fromVariant} -> ${cur.toVariant})`,
-              });
-            }
-          }, waitMs);
-        }
+      // Route upgrade modal exit through the unified upgrade state machine (never auto-promotes on close)
+      if (upgradeMachineRef.current.pending && parsed.modal?.kind !== 'upgrade_modal') {
+        const nextKind = parsed.modal?.kind ?? res.screenKind ?? 'hud';
+        const canRefreshHud = Boolean(
+          (wgcWatcherRef.current?.isRunning() && wgcWatcherRef.current?.isPaddleReady()) ||
+            (state.autoScanEnabled && window.droidHud?.triggerHudRefresh && paddleStatus?.ready)
+        );
+        const cardInfo =
+          parsed.modal?.kind === 'droid_card'
+            ? { droidId: parsed.modal.droidId, variant: parsed.modal.variant }
+            : null;
+        const upgTransition = onUpgradeModalTransition(
+          upgradeMachineRef.current,
+          nextKind,
+          Date.now(),
+          { canRefreshHud, cardInfo }
+        );
+        upgradeMachineRef.current = upgTransition.next;
+        executeUpgradeAction(upgTransition.action, upgTransition.next);
       }
 
       // For manual / non-stream scans, also drive the sell state machine with the parsed modal kind
@@ -1541,92 +1546,22 @@ export function App() {
             ? sellMachineRef.current.activeCard.variant
             : null;
         const existing = state.inventory.find((i) => i.droidId === droidId);
-        const inferredFromTo = toVariant ? getPreviousVariant(toVariant) : null;
-        const prevPending = pendingUpgradeRef.current;
-        if (prevPending?.fallbackTimerId) window.clearTimeout(prevPending.fallbackTimerId);
-        // Never silently drop a closed upgrade for Droid A when rapidly opening Upgrade Modal on Droid B!
-        if (
-          prevPending &&
-          prevPending.droidId !== droidId &&
-          prevPending.closedAt !== null &&
-          state.autoApplyUpgrades
-        ) {
-          promoteDroidByNameAndVariant(prevPending.droidId, prevPending.fromVariant, prevPending.toVariant);
-          recordDiag('info', 'parser', `Auto-Promoted (Switch flush): ${prevPending.droidId} (${prevPending.fromVariant} -> ${prevPending.toVariant})`);
-          pushDetection({
-            type: 'upgrade_modal',
-            summary: `Auto-Promoted (Rapid switch): ${prevPending.droidId} (${prevPending.fromVariant} -> ${prevPending.toVariant})`,
-          });
-        }
+        const upgSeen = onUpgradeModalSeen(
+          upgradeMachineRef.current,
+          {
+            droidId,
+            fromVariant,
+            toVariant,
+            chipCost,
+            viewedVariant,
+            ownedFallbackVariant: existing?.variant ?? null,
+            fallbackChips: parseCompactNumber(state.telemetry.upgradeChipsText),
+          },
+          Date.now()
+        );
+        upgradeMachineRef.current = upgSeen.next;
+        executeUpgradeAction(upgSeen.action, upgSeen.next);
 
-        // Multi-click Upgrade Modal tracking:
-        // Advance immediately when chipCost increases OR the visible tier badge steps forward
-        // (even if the player clicks faster than OCR can catch intermediate steps or glowing text drops out).
-        const sameDroidPending = prevPending?.droidId === droidId ? prevPending : null;
-        const parsedFrom = fromVariant ?? inferredFromTo ?? null;
-        const parsedTo = toVariant ?? (parsedFrom ? getNextVariant(parsedFrom) : null);
-        const chipAdvanced =
-          Boolean(sameDroidPending) &&
-          chipCost != null &&
-          sameDroidPending!.chipCost != null &&
-          chipCost > sameDroidPending!.chipCost;
-        const tierAdvanced =
-          Boolean(sameDroidPending) &&
-          ((parsedFrom != null && VARIANT_RANK[parsedFrom] > VARIANT_RANK[sameDroidPending!.fromVariant]) ||
-            (parsedTo != null && VARIANT_RANK[parsedTo] > VARIANT_RANK[sameDroidPending!.toVariant]));
-        const advancedStep = chipAdvanced || tierAdvanced;
-
-        let resolvedFrom = parsedFrom ?? viewedVariant ?? existing?.variant ?? 'BASE';
-        let resolvedTo = parsedTo ?? getNextVariant(resolvedFrom) ?? 'GOLD';
-        if (advancedStep && sameDroidPending) {
-          // If OCR skipped an intermediate tier (e.g. BASE -> GOLD straight to DIAMOND -> RAINBOW),
-          // promote directly to the new visible `from` tier so inventory stays synced!
-          const promotedTo =
-            parsedFrom && VARIANT_RANK[parsedFrom] > VARIANT_RANK[sameDroidPending.toVariant]
-              ? parsedFrom
-              : sameDroidPending.toVariant;
-          if (state.autoApplyUpgrades) {
-            const nowUp = Date.now();
-            promoteDroidByNameAndVariant(sameDroidPending.droidId, sameDroidPending.fromVariant, promotedTo);
-            setUndoNotice({
-              id: `${nowUp}`,
-              kind: 'upgraded',
-              titleLabel: 'Tier Upgraded',
-              source: 'scan',
-              message: `Upgraded ${sameDroidPending.droidId} to ${VARIANT_STYLES[promotedTo].label}`,
-              droidId: sameDroidPending.droidId,
-              variant: promotedTo,
-              prevVariant: sameDroidPending.fromVariant,
-              timestamp: nowUp,
-            });
-            pushDetection({
-              type: 'upgrade_modal',
-              summary: `Auto-Promoted (Rapid): ${sameDroidPending.droidId} (${sameDroidPending.fromVariant} -> ${promotedTo})`,
-            });
-          }
-          resolvedFrom =
-            parsedFrom && VARIANT_RANK[parsedFrom] >= VARIANT_RANK[promotedTo] ? parsedFrom : promotedTo;
-          resolvedTo = parsedTo && VARIANT_RANK[parsedTo] > VARIANT_RANK[resolvedFrom]
-            ? parsedTo
-            : getNextVariant(resolvedFrom) ?? resolvedFrom;
-        } else if (sameDroidPending && !parsedFrom && !parsedTo) {
-          // Keep previous tier if a mid-animation frame only read the droid name
-          resolvedFrom = sameDroidPending.fromVariant;
-          resolvedTo = sameDroidPending.toVariant;
-        }
-        const preChips =
-          sameDroidPending && !advancedStep && sameDroidPending.preChips != null
-            ? sameDroidPending.preChips
-            : parseCompactNumber(state.telemetry.upgradeChipsText);
-
-        pendingUpgradeRef.current = {
-          droidId,
-          fromVariant: resolvedFrom,
-          toVariant: resolvedTo,
-          chipCost: chipCost ?? (!advancedStep ? sameDroidPending?.chipCost : null) ?? null,
-          preChips,
-          closedAt: null,
-        };
         // Entering the Upgrade Modal must disarm any pending sell / active card so Space/Enter can never sell the droid.
         sellMachineRef.current = {
           ...sellMachineRef.current,
@@ -1637,14 +1572,17 @@ export function App() {
           completedSellAwaitingCard: null,
         };
 
-        const upgLogKey = `${droidId}:${resolvedFrom}:${resolvedTo}:${chipCost ?? ''}`;
-        if (upgLogKey !== lastUpgradeLogKeyRef.current || isManual) {
-          lastUpgradeLogKeyRef.current = upgLogKey;
-          pushDetection({
-            type: 'upgrade_modal',
-            summary: `Upgrade Screen: ${droidId} (${resolvedFrom} -> ${resolvedTo}${chipCost ? `, ${chipCost} chips` : ''})`,
-            rawLines: parsed.rawSummary,
-          });
+        const trackedPending = upgSeen.next.pending;
+        if (trackedPending) {
+          const upgLogKey = `${trackedPending.droidId}:${trackedPending.fromVariant}:${trackedPending.toVariant}:${chipCost ?? ''}`;
+          if (upgLogKey !== lastUpgradeLogKeyRef.current || isManual) {
+            lastUpgradeLogKeyRef.current = upgLogKey;
+            pushDetection({
+              type: 'upgrade_modal',
+              summary: `Upgrade Screen: ${trackedPending.droidId} (${trackedPending.fromVariant} -> ${trackedPending.toVariant}${chipCost ? `, ${chipCost} chips` : ''})`,
+              rawLines: parsed.rawSummary,
+            });
+          }
         }
       } else if (parsed.modal?.kind === 'droid_card') {
         const card = parsed.modal;
@@ -1737,14 +1675,15 @@ export function App() {
       addDroidFromScan,
       commitDetectedCard,
       executeSellAction,
-      promoteDroidByNameAndVariant,
+      executeUpgradeAction,
+      paddleStatus?.ready,
       pushAlert,
       pushDetection,
       removeDroid,
       setCurrentRebirth,
       setCycleId,
-      state.autoApplyUpgrades,
       state.autoRemoveSold,
+      state.autoScanEnabled,
       state.autoSyncRebirthScreen,
       state.currentRebirth,
       state.cycleId,
@@ -1936,54 +1875,20 @@ export function App() {
           at: ev.ts || Date.now(),
         });
 
-        // Verify or commit pending upgrade when exiting upgrade_modal
-        if (
-          pendingUpgradeRef.current &&
-          !pendingUpgradeRef.current.closedAt &&
-          ev.screenKind !== 'upgrade_modal' &&
-          ev.screenKind !== 'droid_card'
-        ) {
-          const pending = pendingUpgradeRef.current;
-          const canVerifyChips =
-            pending.preChips != null &&
-            pending.chipCost != null &&
-            pending.chipCost >= Math.max(20, pending.preChips * 0.015) &&
-            Boolean(
-              (wgcWatcherRef.current?.isRunning() && wgcWatcherRef.current?.isPaddleReady()) ||
-                (state.autoScanEnabled && window.droidHud?.triggerHudRefresh && paddleStatus?.ready)
-            );
-          pending.closedAt = Date.now();
-          if (canVerifyChips) {
-            wgcWatcherRef.current?.triggerImmediateHudRefresh();
-            void window.droidHud?.triggerHudRefresh?.();
-          }
-          const waitMs = canVerifyChips ? 900 : 450;
-          if (pending.fallbackTimerId) window.clearTimeout(pending.fallbackTimerId);
-          pending.fallbackTimerId = window.setTimeout(() => {
-            const cur = pendingUpgradeRef.current;
-            if (!cur || cur !== pending) return;
-            pendingUpgradeRef.current = null;
-            lastUpgradeLogKeyRef.current = null;
-            if (state.autoApplyUpgrades) {
-              promoteDroidByNameAndVariant(cur.droidId, cur.fromVariant, cur.toVariant);
-              recordDiag('info', 'parser', `Auto-Promoted: ${cur.droidId} (${cur.fromVariant} -> ${cur.toVariant})`);
-              setUndoNotice({
-                id: `${Date.now()}`,
-                kind: 'upgraded',
-                titleLabel: 'Tier Upgraded',
-                source: 'scan',
-                message: `Upgraded ${cur.droidId} to ${VARIANT_STYLES[cur.toVariant].label}`,
-                droidId: cur.droidId,
-                variant: cur.toVariant,
-                prevVariant: cur.fromVariant,
-                timestamp: Date.now(),
-              });
-              pushDetection({
-                type: 'upgrade_modal',
-                summary: `Auto-Promoted: ${cur.droidId} (${cur.fromVariant} -> ${cur.toVariant})`,
-              });
-            }
-          }, waitMs);
+        // Route push-stream modal exit through the unified upgrade state machine (never auto-promotes on close)
+        if (upgradeMachineRef.current.pending && ev.screenKind !== 'upgrade_modal') {
+          const canRefreshHud = Boolean(
+            (wgcWatcherRef.current?.isRunning() && wgcWatcherRef.current?.isPaddleReady()) ||
+              (state.autoScanEnabled && window.droidHud?.triggerHudRefresh && paddleStatus?.ready)
+          );
+          const upgTransition = onUpgradeModalTransition(
+            upgradeMachineRef.current,
+            ev.screenKind,
+            ev.ts || Date.now(),
+            { canRefreshHud }
+          );
+          upgradeMachineRef.current = upgTransition.next;
+          executeUpgradeAction(upgTransition.action, upgTransition.next);
         }
 
         const { next, action } = onModalTransition(
@@ -2028,13 +1933,12 @@ export function App() {
     [
       clearHideCardToastTimer,
       executeSellAction,
+      executeUpgradeAction,
       paddleStatus?.ready,
       processScanResult,
-      promoteDroidByNameAndVariant,
       pushDetection,
       removeDroid,
       setCurrentRebirth,
-      state.autoApplyUpgrades,
       state.autoRemoveSold,
       state.autoScanEnabled,
       state.currentRebirth,
@@ -2717,10 +2621,11 @@ export function App() {
       lastCardKeyRef.current = null;
       lastRebirthKeyRef.current = null;
       lastSuperKeyRef.current = null;
-      pendingUpgradeRef.current = null;
+      clearUpgradeExpiryTimer();
+      upgradeMachineRef.current = createInitialUpgradeMachineState();
       performSuperRebirth(nextCycleId);
     },
-    [performSuperRebirth]
+    [clearUpgradeExpiryTimer, performSuperRebirth]
   );
 
   const isElectron = typeof window !== 'undefined' && Boolean(window.droidHud?.isElectron);

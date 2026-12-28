@@ -200,6 +200,52 @@ function mergeDroidex(
   };
 }
 
+export function applyPromoteDroidByNameAndVariant(
+  state: TrackerState,
+  droidId: string,
+  fromVariant: VariantId,
+  toVariant: VariantId,
+  now = Date.now(),
+  createUid: () => string = uid
+): TrackerState {
+  const idx = state.inventory.findIndex(
+    (i) => i.droidId === droidId && i.variant === fromVariant
+  );
+  let inventory = [...state.inventory];
+  if (idx !== -1) {
+    inventory[idx] = {
+      ...inventory[idx],
+      variant: toVariant,
+      kyberColor: toVariant === 'KYBER' ? inventory[idx].kyberColor : undefined,
+      updatedAt: now,
+      source: 'ocr-upgrade',
+    };
+  } else {
+    inventory = [
+      {
+        uid: createUid(),
+        droidId,
+        variant: toVariant,
+        location: 'work',
+        addedAt: now,
+        updatedAt: now,
+        source: 'ocr-upgrade',
+      },
+      ...inventory,
+    ];
+  }
+  const nextScourge =
+    toVariant === 'SCOURGE' && !state.scourgedex.includes(droidId)
+      ? [...state.scourgedex, droidId]
+      : state.scourgedex;
+  return {
+    ...state,
+    inventory,
+    droidex: mergeDroidex(state.droidex, droidId, toVariant),
+    scourgedex: nextScourge,
+  };
+}
+
 export function useTrackerStore() {
   const [state, setState] = useState<TrackerState>(() => {
     const initial = createInitialState();
@@ -524,39 +570,9 @@ export function useTrackerStore() {
   const promoteDroidByNameAndVariant = useCallback(
     (droidId: string, fromVariant: VariantId, toVariant: VariantId) => {
       const now = Date.now();
-      setState((s) => {
-        const idx = s.inventory.findIndex(
-          (i) => i.droidId === droidId && i.variant === fromVariant
-        );
-        const fallbackIdx = idx !== -1 ? idx : s.inventory.findIndex((i) => i.droidId === droidId);
-        let inventory = [...s.inventory];
-        if (fallbackIdx !== -1) {
-          inventory[fallbackIdx] = {
-            ...inventory[fallbackIdx],
-            variant: toVariant,
-            updatedAt: now,
-            source: 'ocr-upgrade',
-          };
-        } else {
-          inventory = [
-            {
-              uid: uid(),
-              droidId,
-              variant: toVariant,
-              location: 'work',
-              addedAt: now,
-              updatedAt: now,
-              source: 'ocr-upgrade',
-            },
-            ...inventory,
-          ];
-        }
-        return {
-          ...s,
-          inventory,
-          droidex: mergeDroidex(s.droidex, droidId, toVariant),
-        };
-      });
+      setState((s) =>
+        applyPromoteDroidByNameAndVariant(s, droidId, fromVariant, toVariant, now)
+      );
     },
     []
   );
