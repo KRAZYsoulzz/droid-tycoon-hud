@@ -2,7 +2,7 @@ use crate::capture::{
     capture_rect_rgba, check_fortnite_visibility_on_monitor, compute_game_crop_regions,
     convert_bgra_subrect_to_rgba, encode_rgba_to_jpeg_data_url, isolate_hud_text_rgba,
     isolate_purple_tier_rgba, resize_rgba_bilinear, resolve_monitor, sample_grid_bgra_subrect,
-    with_captured_bgra, SafeRect,
+    with_captured_bgra, MonitorInfo, MonitorVisibility, SafeRect,
 };
 use crate::ocr::{detect_rgba, OcrDetectResult, OcrTextBox};
 use serde::Serialize;
@@ -155,12 +155,113 @@ pub struct HeaderSlice {
     pub full_h: usize,
 }
 
+/// Shared native-resolution safe-region RGBA buffer reused across center OCR jobs so
+/// `slice_header_band` can be computed lazily only when a fallback/grid/kyber path triggers.
+#[derive(Default)]
+struct SafeFrameBuffer {
+    rgba: Vec<u8>,
+    w: usize,
+    h: usize,
+}
+
+struct LazyHeader<'a> {
+    src: &'a [u8],
+    full_w: usize,
+    full_h: usize,
+    cached: Option<Option<HeaderSlice>>,
+    slice_calls: usize,
+}
+
+impl<'a> LazyHeader<'a> {
+    fn new(src: &'a [u8], full_w: usize, full_h: usize) -> Self {
+        Self {
+            src,
+            full_w,
+            full_h,
+            cached: None,
+            slice_calls: 0,
+        }
+    }
+
+    fn get(&mut self) -> Option<&HeaderSlice> {
+        if self.cached.is_none() {
+            self.slice_calls += 1;
+            self.cached = Some(slice_header_band(self.src, self.full_w, self.full_h));
+        }
+        self.cached.as_ref().and_then(|opt| opt.as_ref())
+    }
+}
+
+/// Rounds `v` up to a multiple of 32 (with a minimum bound `min_val`, also aligned to 32)
+/// so `detect_rgba` skips its redundant second bilinear resize.
+fn align_up_32(v: usize, min_val: usize) -> usize {
+    (((v + 31) / 32) * 32).max(min_val)
+}
+
+const VISIBILITY_CACHE_TTL: Duration = Duration::from_millis(300);
+
+struct MonitorVisibilityCache {
+    ttl: Duration,
+    cached_mon_idx: Option<i32>,
+    cached_at: Option<Instant>,
+    mon: Option<MonitorInfo>,
+    vis: Option<MonitorVisibility>,
+}
+
+impl MonitorVisibilityCache {
+    fn new(ttl: Duration) -> Self {
+        Self {
+            ttl,
+            cached_mon_idx: None,
+            cached_at: None,
+            mon: None,
+            vis: None,
+        }
+    }
+
+    fn invalidate(&mut self) {
+        self.cached_at = None;
+        self.mon = None;
+        self.vis = None;
+    }
+
+    fn get_or_refresh<R, V>(
+        &mut self,
+        now: Instant,
+        mon_idx: i32,
+        resolve_fn: R,
+        visibility_fn: V,
+    ) -> (&MonitorInfo, MonitorVisibility)
+    where
+        R: FnOnce(i32) -> MonitorInfo,
+        V: FnOnce(&MonitorInfo) -> MonitorVisibility,
+    {
+        let valid = self.cached_mon_idx == Some(mon_idx)
+            && self
+                .cached_at
+                .map(|t| now.saturating_duration_since(t) < self.ttl)
+                .unwrap_or(false)
+            && self.mon.is_some()
+            && self.vis.is_some();
+
+        if !valid {
+            let mon = resolve_fn(mon_idx);
+            let vis = visibility_fn(&mon);
+            self.cached_mon_idx = Some(mon_idx);
+            self.cached_at = Some(now);
+            self.mon = Some(mon);
+            self.vis = Some(vis);
+        }
+
+        (self.mon.as_ref().unwrap(), self.vis.unwrap())
+    }
+}
+
 enum OcrJob {
     Center {
         crop: Vec<u8>,
         dw: usize,
         dh: usize,
-        header: Option<HeaderSlice>,
         c_hash: String,
         monitor_label: String,
         is_manual: bool,
@@ -917,7 +1018,7 @@ fn classify_kyber_text_color_in_text_rect(
     }
 }
 
-fn maybe_annotate_kyber_card_color(res: &mut OcrDetectResult, hdr: &HeaderSlice) {
+fn needs_kyber_color_annotation(res: &OcrDetectResult) -> bool {
     let joined: String = res
         .texts
         .iter()
@@ -930,7 +1031,11 @@ fn maybe_annotate_kyber_card_color(res: &mut OcrDetectResult, hdr: &HeaderSlice)
     let has_explicit_color = joined
         .split(|ch: char| !ch.is_ascii_alphanumeric())
         .any(|tok| matches!(tok, "GREEN" | "BLUE" | "PURPLE" | "YELLOW" | "RED"));
-    if !has_kyber || has_explicit_color {
+    has_kyber && !has_explicit_color
+}
+
+fn maybe_annotate_kyber_card_color(res: &mut OcrDetectResult, hdr: &HeaderSlice) {
+    if !needs_kyber_color_annotation(res) {
         return;
     }
     let rw = res.resized_image_width.max(1) as f32;
@@ -969,7 +1074,7 @@ fn extract_center_boxes(
     crop: &[u8],
     dw: usize,
     dh: usize,
-    header: Option<&HeaderSlice>,
+    lazy_header: &mut LazyHeader<'_>,
 ) -> Option<CenterOcrOutput> {
     let mut res = detect_rgba(crop, dw, dh);
     if !res.ok {
@@ -1030,16 +1135,16 @@ fn extract_center_boxes(
         || upper_joined.contains("DROID SOLD");
 
     let scourgedex_cells = if looks_like_scourgedex {
-        header.map(scan_scourgedex_grid)
+        lazy_header.get().map(scan_scourgedex_grid)
     } else {
         None
     };
     let (droidex_cells, droidex_active_tab, droidex_kyber_filter) = if looks_like_droidex {
-        let tab = header.and_then(scan_droidex_active_tab);
+        let tab = lazy_header.get().and_then(scan_droidex_active_tab);
         let is_scourge_tab = tab.as_deref() == Some("SCOURGE") || upper_joined.contains("SCOURGE");
-        let cells = header.map(|h| scan_droidex_grid(h, is_scourge_tab));
+        let cells = lazy_header.get().map(|h| scan_droidex_grid(h, is_scourge_tab));
         let kfilter = if tab.as_deref() == Some("KYBER") || upper_joined.contains("KYBER") {
-            header.and_then(scan_droidex_kyber_filter)
+            lazy_header.get().and_then(scan_droidex_kyber_filter)
         } else {
             None
         };
@@ -1048,7 +1153,7 @@ fn extract_center_boxes(
         (None, None, None)
     };
     let select_droid_slots = if looks_like_select_droid {
-        header.map(scan_select_droid_grid)
+        lazy_header.get().map(scan_select_droid_grid)
     } else {
         None
     };
@@ -1062,7 +1167,7 @@ fn extract_center_boxes(
     .any(|kw| upper_joined.contains(kw));
 
     if looks_like_card && !has_explicit_tier {
-        if let Some(hdr) = header {
+        if let Some(hdr) = lazy_header.get() {
             let scale_x = (hdr.full_w as f32) / (res.resized_image_width.max(1) as f32);
             let scale_y = (hdr.full_h as f32) / (res.resized_image_height.max(1) as f32);
             let rarity_box = res.texts.iter().find(|tb| {
@@ -1186,8 +1291,8 @@ fn extract_center_boxes(
         }
     }
 
-    if looks_like_card {
-        if let Some(hdr) = header {
+    if looks_like_card && needs_kyber_color_annotation(&res) {
+        if let Some(hdr) = lazy_header.get() {
             maybe_annotate_kyber_card_color(&mut res, hdr);
         }
     }
@@ -1356,13 +1461,13 @@ fn run_center_ocr(
     crop: &[u8],
     dw: usize,
     dh: usize,
-    header: Option<&HeaderSlice>,
+    lazy_header: &mut LazyHeader<'_>,
     c_hash: String,
     monitor_label: String,
     is_manual: bool,
     is_deep: bool,
 ) {
-    let Some(mut out) = extract_center_boxes(crop, dw, dh, header) else {
+    let Some(mut out) = extract_center_boxes(crop, dw, dh, lazy_header) else {
         return;
     };
     filter_self_overlay_boxes(app, &mut out.res);
@@ -1529,6 +1634,8 @@ impl WatcherController {
         let resolved_card_hash = Arc::clone(&self.resolved_card_hash);
 
         let (tx, rx) = mpsc::sync_channel::<OcrJob>(2);
+        let safe_frame_buf = Arc::new(Mutex::new(SafeFrameBuffer::default()));
+        let ocr_safe_frame_buf = Arc::clone(&safe_frame_buf);
         let ocr_app = app.clone();
         let ocr_running = Arc::clone(&running);
         let ocr_modal_open = Arc::clone(&modal_open);
@@ -1549,19 +1656,22 @@ impl WatcherController {
                             crop,
                             dw,
                             dh,
-                            header,
                             c_hash,
                             monitor_label,
                             is_manual,
                             is_deep,
                         } => {
+                            let buf = ocr_safe_frame_buf
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner());
+                            let mut lazy_header = LazyHeader::new(&buf.rgba, buf.w, buf.h);
                             run_center_ocr(
                                 &ocr_app,
                                 &ocr_modal_open,
                                 &crop,
                                 dw,
                                 dh,
-                                header.as_ref(),
+                                &mut lazy_header,
                                 c_hash,
                                 monitor_label,
                                 is_manual,
@@ -1597,7 +1707,6 @@ impl WatcherController {
         std::thread::Builder::new()
             .name("rust-live-watcher".into())
             .spawn(move || {
-                let mut safe_rgba: Vec<u8> = Vec::new();
                 let mut center_cur = [0u8; CENTER_GRID_W * CENTER_GRID_H];
                 let mut center_prev = [0u8; CENTER_GRID_W * CENTER_GRID_H];
                 let mut hud_cur = [0u8; HUD_GRID_W * HUD_GRID_H];
@@ -1615,10 +1724,20 @@ impl WatcherController {
                 let mut last_pause_kind: &str = "";
                 let mut same_center_hash_scans = 0u32;
                 let mut tick_count = 0u32;
+                let mut vis_cache = MonitorVisibilityCache::new(VISIBILITY_CACHE_TTL);
 
                 while running.load(Ordering::Acquire) {
                     let tick_start = Instant::now();
-                    let mon = resolve_monitor(mon_idx.load(Ordering::Relaxed));
+                    let cur_mon_idx = mon_idx.load(Ordering::Relaxed);
+                    let (mon, vis) = {
+                        let (mon_ref, vis) = vis_cache.get_or_refresh(
+                            tick_start,
+                            cur_mon_idx,
+                            resolve_monitor,
+                            check_fortnite_visibility_on_monitor,
+                        );
+                        (mon_ref.clone(), vis)
+                    };
                     if last_monitor_id != Some(mon.id) {
                         last_monitor_id = Some(mon.id);
                         has_prev = false;
@@ -1631,7 +1750,6 @@ impl WatcherController {
                             g.clear();
                         }
                     }
-                    let vis = check_fortnite_visibility_on_monitor(&mon);
 
                     // Auto-pause when Fortnite is minimized, on a different screen, or fully covered
                     // on the watched monitor (still scans at full speed during dual-monitor unfocused play!).
@@ -1688,6 +1806,7 @@ impl WatcherController {
                             );
                         }
 
+                        vis_cache.invalidate();
                         std::thread::sleep(Duration::from_millis(320));
                         continue;
                     }
@@ -1837,22 +1956,7 @@ impl WatcherController {
                                         || settle_due
                                         || heartbeat_due);
 
-                                if center_due
-                                    && convert_bgra_subrect_to_rgba(
-                                        bgra,
-                                        cap_w,
-                                        cap_h,
-                                        safe_in_cap,
-                                        &mut safe_rgba,
-                                    )
-                                {
-                                    input_due_ms.store(0, Ordering::Relaxed);
-                                    trigger_at = None;
-                                    last_center_at = now;
-                                    last_center_hash = c_hash.clone();
-                                    same_center_hash_scans =
-                                        same_center_hash_scans.saturating_add(1);
-
+                                if center_due {
                                     let target_w = if deep_req {
                                         960
                                     } else if manual_req {
@@ -1860,39 +1964,58 @@ impl WatcherController {
                                     } else {
                                         640
                                     };
-                                    let dw = target_w.min(safe.w as usize);
-                                    let dh = (((safe.h as f64) * (dw as f64) / (safe.w as f64))
+                                    let dw = align_up_32(target_w.min(safe.w as usize), 32);
+                                    let raw_dh = (((safe.h as f64) * (dw as f64)
+                                        / (safe.w.max(1) as f64))
                                         .round()
                                         as usize)
                                         .max(64);
-                                    let crop = resize_rgba_bilinear(
-                                        &safe_rgba,
-                                        safe.w as usize,
-                                        safe.h as usize,
-                                        dw,
-                                        dh,
-                                    );
-                                    let header = slice_header_band(
-                                        &safe_rgba,
-                                        safe.w as usize,
-                                        safe.h as usize,
-                                    );
+                                    let dh = align_up_32(raw_dh, 64);
 
-                                    ocr_busy.store(true, Ordering::Release);
-                                    if tx
-                                        .try_send(OcrJob::Center {
-                                            crop,
-                                            dw,
-                                            dh,
-                                            header,
-                                            c_hash,
-                                            monitor_label: mon.label.clone(),
-                                            is_manual: manual_req,
-                                            is_deep: deep_req,
-                                        })
-                                        .is_err()
-                                    {
-                                        ocr_busy.store(false, Ordering::Release);
+                                    let prepared_crop = {
+                                        let mut buf = safe_frame_buf
+                                            .lock()
+                                            .unwrap_or_else(|e| e.into_inner());
+                                        if convert_bgra_subrect_to_rgba(
+                                            bgra,
+                                            cap_w,
+                                            cap_h,
+                                            safe_in_cap,
+                                            &mut buf.rgba,
+                                        ) {
+                                            buf.w = safe.w as usize;
+                                            buf.h = safe.h as usize;
+                                            Some(resize_rgba_bilinear(
+                                                &buf.rgba, buf.w, buf.h, dw, dh,
+                                            ))
+                                        } else {
+                                            None
+                                        }
+                                    };
+
+                                    if let Some(crop) = prepared_crop {
+                                        input_due_ms.store(0, Ordering::Relaxed);
+                                        trigger_at = None;
+                                        last_center_at = now;
+                                        last_center_hash = c_hash.clone();
+                                        same_center_hash_scans =
+                                            same_center_hash_scans.saturating_add(1);
+
+                                        ocr_busy.store(true, Ordering::Release);
+                                        if tx
+                                            .try_send(OcrJob::Center {
+                                                crop,
+                                                dw,
+                                                dh,
+                                                c_hash,
+                                                monitor_label: mon.label.clone(),
+                                                is_manual: manual_req,
+                                                is_deep: deep_req,
+                                            })
+                                            .is_err()
+                                        {
+                                            ocr_busy.store(false, Ordering::Release);
+                                        }
                                     }
                                 } else if hud_due {
                                     let sw = hud_in_cap.w as usize;
@@ -1956,6 +2079,9 @@ impl WatcherController {
                                 },
                             );
                         }
+                    } else {
+                        // Invalidate monitor/visibility cache immediately on capture failure.
+                        vis_cache.invalidate();
                     }
 
                     let fps_goal = target_fps.load(Ordering::Relaxed).clamp(5, 30);
@@ -2090,11 +2216,12 @@ pub fn inspect_vision_snapshot(monitor_index: i32) -> Value {
     let probe_src: &[u8] = if use_safe_sub { &safe_rgba } else { &full_rgba };
 
     let t_ocr = Instant::now();
-    let cw = 768usize.min(safe.w as usize);
-    let ch = (((safe.h as f64) * (cw as f64) / (safe.w.max(1) as f64)).round() as usize).max(64);
+    let cw = align_up_32(768usize.min(safe.w as usize), 32);
+    let raw_ch = (((safe.h as f64) * (cw as f64) / (safe.w.max(1) as f64)).round() as usize).max(64);
+    let ch = align_up_32(raw_ch, 64);
     let center_crop = resize_rgba_bilinear(probe_src, safe.w as usize, safe.h as usize, cw, ch);
-    let header = slice_header_band(probe_src, safe.w as usize, safe.h as usize);
-    let center_res = extract_center_boxes(&center_crop, cw, ch, header.as_ref());
+    let mut lazy_header = LazyHeader::new(probe_src, safe.w as usize, safe.h as usize);
+    let center_res = extract_center_boxes(&center_crop, cw, ch, &mut lazy_header);
     let center_preview_url = encode_rgba_to_jpeg_data_url(&center_crop, cw, ch, 82);
 
     let sx = hud_rect.x as usize;
@@ -2462,5 +2589,134 @@ mod tests {
                 || compact.contains("SLOT");
             assert!(!has_lets_go && is_pre_rebirth_modal, "sample not blocked: {s}");
         }
+    }
+
+    #[test]
+    fn align_up_32_produces_multiples_of_32() {
+        assert_eq!(align_up_32(640, 32), 640);
+        assert_eq!(align_up_32(360, 64), 384);
+        assert_eq!(align_up_32(432, 64), 448);
+        assert_eq!(align_up_32(540, 64), 544);
+        assert_eq!(align_up_32(630, 32), 640);
+        assert_eq!(align_up_32(20, 64), 64);
+        for v in [33, 100, 360, 432, 540, 640, 768, 960, 1080] {
+            let aligned = align_up_32(v, 32);
+            assert_eq!(aligned % 32, 0);
+            assert!(aligned >= v);
+        }
+    }
+
+    #[test]
+    fn lazy_header_allocates_zero_times_until_requested_and_caches_once() {
+        let buf = vec![0u8; 128 * 128 * 4];
+        let mut lazy = LazyHeader::new(&buf, 128, 128);
+        assert_eq!(lazy.slice_calls, 0);
+
+        // Requesting multiple times only invokes slice_header_band once.
+        assert!(lazy.get().is_some());
+        assert_eq!(lazy.slice_calls, 1);
+        assert!(lazy.get().is_some());
+        assert_eq!(lazy.slice_calls, 1);
+    }
+
+    #[test]
+    fn monitor_visibility_cache_throttles_30fps_and_invalidates_promptly() {
+        let mut cache = MonitorVisibilityCache::new(VISIBILITY_CACHE_TTL);
+        let t0 = Instant::now();
+        let mut resolve_calls = 0usize;
+        let mut vis_calls = 0usize;
+        let mut covered = false;
+
+        let make_mon = |idx: i32| MonitorInfo {
+            id: idx as i64 + 1,
+            index: idx.max(0) as usize,
+            label: format!("Display {idx}"),
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1080,
+            work_x: 0,
+            work_y: 0,
+            work_width: 1920,
+            work_height: 1040,
+            scale_factor: 1.0,
+            primary: true,
+        };
+        let make_vis = |is_covered: bool| MonitorVisibility {
+            fortnite_found: true,
+            fortnite_on_monitor: true,
+            center_visible: !is_covered,
+            hud_visible: !is_covered,
+            fortnite_rect: None,
+        };
+
+        // Simulate 1 full second at 30 FPS (30 ticks spaced 33 ms apart).
+        for tick in 0..30u64 {
+            let now = t0 + Duration::from_millis(tick * 33);
+            let _ = cache.get_or_refresh(
+                now,
+                0,
+                |idx| {
+                    resolve_calls += 1;
+                    make_mon(idx)
+                },
+                |_| {
+                    vis_calls += 1;
+                    make_vis(covered)
+                },
+            );
+        }
+        assert!(
+            resolve_calls <= 4 && vis_calls <= 4,
+            "expected <= 4 refreshes/sec at 30 FPS, got resolve={resolve_calls}, vis={vis_calls}"
+        );
+
+        // Monitor selection change invalidates immediately on the next tick.
+        let prev_calls = vis_calls;
+        let _ = cache.get_or_refresh(
+            t0 + Duration::from_millis(990),
+            1,
+            |idx| {
+                resolve_calls += 1;
+                make_mon(idx)
+            },
+            |_| {
+                vis_calls += 1;
+                make_vis(covered)
+            },
+        );
+        assert_eq!(vis_calls, prev_calls + 1);
+
+        // Capture failure invalidates immediately on the next tick.
+        cache.invalidate();
+        let _ = cache.get_or_refresh(
+            t0 + Duration::from_millis(995),
+            1,
+            |idx| {
+                resolve_calls += 1;
+                make_mon(idx)
+            },
+            |_| {
+                vis_calls += 1;
+                make_vis(covered)
+            },
+        );
+        assert_eq!(vis_calls, prev_calls + 2);
+
+        // Covering Fortnite must be observed within <= 500 ms.
+        covered = true;
+        let (_, vis_after) = cache.get_or_refresh(
+            t0 + Duration::from_millis(995 + 350),
+            1,
+            |idx| {
+                resolve_calls += 1;
+                make_mon(idx)
+            },
+            |_| {
+                vis_calls += 1;
+                make_vis(covered)
+            },
+        );
+        assert!(!vis_after.center_visible && !vis_after.hud_visible);
     }
 }

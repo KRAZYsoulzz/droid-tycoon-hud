@@ -3,7 +3,7 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const MAX_LOG_BYTES: u64 = 2 * 1024 * 1024;
@@ -11,15 +11,23 @@ const BOUNDS_DEBOUNCE: Duration = Duration::from_millis(250);
 
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 static BOUNDS_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-static PENDING_BOUNDS: OnceLock<Mutex<Option<(Value, Instant)>>> = OnceLock::new();
+static PENDING_BOUNDS: OnceLock<PendingBoundsState> = OnceLock::new();
 static BOUNDS_FLUSHER_STARTED: OnceLock<()> = OnceLock::new();
+
+struct PendingBoundsState {
+    pending: Mutex<Option<(Value, Instant)>>,
+    cv: Condvar,
+}
 
 fn bounds_lock() -> &'static Mutex<()> {
     BOUNDS_LOCK.get_or_init(|| Mutex::new(()))
 }
 
-fn pending_bounds() -> &'static Mutex<Option<(Value, Instant)>> {
-    PENDING_BOUNDS.get_or_init(|| Mutex::new(None))
+fn pending_bounds_state() -> &'static PendingBoundsState {
+    PENDING_BOUNDS.get_or_init(|| PendingBoundsState {
+        pending: Mutex::new(None),
+        cv: Condvar::new(),
+    })
 }
 
 /// Uses the exact same %APPDATA%\droid-tycoon-hud directory as Electron v1 so
@@ -106,9 +114,37 @@ fn merge_json_object(target: &mut Value, patch: Value) {
     }
 }
 
+fn wait_next_due_bounds(state: &PendingBoundsState) -> Value {
+    let mut guard = state.pending.lock().unwrap_or_else(|e| e.into_inner());
+    loop {
+        match guard.as_ref() {
+            None => {
+                // Sleep indefinitely until patch_bounds_debounced signals new work.
+                guard = state.cv.wait(guard).unwrap_or_else(|e| e.into_inner());
+            }
+            Some((_, deadline)) => {
+                let now = Instant::now();
+                if now >= *deadline {
+                    if let Some((patch, _)) = guard.take() {
+                        return patch;
+                    }
+                } else {
+                    let wait_dur = *deadline - now;
+                    let (next_guard, _) = state
+                        .cv
+                        .wait_timeout(guard, wait_dur)
+                        .unwrap_or_else(|e| e.into_inner());
+                    guard = next_guard;
+                }
+            }
+        }
+    }
+}
+
 pub fn patch_bounds_debounced(patch: Value) {
+    let state = pending_bounds_state();
     {
-        let mut pending = pending_bounds().lock().unwrap_or_else(|e| e.into_inner());
+        let mut pending = state.pending.lock().unwrap_or_else(|e| e.into_inner());
         let deadline = Instant::now() + BOUNDS_DEBOUNCE;
         match pending.as_mut() {
             Some((existing, ts)) => {
@@ -119,31 +155,28 @@ pub fn patch_bounds_debounced(patch: Value) {
                 *pending = Some((patch, deadline));
             }
         }
+        state.cv.notify_one();
     }
     BOUNDS_FLUSHER_STARTED.get_or_init(|| {
         std::thread::Builder::new()
             .name("bounds-flusher".into())
             .spawn(|| loop {
-                std::thread::sleep(Duration::from_millis(80));
-                let due = {
-                    let mut pending = pending_bounds().lock().unwrap_or_else(|e| e.into_inner());
-                    match pending.as_ref() {
-                        Some((_, ts)) if Instant::now() >= *ts => pending.take().map(|(v, _)| v),
-                        _ => None,
-                    }
-                };
-                if let Some(patch) = due {
-                    patch_bounds(patch);
-                }
+                let patch = wait_next_due_bounds(pending_bounds_state());
+                patch_bounds(patch);
             })
             .ok();
     });
 }
 
 pub fn flush_pending_bounds() {
+    let state = pending_bounds_state();
     let pending_patch = {
-        let mut pending = pending_bounds().lock().unwrap_or_else(|e| e.into_inner());
-        pending.take().map(|(v, _)| v)
+        let mut pending = state.pending.lock().unwrap_or_else(|e| e.into_inner());
+        let taken = pending.take().map(|(v, _)| v);
+        if taken.is_some() {
+            state.cv.notify_one();
+        }
+        taken
     };
     if let Some(patch) = pending_patch {
         patch_bounds(patch);
@@ -202,4 +235,98 @@ pub fn export_bug_report(bundle: &Value) -> Result<(String, String), String> {
         file_path.to_string_lossy().to_string(),
         dir.to_string_lossy().to_string(),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::Arc;
+
+    #[test]
+    fn condvar_bounds_flusher_debounces_and_has_zero_idle_wakeups() {
+        let state = Arc::new(PendingBoundsState {
+            pending: Mutex::new(None),
+            cv: Condvar::new(),
+        });
+        let wakeups = Arc::new(AtomicUsize::new(0));
+        let flushed: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+
+        let t_state = Arc::clone(&state);
+        let t_wakeups = Arc::clone(&wakeups);
+        let t_flushed = Arc::clone(&flushed);
+
+        std::thread::spawn(move || loop {
+            let mut guard = t_state.pending.lock().unwrap_or_else(|e| e.into_inner());
+            loop {
+                match guard.as_ref() {
+                    None => {
+                        guard = t_state.cv.wait(guard).unwrap_or_else(|e| e.into_inner());
+                        t_wakeups.fetch_add(1, Ordering::SeqCst);
+                    }
+                    Some((_, deadline)) => {
+                        let now = Instant::now();
+                        if now >= *deadline {
+                            if let Some((patch, _)) = guard.take() {
+                                drop(guard);
+                                t_flushed.lock().unwrap().push(patch);
+                                break;
+                            }
+                        } else {
+                            let wait_dur = *deadline - now;
+                            let (next_guard, _) = t_state
+                                .cv
+                                .wait_timeout(guard, wait_dur)
+                                .unwrap_or_else(|e| e.into_inner());
+                            t_wakeups.fetch_add(1, Ordering::SeqCst);
+                            guard = next_guard;
+                        }
+                    }
+                }
+            }
+        });
+
+        // Give the thread a moment to park in cv.wait() with zero pending bounds.
+        std::thread::sleep(Duration::from_millis(50));
+        let wakeups_before_idle = wakeups.load(Ordering::SeqCst);
+        // Idle for 400 ms (previously ~5 wakeups at 80 ms polling); must record 0 wakeups.
+        std::thread::sleep(Duration::from_millis(400));
+        assert_eq!(
+            wakeups.load(Ordering::SeqCst),
+            wakeups_before_idle,
+            "idle bounds-flusher must record zero wakeups"
+        );
+
+        // Push two rapid patches; they should merge and flush once after debounce.
+        {
+            let mut g = state.pending.lock().unwrap();
+            *g = Some((json!({ "a": 1 }), Instant::now() + Duration::from_millis(80)));
+            state.cv.notify_one();
+        }
+        std::thread::sleep(Duration::from_millis(20));
+        {
+            let mut g = state.pending.lock().unwrap();
+            if let Some((existing, ts)) = g.as_mut() {
+                merge_json_object(existing, json!({ "b": 2 }));
+                *ts = Instant::now() + Duration::from_millis(80);
+            }
+            state.cv.notify_one();
+        }
+
+        std::thread::sleep(Duration::from_millis(200));
+        {
+            let items = flushed.lock().unwrap();
+            assert_eq!(items.len(), 1);
+            assert_eq!(items[0], json!({ "a": 1, "b": 2 }));
+        }
+
+        // After flushing, the flusher must park again with zero wakeups.
+        let wakeups_after_flush = wakeups.load(Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(400));
+        assert_eq!(
+            wakeups.load(Ordering::SeqCst),
+            wakeups_after_flush,
+            "bounds-flusher must record zero wakeups after returning to idle"
+        );
+    }
 }
