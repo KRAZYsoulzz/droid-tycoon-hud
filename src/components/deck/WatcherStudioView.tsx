@@ -155,7 +155,7 @@ export const WatcherStudioView: React.FC<WatcherStudioViewProps> = ({
     return diagLogger.subscribe(sync);
   }, []);
 
-  const isDesktopApp = typeof window !== 'undefined' && Boolean(window.droidHud?.isElectron);
+  const isDesktopApp = typeof window !== 'undefined' && Boolean(window.droidHud?.isDesktop);
   return (
     <div className="grid grid-cols-12 gap-5 items-start">
       {/* Left 5 Columns: Engine Controls & Calibration */}

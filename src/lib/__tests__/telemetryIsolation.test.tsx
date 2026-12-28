@@ -320,7 +320,7 @@ describe('Telemetry Store Isolation & Roadmap Memoization', () => {
     let scannerCb: ((ev: ScannerPushEvent) => void) | null = null;
     win.localStorage.setItem('droid_hud_tutorial_seen_v1', '1');
     win.droidHud = {
-      isElectron: true,
+      isDesktop: true,
       getMonitors: async () => [{ index: 0, label: 'Display 1' }],
       getAppVersion: async () => '2.0.30',
       getPaddleStatus: async () => ({ ready: true, initMs: 12 }),

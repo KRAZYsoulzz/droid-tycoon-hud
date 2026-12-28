@@ -115,7 +115,7 @@ describe('frameDetector — modal safe rect, input resolution & diagnostics', ()
       appInfo: {
         version: '1.0.2',
         platform: 'win32',
-        isElectron: true,
+        isDesktop: true,
         displays: [{ id: 1, bounds: { x: 0, y: 0, width: 2560, height: 1440 }, scaleFactor: 1, primary: true }],
       },
       settings: {
@@ -160,6 +160,7 @@ describe('frameDetector — modal safe rect, input resolution & diagnostics', ()
 
     const summary = formatDiagnosticSummaryText(bundle);
     expect(summary).toContain('v1.0.2');
+    expect(summary).toContain('Desktop: true');
     expect(summary).toContain('2560x1440@1x');
     expect(summary).toContain('reject=low_card_dark(10<16)');
     expect(summary).toContain('no_owner_controls');

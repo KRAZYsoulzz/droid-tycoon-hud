@@ -54,8 +54,7 @@ export interface BugReportBundle {
   appInfo: {
     version: string;
     platform: string;
-    isElectron: boolean;
-    electronVersion?: string;
+    isDesktop: boolean;
     displays?: Array<{
       id: number;
       bounds: { x: number; y: number; width: number; height: number };
@@ -173,7 +172,7 @@ export function formatDiagnosticSummaryText(bundle: BugReportBundle): string {
   const lines: string[] = [];
   lines.push(`=== Droid Tycoon HUD Bug Report (${bundle.generatedAt}) ===`);
   lines.push(
-    `App: v${bundle.appInfo.version} | Platform: ${bundle.appInfo.platform} | Electron: ${bundle.appInfo.isElectron}`
+    `App: v${bundle.appInfo.version} | Platform: ${bundle.appInfo.platform} | Desktop: ${bundle.appInfo.isDesktop}`
   );
   if (bundle.appInfo.displays && bundle.appInfo.displays.length > 0) {
     lines.push(

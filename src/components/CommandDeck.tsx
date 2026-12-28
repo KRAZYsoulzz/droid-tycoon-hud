@@ -547,7 +547,7 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
           onClose={() => setShowCycleFinder(false)}
         />
       )}
-      {typeof window !== 'undefined' && Boolean(window.droidHud?.isElectron) && (
+      {typeof window !== 'undefined' && Boolean(window.droidHud?.isDesktop) && (
         <WindowResizeHandles
           minWidth={780}
           maxWidth={3840}

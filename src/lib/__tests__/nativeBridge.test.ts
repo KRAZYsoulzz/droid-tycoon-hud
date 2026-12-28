@@ -18,6 +18,7 @@ interface MockListenEntry {
 }
 
 const mockInvoke = vi.fn<(cmd: string, args?: unknown) => Promise<unknown>>();
+const mockIsTauri = vi.fn<() => boolean>(() => true);
 const mockListenEntries: MockListenEntry[] = [];
 let autoResolveListen = true;
 
@@ -42,6 +43,7 @@ const mockListen = vi.fn((eventName: string, handler: MockListenHandler) => {
 
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: (cmd: string, args?: unknown) => mockInvoke(cmd, args),
+  isTauri: () => mockIsTauri(),
 }));
 
 vi.mock('@tauri-apps/api/event', () => ({
@@ -79,6 +81,8 @@ describe('nativeBridge', () => {
 
   beforeEach(async () => {
     mockInvoke.mockReset();
+    mockIsTauri.mockReset();
+    mockIsTauri.mockReturnValue(true);
     mockListen.mockClear();
     mockListenEntries.length = 0;
     autoResolveListen = true;
@@ -116,6 +120,7 @@ describe('nativeBridge', () => {
     if (!window.droidHud) {
       throw new Error('Expected installTauriBridgeIfPresent to install window.droidHud');
     }
+    expect(window.droidHud.isDesktop).toBe(true);
     bridge = window.droidHud;
   });
 

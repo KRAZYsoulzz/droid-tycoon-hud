@@ -35,7 +35,7 @@ export const TopBarHud: React.FC<TopBarHudProps> = ({
   onMinimize,
   onClose,
 }) => {
-  const isElectron = typeof window !== 'undefined' && Boolean(window.droidHud?.isElectron);
+  const isDesktop = typeof window !== 'undefined' && Boolean(window.droidHud?.isDesktop);
 
   const nextRb =
     nextRbProgress ?? getNextRebirthProgress(state.inventory, state.cycleId, state.currentRebirth);
@@ -83,7 +83,7 @@ export const TopBarHud: React.FC<TopBarHudProps> = ({
   return (
     <div
       className="glass-shell-solid relative flex h-full w-full items-stretch gap-2.5 overflow-hidden rounded-[18px] border border-white/[0.16] px-3 py-1.5 text-slate-100"
-      style={isElectron ? undefined : { opacity: state.overlayOpacity }}
+      style={isDesktop ? undefined : { opacity: state.overlayOpacity }}
     >
       {/* Left: Live Status + RB Stepper */}
       <div className="app-drag flex shrink-0 items-center gap-2 pr-2 border-r border-white/[0.1]">
@@ -269,7 +269,7 @@ export const TopBarHud: React.FC<TopBarHudProps> = ({
           <X className="h-3.5 w-3.5" />
         </button>
       </div>
-      {isElectron && (
+      {isDesktop && (
         <WindowResizeHandles
           minWidth={560}
           maxWidth={3840}

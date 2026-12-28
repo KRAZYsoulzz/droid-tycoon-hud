@@ -23,7 +23,7 @@ export const FeedbackModal: React.FC<FeedbackModalProps> = ({
   const [exporting, setExporting] = useState(false);
   const [copiedEmail, setCopiedEmail] = useState(false);
 
-  const isElectron = typeof window !== 'undefined' && Boolean(window.droidHud?.isElectron);
+  const isDesktop = typeof window !== 'undefined' && Boolean(window.droidHud?.isDesktop);
 
   const kindLabel =
     kind === 'bug' ? 'Bug Report' : kind === 'feature' ? 'Feature Request' : 'Feedback';
@@ -55,7 +55,7 @@ export const FeedbackModal: React.FC<FeedbackModalProps> = ({
         : []),
     ];
     const mailtoUrl = `mailto:${FEEDBACK_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(bodyLines.join('\n'))}`;
-    if (isElectron && window.droidHud?.openExternal) {
+    if (isDesktop && window.droidHud?.openExternal) {
       void window.droidHud.openExternal(mailtoUrl);
     } else {
       window.open(mailtoUrl, '_blank', 'noopener,noreferrer');
@@ -148,7 +148,7 @@ export const FeedbackModal: React.FC<FeedbackModalProps> = ({
           />
 
           {/* Guided Log Attachment Walkthrough */}
-          {isElectron && (
+          {isDesktop && (
             <div className="rounded-xl border border-white/[0.1] bg-white/[0.03] p-2.5 space-y-2">
               <label className="flex cursor-pointer items-center gap-2 text-[11px] font-semibold text-slate-200">
                 <input

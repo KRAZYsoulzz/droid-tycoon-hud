@@ -400,7 +400,7 @@ fn diag_get_info(app: AppHandle) -> Value {
     json!({
         "version": app.package_info().version.to_string(),
         "platform": format!("win32 (Rust/Tauri v2)"),
-        "isElectron": false,
+        "isDesktop": true,
         "displays": displays,
         "logPath": diag_log_file().to_string_lossy().to_string()
     })

@@ -106,11 +106,11 @@ export function createDemoBaseInventory(): OwnedDroid[] {
   ];
 }
 
-export function createInitialState(isElectronOverride?: boolean): TrackerState {
-  const isElectronEnv =
-    typeof isElectronOverride === 'boolean'
-      ? isElectronOverride
-      : typeof window !== 'undefined' && Boolean(window.droidHud?.isElectron);
+export function createInitialState(isDesktopOverride?: boolean): TrackerState {
+  const isDesktopEnv =
+    typeof isDesktopOverride === 'boolean'
+      ? isDesktopOverride
+      : typeof window !== 'undefined' && Boolean(window.droidHud?.isDesktop);
 
   return {
     cycleId: 'RBC1',
@@ -136,7 +136,7 @@ export function createInitialState(isElectronOverride?: boolean): TrackerState {
     alerts: [],
     detectionLog: [],
     overlayOpacity: 0.92,
-    autoScanEnabled: isElectronEnv,
+    autoScanEnabled: isDesktopEnv,
     streamFps: 30,
     inputTriggersEnabled: true,
     autoApplyCardAdds: true,
@@ -165,9 +165,9 @@ export function createInitialState(isElectronOverride?: boolean): TrackerState {
  */
 export function stripLegacyDemoSeedOnDesktop(
   parsed: Partial<TrackerState>,
-  isElectronEnv: boolean
+  isDesktopEnv: boolean
 ): Partial<TrackerState> {
-  if (!isElectronEnv || (parsed.scannerPresetVersion ?? 1) >= 8) return parsed;
+  if (!isDesktopEnv || (parsed.scannerPresetVersion ?? 1) >= 8) return parsed;
   if (!Array.isArray(parsed.inventory)) return parsed;
   const hasAutoDemo = parsed.inventory.some((d) => d.source === 'demo' && d.uid.startsWith('demo-'));
   if (!hasAutoDemo) return parsed;
@@ -218,8 +218,8 @@ export function useTrackerStore() {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
         const rawParsed = JSON.parse(raw) as Partial<TrackerState>;
-        const isElectronEnv = typeof window !== 'undefined' && Boolean(window.droidHud?.isElectron);
-        const parsed = stripLegacyDemoSeedOnDesktop(rawParsed, isElectronEnv);
+        const isDesktopEnv = typeof window !== 'undefined' && Boolean(window.droidHud?.isDesktop);
+        const parsed = stripLegacyDemoSeedOnDesktop(rawParsed, isDesktopEnv);
         const needsPresetMigrate = (rawParsed.scannerPresetVersion ?? 1) < 8;
         const needsScourgeMigrate = (rawParsed.scannerPresetVersion ?? 1) < 9;
         const needsCompanionMigrate = (rawParsed.scannerPresetVersion ?? 1) < 10;
@@ -247,7 +247,7 @@ export function useTrackerStore() {
           },
           superRebirth: { ...DEFAULT_SUPER_REBIRTH, ...(parsed.superRebirth ?? {}) },
           friendSync: hydrateFriendSyncConfig(parsed.friendSync, initial.friendSync),
-          autoScanEnabled: needsPresetMigrate && isElectronEnv ? true : (parsed.autoScanEnabled ?? initial.autoScanEnabled),
+          autoScanEnabled: needsPresetMigrate && isDesktopEnv ? true : (parsed.autoScanEnabled ?? initial.autoScanEnabled),
           streamFps:
             parsed.streamFps === 60 || parsed.streamFps === 15 || parsed.streamFps === 0
               ? parsed.streamFps
@@ -267,14 +267,14 @@ export function useTrackerStore() {
     return initial;
   });
 
-  const [hydratedFromElectron, setHydratedFromElectron] = useState(false);
+  const [hydratedFromDesktop, setHydratedFromDesktop] = useState(false);
 
-  // Hydrate from Electron userData file if available
+  // Hydrate from desktop userData file if available
   useEffect(() => {
     let active = true;
     const bridge = window.droidHud;
     if (!bridge?.loadState) {
-      setHydratedFromElectron(true);
+      setHydratedFromDesktop(true);
       return;
     }
     bridge.loadState().then((saved) => {
@@ -326,7 +326,7 @@ export function useTrackerStore() {
         };
         });
       }
-      setHydratedFromElectron(true);
+      setHydratedFromDesktop(true);
     });
     return () => {
       active = false;
@@ -335,7 +335,7 @@ export function useTrackerStore() {
 
   // Debounced persistence so rapid live scanning never stalls UI/IPC with synchronous JSON writes
   useEffect(() => {
-    if (!hydratedFromElectron) return;
+    if (!hydratedFromDesktop) return;
     const persistNow = () => {
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
@@ -350,7 +350,7 @@ export function useTrackerStore() {
       window.clearTimeout(timer);
       window.removeEventListener('beforeunload', persistNow);
     };
-  }, [state, hydratedFromElectron]);
+  }, [state, hydratedFromDesktop]);
 
   const setCycleId = useCallback((cycleId: CycleId) => {
     setState((s) => ({ ...s, cycleId }));
@@ -880,7 +880,7 @@ export function useTrackerStore() {
 
   return {
     state,
-    hydratedFromElectron,
+    hydratedFromDesktop,
     setCycleId,
     setCurrentRebirth,
     addDroid,
