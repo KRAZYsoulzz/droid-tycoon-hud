@@ -62,12 +62,12 @@ fn status_cell() -> &'static Mutex<PaddleEngineStatus> {
 }
 
 pub fn get_status() -> PaddleEngineStatus {
-    status_cell().lock().unwrap().clone()
+    crate::lock_or_recover(status_cell(), "ocr::STATUS").clone()
 }
 
 pub fn init_engine(models_dir: &Path) -> Result<u64, String> {
     {
-        let mut st = status_cell().lock().unwrap();
+        let mut st = crate::lock_or_recover(status_cell(), "ocr::STATUS");
         if st.ready {
             return Ok(st.init_ms);
         }
@@ -125,8 +125,8 @@ pub fn init_engine(models_dir: &Path) -> Result<u64, String> {
     match init_res {
         Ok(engine) => {
             let cell = ENGINE.get_or_init(|| Mutex::new(None));
-            *cell.lock().unwrap() = Some(engine);
-            let mut st = status_cell().lock().unwrap();
+            *crate::lock_or_recover(cell, "ocr::ENGINE") = Some(engine);
+            let mut st = crate::lock_or_recover(status_cell(), "ocr::STATUS");
             st.ready = true;
             st.loading = false;
             st.error = None;
@@ -134,7 +134,7 @@ pub fn init_engine(models_dir: &Path) -> Result<u64, String> {
             Ok(elapsed)
         }
         Err(err) => {
-            let mut st = status_cell().lock().unwrap();
+            let mut st = crate::lock_or_recover(status_cell(), "ocr::STATUS");
             st.ready = false;
             st.loading = false;
             st.error = Some(err.clone());
@@ -243,6 +243,22 @@ fn crop_rgba(src: &[u8], sw: usize, x0: usize, y0: usize, x1: usize, y1: usize) 
     out
 }
 
+fn validate_rec_tensor_shape(shape: &[i64], slice_len: usize) -> Option<(usize, usize)> {
+    if shape.len() < 3 {
+        return None;
+    }
+    let seq_len = usize::try_from(shape[1]).ok()?;
+    let num_classes = usize::try_from(shape[2]).ok()?;
+    if seq_len == 0 || num_classes == 0 {
+        return None;
+    }
+    let needed = seq_len.checked_mul(num_classes)?;
+    if slice_len < needed {
+        return None;
+    }
+    Some((seq_len, num_classes))
+}
+
 fn decode_ctc(dict: &[String], data: &[f32], seq_len: usize, num_classes: usize) -> (String, f32) {
     let mut text = String::new();
     let mut prob_sum = 0.0f32;
@@ -346,7 +362,7 @@ pub fn detect_rgba(rgba: &[u8], width: usize, height: usize) -> OcrDetectResult 
         };
     };
 
-    let mut guard = cell.lock().unwrap();
+    let mut guard = crate::lock_or_recover(cell, "ocr::ENGINE");
     let Some(engine) = guard.as_mut() else {
         return OcrDetectResult {
             ok: false,
@@ -461,11 +477,9 @@ pub fn detect_rgba(rgba: &[u8], width: usize, height: usize) -> OcrDetectResult 
         let Ok((r_shape, r_slice)) = rec_outputs[0].try_extract_tensor::<f32>() else {
             continue;
         };
-        if r_shape.len() < 3 {
+        let Some((seq_len, num_classes)) = validate_rec_tensor_shape(&r_shape, r_slice.len()) else {
             continue;
-        }
-        let seq_len = r_shape[1] as usize;
-        let num_classes = r_shape[2] as usize;
+        };
         let (text, mean) = decode_ctc(&engine.dict, r_slice, seq_len, num_classes);
         if mean >= 0.5 && !text.trim().is_empty() {
             raw_lines.push(OcrTextBox {
@@ -548,6 +562,42 @@ mod tests {
         let res = detect_rgba(&[0u8; 4], 4, 4);
         assert!(!res.ok);
         assert!(res.error.is_some());
+    }
+
+    #[test]
+    fn validate_rec_tensor_shape_rejects_malformed_shapes_and_short_slices() {
+        assert_eq!(validate_rec_tensor_shape(&[1, 10], 100), None);
+        assert_eq!(validate_rec_tensor_shape(&[1, -1, 10], 100), None);
+        assert_eq!(validate_rec_tensor_shape(&[1, 10, -2], 100), None);
+        assert_eq!(validate_rec_tensor_shape(&[1, 0, 10], 100), None);
+        assert_eq!(validate_rec_tensor_shape(&[1, 10, 0], 100), None);
+        assert_eq!(validate_rec_tensor_shape(&[1, i64::MAX, i64::MAX], 100), None);
+        assert_eq!(validate_rec_tensor_shape(&[1, 5, 4], 19), None);
+        assert_eq!(validate_rec_tensor_shape(&[1, 5, 4], 20), Some((5, 4)));
+        assert_eq!(validate_rec_tensor_shape(&[1, 5, 4], 32), Some((5, 4)));
+    }
+
+    #[test]
+    fn poisoned_ocr_status_mutex_recovers_without_panicking() {
+        let status = std::sync::Arc::new(Mutex::new(PaddleEngineStatus {
+            ready: false,
+            loading: true,
+            error: None,
+            init_ms: 0,
+            engine: "rust_ort_paddle".into(),
+        }));
+        let status_for_panic = std::sync::Arc::clone(&status);
+        let handle = std::thread::spawn(move || {
+            let mut st = status_for_panic.lock().unwrap();
+            st.error = Some("transient panic".into());
+            panic!("simulated panic while holding ocr::STATUS");
+        });
+        assert!(handle.join().is_err());
+        assert!(status.is_poisoned());
+
+        let recovered = crate::lock_or_recover(&status, "ocr::STATUS");
+        assert_eq!(recovered.error.as_deref(), Some("transient panic"));
+        assert!(recovered.loading);
     }
 
     #[test]

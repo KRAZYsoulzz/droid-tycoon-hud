@@ -348,6 +348,39 @@ thread_local! {
     static GDI_CACHE: std::cell::RefCell<Option<CachedGdiCapture>> = const { std::cell::RefCell::new(None) };
 }
 
+#[cfg(any(windows, test))]
+fn with_cached_capture_slot<C, R, Create, Blit, Use>(
+    slot: &mut Option<C>,
+    needs_recreate: impl FnOnce(&C) -> bool,
+    create: Create,
+    blit: Blit,
+    use_capture: Use,
+) -> Option<R>
+where
+    Create: FnOnce() -> Option<C>,
+    Blit: FnOnce(&C) -> bool,
+    Use: FnOnce(&C) -> R,
+{
+    let should_recreate = match slot.as_ref() {
+        Some(existing) => needs_recreate(existing),
+        None => true,
+    };
+    if should_recreate {
+        *slot = None;
+        *slot = create();
+    }
+    let ok = {
+        let cache = slot.as_ref()?;
+        blit(cache)
+    };
+    if !ok {
+        *slot = None;
+        return None;
+    }
+    let cache = slot.as_ref()?;
+    Some(use_capture(cache))
+}
+
 /// Captures `(x, y, width, height)` via cached thread-local Win32 GDI `BitBlt` into raw top-down `BGRA`
 /// memory and invokes `f(bgra_slice, width, height)` WITHOUT copying or converting full-frame pixels.
 #[cfg(windows)]
@@ -365,56 +398,56 @@ where
         }
         let out = GDI_CACHE.with(|cell| {
             let mut slot = cell.borrow_mut();
-            let needs_recreate = match slot.as_ref() {
-                Some(c) => {
-                    c.width != width || c.height != height || c.mem_dc.is_invalid() || c.bits.is_null()
-                }
-                None => true,
-            };
-            if needs_recreate {
-                *slot = None;
-                let mem_dc = CreateCompatibleDC(screen_dc);
-                if mem_dc.is_invalid() {
-                    return None;
-                }
-                let bmi = BITMAPINFO {
-                    bmiHeader: BITMAPINFOHEADER {
-                        biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                        biWidth: width,
-                        biHeight: -height, // top-down DIB
-                        biPlanes: 1,
-                        biBitCount: 32,
-                        biCompression: BI_RGB.0,
-                        ..Default::default()
-                    },
-                    ..Default::default()
-                };
-                let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
-                let hbm = match CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &mut bits, None, 0) {
-                    Ok(h) if !h.is_invalid() && !bits.is_null() => h,
-                    _ => {
-                        let _ = DeleteDC(mem_dc);
+            with_cached_capture_slot(
+                &mut slot,
+                |c| {
+                    c.width != width
+                        || c.height != height
+                        || c.mem_dc.is_invalid()
+                        || c.bits.is_null()
+                },
+                || {
+                    let mem_dc = CreateCompatibleDC(screen_dc);
+                    if mem_dc.is_invalid() {
                         return None;
                     }
-                };
-                let old_obj = SelectObject(mem_dc, hbm);
-                *slot = Some(CachedGdiCapture {
-                    mem_dc,
-                    hbm,
-                    old_obj,
-                    bits: bits as *mut u8,
-                    width,
-                    height,
-                });
-            }
-            let cache = slot.as_ref()?;
-            let ok = BitBlt(cache.mem_dc, 0, 0, width, height, screen_dc, x, y, SRCCOPY).is_ok();
-            if !ok {
-                return None;
-            }
-            let byte_len = (width as usize) * (height as usize) * 4;
-            let src = std::slice::from_raw_parts(cache.bits as *const u8, byte_len);
-            Some(f(src, width as usize, height as usize))
+                    let bmi = BITMAPINFO {
+                        bmiHeader: BITMAPINFOHEADER {
+                            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                            biWidth: width,
+                            biHeight: -height, // top-down DIB
+                            biPlanes: 1,
+                            biBitCount: 32,
+                            biCompression: BI_RGB.0,
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    };
+                    let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
+                    let hbm = match CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &mut bits, None, 0) {
+                        Ok(h) if !h.is_invalid() && !bits.is_null() => h,
+                        _ => {
+                            let _ = DeleteDC(mem_dc);
+                            return None;
+                        }
+                    };
+                    let old_obj = SelectObject(mem_dc, hbm);
+                    Some(CachedGdiCapture {
+                        mem_dc,
+                        hbm,
+                        old_obj,
+                        bits: bits as *mut u8,
+                        width,
+                        height,
+                    })
+                },
+                |cache| BitBlt(cache.mem_dc, 0, 0, width, height, screen_dc, x, y, SRCCOPY).is_ok(),
+                |cache| {
+                    let byte_len = (width as usize) * (height as usize) * 4;
+                    let src = std::slice::from_raw_parts(cache.bits as *const u8, byte_len);
+                    f(src, width as usize, height as usize)
+                },
+            )
         });
         let _ = ReleaseDC(None, screen_dc);
         out
@@ -1012,5 +1045,107 @@ mod tests {
         assert!(is_ignored_occluder_class("SmoothShell"));
         assert!(is_ignored_occluder_class("Shell_TrayWnd"));
         assert!(!is_ignored_occluder_class("Chrome_WidgetWin_1"));
+    }
+
+    #[test]
+    fn cached_capture_slot_invalidates_on_bitblt_failure_and_recreates_next_tick() {
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        struct FakeCapture {
+            id: usize,
+            w: i32,
+            h: i32,
+            drops: Rc<Cell<usize>>,
+        }
+        impl Drop for FakeCapture {
+            fn drop(&mut self) {
+                self.drops.set(self.drops.get() + 1);
+            }
+        }
+
+        let drops = Rc::new(Cell::new(0usize));
+        let mut slot: Option<FakeCapture> = None;
+        let mut creates = 0usize;
+
+        // Tick 1: creates cache #1 and succeeds
+        let res1 = with_cached_capture_slot(
+            &mut slot,
+            |c| c.w != 1920 || c.h != 1080,
+            || {
+                creates += 1;
+                Some(FakeCapture {
+                    id: creates,
+                    w: 1920,
+                    h: 1080,
+                    drops: Rc::clone(&drops),
+                })
+            },
+            |_| true,
+            |c| c.id,
+        );
+        assert_eq!(res1, Some(1));
+        assert_eq!(creates, 1);
+        assert_eq!(drops.get(), 0);
+
+        // Tick 2: matching dimensions reuse cache #1 without recreating
+        let res2 = with_cached_capture_slot(
+            &mut slot,
+            |c| c.w != 1920 || c.h != 1080,
+            || {
+                creates += 1;
+                Some(FakeCapture {
+                    id: creates,
+                    w: 1920,
+                    h: 1080,
+                    drops: Rc::clone(&drops),
+                })
+            },
+            |_| true,
+            |c| c.id,
+        );
+        assert_eq!(res2, Some(1));
+        assert_eq!(creates, 1);
+
+        // Tick 3: BitBlt fails -> returns None, drops stale cache #1, no same-tick retry
+        let res3 = with_cached_capture_slot(
+            &mut slot,
+            |c| c.w != 1920 || c.h != 1080,
+            || {
+                creates += 1;
+                Some(FakeCapture {
+                    id: creates,
+                    w: 1920,
+                    h: 1080,
+                    drops: Rc::clone(&drops),
+                })
+            },
+            |_| false,
+            |c| c.id,
+        );
+        assert_eq!(res3, None);
+        assert!(slot.is_none(), "GDI_CACHE must be cleared on BitBlt failure");
+        assert_eq!(creates, 1, "must not spin/retry recreation within the failed tick");
+        assert_eq!(drops.get(), 1, "stale CachedGdiCapture must be dropped");
+
+        // Tick 4: next tick recreates cache #2 once and succeeds
+        let res4 = with_cached_capture_slot(
+            &mut slot,
+            |c| c.w != 1920 || c.h != 1080,
+            || {
+                creates += 1;
+                Some(FakeCapture {
+                    id: creates,
+                    w: 1920,
+                    h: 1080,
+                    drops: Rc::clone(&drops),
+                })
+            },
+            |_| true,
+            |c| c.id,
+        );
+        assert_eq!(res4, Some(2));
+        assert_eq!(creates, 2);
+        assert!(slot.is_some());
     }
 }
