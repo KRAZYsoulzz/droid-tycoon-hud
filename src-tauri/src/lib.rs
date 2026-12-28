@@ -12,10 +12,12 @@ use capture::{
 use ocr::{detect_file, get_status, init_engine, OcrDetectResult, PaddleEngineStatus};
 use serde_json::{json, Value};
 use std::path::PathBuf;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Condvar, Mutex, MutexGuard};
+use std::time::Duration;
 use storage::{
-    append_diag_log, diag_log_file, export_bug_report, logs_dir, read_json_file, state_file,
-    templates_file, write_json_atomic,
+    append_diag_log, diag_log_file, export_bug_report, logs_dir, read_json_file,
+    read_state_atomic, save_state_atomic, templates_file, write_json_atomic,
 };
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
@@ -35,6 +37,8 @@ pub struct AppState {
     pub win_mgr: Mutex<WindowManagerState>,
     pub watcher: WatcherController,
     pub pending_update: Mutex<Option<(tauri_plugin_updater::Update, Vec<u8>)>>,
+    pub close_in_progress: AtomicBool,
+    pub close_flush_done: (Mutex<bool>, Condvar),
 }
 
 pub(crate) fn lock_or_recover<'a, T>(mutex: &'a Mutex<T>, lock_name: &str) -> MutexGuard<'a, T> {
@@ -72,12 +76,20 @@ fn resolve_models_dir(app: &AppHandle) -> PathBuf {
 
 #[tauri::command]
 fn state_load() -> Option<Value> {
-    read_json_file(&state_file())
+    read_state_atomic()
 }
 
 #[tauri::command]
 fn state_save(state: Value) -> bool {
-    write_json_atomic(&state_file(), &state)
+    save_state_atomic(&state)
+}
+
+#[tauri::command]
+fn app_flush_complete(app_state: State<'_, AppState>) {
+    let (lock, cvar) = &app_state.close_flush_done;
+    let mut done = lock.lock().unwrap_or_else(|e| e.into_inner());
+    *done = true;
+    cvar.notify_all();
 }
 
 #[tauri::command]
@@ -158,6 +170,9 @@ fn window_minimize(app: AppHandle) {
 
 #[tauri::command]
 fn window_close(app: AppHandle, app_state: State<'_, AppState>) {
+    // Wait for any in-flight state_save write to finish before exiting
+    let _state_guard = storage::state_lock().lock().unwrap_or_else(|e| e.into_inner());
+    drop(_state_guard);
     save_buddy_bounds(&app);
     storage::flush_pending_bounds();
     app_state.watcher.stop();
@@ -660,6 +675,8 @@ pub fn run() {
             win_mgr: Mutex::new(WindowManagerState::default()),
             watcher: WatcherController::default(),
             pending_update: Mutex::new(None),
+            close_in_progress: AtomicBool::new(false),
+            close_flush_done: (Mutex::new(false), Condvar::new()),
         })
         .setup(|app| {
             let handle = app.handle().clone();
@@ -724,13 +741,45 @@ pub fn run() {
                         invalidate_monitor_cache();
                         invalidate_visibility_cache();
                     }
-                    tauri::WindowEvent::CloseRequested { .. } => {
+                    tauri::WindowEvent::CloseRequested { api, .. } => {
+                        api.prevent_close();
+                        let st_handle = app_for_ev.state::<AppState>();
+                        if st_handle.close_in_progress.swap(true, Ordering::SeqCst) {
+                            return;
+                        }
+                        {
+                            let (lock, _) = &st_handle.close_flush_done;
+                            let mut done = lock_or_recover(lock, "close_flush_done");
+                            *done = false;
+                        }
                         save_buddy_bounds(&app_for_ev);
                         storage::flush_pending_bounds();
-                        let st_handle = app_for_ev.state::<AppState>();
-                        st_handle.watcher.stop();
-                        input_hooks::stop_input_hooks();
-                        app_for_ev.exit(0);
+                        let _ = app_for_ev.emit("app:flush-state-before-close", ());
+                        let app_for_close = app_for_ev.clone();
+                        let spawned = std::thread::Builder::new()
+                            .name("close-flush-wait".into())
+                            .spawn(move || {
+                                let st = app_for_close.state::<AppState>();
+                                let (lock, cvar) = &st.close_flush_done;
+                                let done = lock_or_recover(lock, "close_flush_done");
+                                let _ = cvar.wait_timeout_while(
+                                    done,
+                                    Duration::from_millis(500),
+                                    |is_done| !*is_done,
+                                );
+                                // Wait for any in-flight state_save write to finish before exiting
+                                let _state_guard =
+                                    lock_or_recover(storage::state_lock(), "storage::STATE_LOCK");
+                                drop(_state_guard);
+                                st.watcher.stop();
+                                input_hooks::stop_input_hooks();
+                                app_for_close.exit(0);
+                            });
+                        if spawned.is_err() {
+                            st_handle.watcher.stop();
+                            input_hooks::stop_input_hooks();
+                            app_for_ev.exit(0);
+                        }
                     }
                     _ => {}
                 });
@@ -797,6 +846,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             state_load,
             state_save,
+            app_flush_complete,
             window_set_mode,
             window_resize_hud,
             window_set_click_through,

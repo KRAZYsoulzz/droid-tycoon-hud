@@ -236,6 +236,8 @@ export interface DroidHudBridge {
   markBuddyReady?: () => Promise<BuddyWindowPayload | null>;
   onBuddyData?: (cb: (payload: BuddyWindowPayload) => void) => () => void;
   onBuddyWindowClosed?: (cb: () => void) => () => void;
+  onFlushStateRequest?: (cb: () => void) => () => void;
+  notifyFlushComplete?: () => Promise<void>;
 }
 
 export interface BuddyWindowPayload {

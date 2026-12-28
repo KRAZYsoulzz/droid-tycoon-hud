@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { GAME_DATA, getNextVariant, normalizeKyberColor } from '../data';
 import {
   DEFAULT_ADVISOR_OPTIONS,
@@ -211,8 +211,183 @@ function mergeDroidex(
   };
 }
 
+function mergePreHydrationInventory(
+  prevInv: OwnedDroid[],
+  diskInv: OwnedDroid[]
+): OwnedDroid[] {
+  const byUid = new Map<string, OwnedDroid>();
+  for (const item of prevInv) {
+    byUid.set(item.uid, item);
+  }
+  const diskUids = new Set(diskInv.map((d) => d.uid));
+  const freshPreKeys = new Set<string>();
+  for (const item of prevInv) {
+    if (!diskUids.has(item.uid)) {
+      freshPreKeys.add(`${item.droidId}|${item.variant}|${item.kyberColor ?? ''}`);
+    }
+  }
+  const result: OwnedDroid[] = [...prevInv];
+  const consumedFreshKeys = new Set<string>();
+  for (const diskItem of diskInv) {
+    if (byUid.has(diskItem.uid)) continue;
+    const key = `${diskItem.droidId}|${diskItem.variant}|${diskItem.kyberColor ?? ''}`;
+    if (freshPreKeys.has(key) && !consumedFreshKeys.has(key)) {
+      consumedFreshKeys.add(key);
+      continue;
+    }
+    result.push(diskItem);
+  }
+  return result;
+}
+
+function mergePreHydrationDroidex(
+  prevDroidex: Record<string, VariantId[]>,
+  diskDroidex: Record<string, VariantId[]>
+): Record<string, VariantId[]> {
+  const merged: Record<string, VariantId[]> = { ...diskDroidex };
+  for (const [droidId, variants] of Object.entries(prevDroidex)) {
+    const existing = merged[droidId] ?? [];
+    merged[droidId] = Array.from(new Set([...existing, ...variants]));
+  }
+  return merged;
+}
+
+export function mergeHydratedTrackerState(
+  prev: TrackerState,
+  rawParsed: Partial<TrackerState>,
+  dirtyKeys?: ReadonlySet<keyof TrackerState>
+): TrackerState {
+  const parsed = stripLegacyDemoSeedOnDesktop(rawParsed, true);
+  const needsPresetMigrate = (rawParsed.scannerPresetVersion ?? 1) < 8;
+  const needsScourgeMigrate = (rawParsed.scannerPresetVersion ?? 1) < 9;
+  const needsCompanionMigrate = (rawParsed.scannerPresetVersion ?? 1) < 10;
+  const baseInv = parsed.inventory ?? prev.inventory;
+  const migratedInv = needsCompanionMigrate
+    ? baseInv.map((item) =>
+        item.location === 'companion' &&
+        item.source === 'ocr-card' &&
+        GAME_DATA.droids[item.droidId]?.rarity !== 'ICONIC'
+          ? { ...item, location: 'work' as const }
+          : item
+      )
+    : baseInv;
+  const cleanParsed = { ...(parsed as Record<string, unknown>) };
+  delete cleanParsed['captureEngine'];
+  delete cleanParsed['hudLayout'];
+  const hydrated: TrackerState = {
+    ...prev,
+    ...(cleanParsed as Partial<TrackerState>),
+    inventory: migratedInv,
+    advisorOptions: {
+      ...DEFAULT_ADVISOR_OPTIONS,
+      ...prev.advisorOptions,
+      ...(parsed.advisorOptions ?? {}),
+      ...(needsScourgeMigrate ? { protectScourge: false } : {}),
+    },
+    superRebirth: { ...prev.superRebirth, ...(parsed.superRebirth ?? {}) },
+    friendSync: hydrateFriendSyncConfig(parsed.friendSync, prev.friendSync),
+    autoScanEnabled: needsPresetMigrate ? true : (parsed.autoScanEnabled ?? prev.autoScanEnabled),
+    streamFps:
+      parsed.streamFps === 60 || parsed.streamFps === 15 || parsed.streamFps === 0
+        ? parsed.streamFps
+        : 30,
+    inputTriggersEnabled: parsed.inputTriggersEnabled ?? true,
+    selectedMonitor:
+      needsPresetMigrate && parsed.selectedMonitor === 0
+        ? -1
+        : (parsed.selectedMonitor ?? prev.selectedMonitor),
+    visitingMode: false,
+    scannerPresetVersion: 10,
+  };
+
+  if (!dirtyKeys || dirtyKeys.size === 0) {
+    return hydrated;
+  }
+
+  const merged: TrackerState = { ...hydrated };
+  for (const key of dirtyKeys) {
+    if (key === 'inventory') {
+      // Never wipe disk inventory if localStorage was empty and an early pre-hydration scan ran!
+      merged.inventory = mergePreHydrationInventory(prev.inventory, hydrated.inventory);
+    } else if (key === 'droidex') {
+      merged.droidex = mergePreHydrationDroidex(prev.droidex, hydrated.droidex);
+    } else if (key === 'scourgedex') {
+      merged.scourgedex = Array.from(new Set([...hydrated.scourgedex, ...prev.scourgedex]));
+    } else {
+      (merged as unknown as Record<keyof TrackerState, unknown>)[key] = prev[key];
+    }
+  }
+  return merged;
+}
+
+export interface StatePersistenceController {
+  schedule: () => void;
+  flush: () => Promise<boolean>;
+  cancel: () => void;
+  hasPendingTimer: () => boolean;
+}
+
+export function createStatePersistenceController(opts: {
+  getState: () => TrackerState;
+  shouldPersist: () => boolean;
+  writeLocalStorage: (serialized: string) => void;
+  saveRemote: () => ((state: TrackerState) => Promise<boolean> | boolean) | undefined;
+  debounceMs?: number;
+  setTimeoutFn?: (fn: () => void, ms: number) => number;
+  clearTimeoutFn?: (id: number) => void;
+}): StatePersistenceController {
+  const debounceMs = opts.debounceMs ?? 300;
+  const setTimeoutFn = opts.setTimeoutFn ?? ((fn, ms) => window.setTimeout(fn, ms));
+  const clearTimeoutFn = opts.clearTimeoutFn ?? ((id) => window.clearTimeout(id));
+  let timerId: number | null = null;
+
+  const cancel = () => {
+    if (timerId !== null) {
+      clearTimeoutFn(timerId);
+      timerId = null;
+    }
+  };
+
+  const flush = async (): Promise<boolean> => {
+    cancel();
+    if (!opts.shouldPersist()) {
+      return true;
+    }
+    const snapshot = opts.getState();
+    try {
+      opts.writeLocalStorage(JSON.stringify(snapshot));
+    } catch {
+      // ignore quota errors
+    }
+    const saveFn = opts.saveRemote();
+    if (!saveFn) {
+      return true;
+    }
+    try {
+      return Boolean(await saveFn(snapshot));
+    } catch {
+      return false;
+    }
+  };
+
+  const schedule = () => {
+    cancel();
+    timerId = setTimeoutFn(() => {
+      timerId = null;
+      void flush();
+    }, debounceMs);
+  };
+
+  return {
+    schedule,
+    flush,
+    cancel,
+    hasPendingTimer: () => timerId !== null,
+  };
+}
+
 export function useTrackerStore() {
-  const [state, setState] = useState<TrackerState>(() => {
+  const [state, setRawState] = useState<TrackerState>(() => {
     const initial = createInitialState();
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
@@ -268,87 +443,103 @@ export function useTrackerStore() {
   });
 
   const [hydratedFromDesktop, setHydratedFromDesktop] = useState(false);
+  const hydratedRef = useRef(false);
+  const dirtyKeysBeforeHydrationRef = useRef<Set<keyof TrackerState>>(new Set());
+  const stateRef = useRef(state);
+  stateRef.current = state;
 
-  // Hydrate from desktop userData file if available
+  const setState = useCallback(
+    (updater: TrackerState | ((prev: TrackerState) => TrackerState)) => {
+      setRawState((prev) => {
+        const next = typeof updater === 'function' ? updater(prev) : updater;
+        if (next === prev) return prev;
+        if (!hydratedRef.current) {
+          for (const key of Object.keys(next) as Array<keyof TrackerState>) {
+            if (!Object.is(prev[key], next[key])) {
+              dirtyKeysBeforeHydrationRef.current.add(key);
+            }
+          }
+        }
+        return next;
+      });
+    },
+    []
+  );
+
+  const persistenceRef = useRef<StatePersistenceController | null>(null);
+  if (persistenceRef.current === null) {
+    persistenceRef.current = createStatePersistenceController({
+      getState: () => stateRef.current,
+      shouldPersist: () => hydratedRef.current || dirtyKeysBeforeHydrationRef.current.size > 0,
+      writeLocalStorage: (serialized) => {
+        localStorage.setItem(STORAGE_KEY, serialized);
+      },
+      saveRemote: () => window.droidHud?.saveState,
+      debounceMs: 300,
+    });
+  }
+
+  const flushStateNow = useCallback(async (): Promise<boolean> => {
+    return persistenceRef.current ? persistenceRef.current.flush() : true;
+  }, []);
+
+  // Hydrate from desktop userData file if available without overwriting pre-hydration mutations
   useEffect(() => {
     let active = true;
     const bridge = window.droidHud;
     if (!bridge?.loadState) {
+      hydratedRef.current = true;
       setHydratedFromDesktop(true);
       return;
     }
-    bridge.loadState().then((saved) => {
-      if (!active) return;
-      if (saved && typeof saved === 'object') {
-        const rawParsed = saved as Partial<TrackerState>;
-        const parsed = stripLegacyDemoSeedOnDesktop(rawParsed, true);
-        const needsPresetMigrate = (rawParsed.scannerPresetVersion ?? 1) < 8;
-        const needsScourgeMigrate = (rawParsed.scannerPresetVersion ?? 1) < 9;
-        const needsCompanionMigrate = (rawParsed.scannerPresetVersion ?? 1) < 10;
-        setState((prev) => {
-          const baseInv = parsed.inventory ?? prev.inventory;
-          const migratedInv = needsCompanionMigrate
-            ? baseInv.map((item) =>
-                item.location === 'companion' &&
-                item.source === 'ocr-card' &&
-                GAME_DATA.droids[item.droidId]?.rarity !== 'ICONIC'
-                  ? { ...item, location: 'work' as const }
-                  : item
-              )
-            : baseInv;
-          const cleanParsed = { ...(parsed as Record<string, unknown>) };
-          delete cleanParsed['captureEngine'];
-          delete cleanParsed['hudLayout'];
-          return {
-            ...prev,
-            ...(cleanParsed as Partial<TrackerState>),
-            inventory: migratedInv,
-            advisorOptions: {
-              ...DEFAULT_ADVISOR_OPTIONS,
-              ...prev.advisorOptions,
-              ...(parsed.advisorOptions ?? {}),
-              ...(needsScourgeMigrate ? { protectScourge: false } : {}),
-            },
-          superRebirth: { ...prev.superRebirth, ...(parsed.superRebirth ?? {}) },
-          friendSync: hydrateFriendSyncConfig(parsed.friendSync, prev.friendSync),
-          autoScanEnabled: needsPresetMigrate ? true : (parsed.autoScanEnabled ?? prev.autoScanEnabled),
-          streamFps:
-            parsed.streamFps === 60 || parsed.streamFps === 15 || parsed.streamFps === 0
-              ? parsed.streamFps
-              : 30,
-          inputTriggersEnabled: parsed.inputTriggersEnabled ?? true,
-          selectedMonitor:
-            needsPresetMigrate && parsed.selectedMonitor === 0
-              ? -1
-              : (parsed.selectedMonitor ?? prev.selectedMonitor),
-          visitingMode: false,
-          scannerPresetVersion: 10,
-        };
-        });
-      }
-      setHydratedFromDesktop(true);
-    });
+    bridge
+      .loadState()
+      .then((saved) => {
+        if (!active) return;
+        if (saved && typeof saved === 'object') {
+          const rawParsed = saved as Partial<TrackerState>;
+          setRawState((prev) =>
+            mergeHydratedTrackerState(prev, rawParsed, dirtyKeysBeforeHydrationRef.current)
+          );
+        }
+        hydratedRef.current = true;
+        setHydratedFromDesktop(true);
+      })
+      .catch(() => {
+        if (!active) return;
+        hydratedRef.current = true;
+        setHydratedFromDesktop(true);
+      });
     return () => {
       active = false;
     };
   }, []);
 
+  // Flush state when the native shell requests a pre-close flush (e.g. WindowEvent::CloseRequested)
+  useEffect(() => {
+    const unsub = window.droidHud?.onFlushStateRequest?.(() => {
+      void flushStateNow().finally(() => {
+        void window.droidHud?.notifyFlushComplete?.().catch(() => {});
+      });
+    });
+    return () => {
+      unsub?.();
+    };
+  }, [flushStateNow]);
+
   // Debounced persistence so rapid live scanning never stalls UI/IPC with synchronous JSON writes
   useEffect(() => {
     if (!hydratedFromDesktop) return;
-    const persistNow = () => {
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-      } catch {
-        // ignore quota errors
-      }
-      window.droidHud?.saveState?.(state);
+    const controller = persistenceRef.current;
+    if (!controller) return;
+    controller.schedule();
+    const onBeforeUnload = () => {
+      void controller.flush();
     };
-    const timer = window.setTimeout(persistNow, 300);
-    window.addEventListener('beforeunload', persistNow);
+    window.addEventListener('beforeunload', onBeforeUnload);
     return () => {
-      window.clearTimeout(timer);
-      window.removeEventListener('beforeunload', persistNow);
+      controller.cancel();
+      window.removeEventListener('beforeunload', onBeforeUnload);
     };
   }, [state, hydratedFromDesktop]);
 
@@ -881,6 +1072,7 @@ export function useTrackerStore() {
   return {
     state,
     hydratedFromDesktop,
+    flushStateNow,
     setCycleId,
     setCurrentRebirth,
     addDroid,

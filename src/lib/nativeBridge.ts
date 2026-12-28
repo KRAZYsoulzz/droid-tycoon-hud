@@ -669,6 +669,9 @@ export function installTauriBridgeIfPresent(): void {
     onUpdaterStatus: (cb) =>
       subscribeTauriEvent<Parameters<typeof cb>[0]>('updater:status', cb),
     ...createOverlayBridgeMethods(),
+    onFlushStateRequest: (cb) =>
+      subscribeTauriEvent('app:flush-state-before-close', () => cb()),
+    notifyFlushComplete: () => invoke('app_flush_complete'),
   };
 
   window.droidHud = bridge;
