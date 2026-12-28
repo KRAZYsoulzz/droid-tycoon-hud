@@ -62,6 +62,12 @@ describe('roiMatcher', () => {
     const safeUw = getModalSafeRect(3440, 1440);
     expect(safeUw.width).toBe(2560);
     expect(safeUw.x).toBe(440);
+    expect(safeUw.y).toBe(0);
+
+    // 16:10 and 4:3 displays -> vertically letterboxed to centered 16:9
+    expect(getModalSafeRect(1920, 1200)).toEqual({ x: 0, y: 60, width: 1920, height: 1080 });
+    expect(getModalSafeRect(2560, 1600)).toEqual({ x: 0, y: 80, width: 2560, height: 1440 });
+    expect(getModalSafeRect(1600, 1200)).toEqual({ x: 0, y: 150, width: 1600, height: 900 });
 
     // Same relative SELL confirm click (58%, 74%) across 1440p, 1080p, and offset secondary 1440p monitor
     const pt1440 = normalizeScreenPoint(1485, 1066, { x: 0, y: 0, width: 2560, height: 1440 });

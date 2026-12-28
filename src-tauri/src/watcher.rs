@@ -242,11 +242,11 @@ fn slice_header_band(probe_src: &[u8], full_w: usize, full_h: usize) -> Option<H
         return None;
     }
     let x0 = 0usize;
-    let y0 = ((full_h as f64) * 0.12).floor() as usize;
-    let w = (((full_w as f64) * 0.84).ceil() as usize)
+    let y0 = ((full_h as f64) * 0.06).floor() as usize;
+    let w = (((full_w as f64) * 0.94).ceil() as usize)
         .min(full_w.saturating_sub(x0))
         .max(32);
-    let h = (((full_h as f64) * 0.66).ceil() as usize)
+    let h = (((full_h as f64) * 0.86).ceil() as usize)
         .min(full_h.saturating_sub(y0))
         .max(32);
     let mut rgba = vec![0u8; w * h * 4];
@@ -264,6 +264,482 @@ fn slice_header_band(probe_src: &[u8], full_w: usize, full_h: usize) -> Option<H
         full_w,
         full_h,
     })
+}
+
+/// Per-frame affine modal transform mapping canonical 16:9 normalized coordinates `[0..1]`
+/// into the actual frame's normalized coordinates under HUD scaling or modal shifts.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ModalTransform {
+    pub offset_x: f64,
+    pub offset_y: f64,
+    pub scale_x: f64,
+    pub scale_y: f64,
+}
+
+impl Default for ModalTransform {
+    fn default() -> Self {
+        Self::identity()
+    }
+}
+
+impl ModalTransform {
+    pub const MIN_SCALE: f64 = 0.70;
+    pub const MAX_SCALE: f64 = 1.35;
+    pub const MAX_ABS_OFFSET: f64 = 0.35;
+    pub const MAX_MEDIAN_RESIDUAL: f64 = 0.08;
+
+    pub const fn identity() -> Self {
+        Self {
+            offset_x: 0.0,
+            offset_y: 0.0,
+            scale_x: 1.0,
+            scale_y: 1.0,
+        }
+    }
+
+    pub fn map_x(&self, rx: f64) -> f64 {
+        (self.offset_x + rx * self.scale_x).clamp(0.0, 1.0)
+    }
+
+    pub fn map_y(&self, ry: f64) -> f64 {
+        (self.offset_y + ry * self.scale_y).clamp(0.0, 1.0)
+    }
+
+    pub fn map_rect(&self, rx0: f64, ry0: f64, rx1: f64, ry1: f64) -> (f64, f64, f64, f64) {
+        (
+            self.map_x(rx0),
+            self.map_y(ry0),
+            self.map_x(rx1),
+            self.map_y(ry1),
+        )
+    }
+
+    pub fn is_sane(&self) -> bool {
+        self.scale_x.is_finite()
+            && self.scale_y.is_finite()
+            && self.offset_x.is_finite()
+            && self.offset_y.is_finite()
+            && self.scale_x >= Self::MIN_SCALE
+            && self.scale_x <= Self::MAX_SCALE
+            && self.scale_y >= Self::MIN_SCALE
+            && self.scale_y <= Self::MAX_SCALE
+            && self.offset_x.abs() <= Self::MAX_ABS_OFFSET
+            && self.offset_y.abs() <= Self::MAX_ABS_OFFSET
+    }
+}
+
+fn median_f64(vals: &mut [f64]) -> Option<f64> {
+    if vals.is_empty() {
+        return None;
+    }
+    vals.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let mid = vals.len() / 2;
+    if vals.len() % 2 == 1 {
+        Some(vals[mid])
+    } else {
+        Some((vals[mid - 1] + vals[mid]) * 0.5)
+    }
+}
+
+/// Fits a clamped `ModalTransform` from `(ref_x, ref_y, obs_x, obs_y)` anchor pairs.
+/// Falls back cleanly to `ModalTransform::identity()` when anchors are missing or fail sanity bounds.
+pub fn fit_modal_transform(anchors: &[(f64, f64, f64, f64)]) -> ModalTransform {
+    if anchors.is_empty() {
+        return ModalTransform::identity();
+    }
+    if anchors.len() == 1 {
+        let (rx, ry, ox, oy) = anchors[0];
+        let xf = ModalTransform {
+            offset_x: ox - rx,
+            offset_y: oy - ry,
+            scale_x: 1.0,
+            scale_y: 1.0,
+        };
+        return if xf.is_sane() {
+            xf
+        } else {
+            ModalTransform::identity()
+        };
+    }
+
+    let mut sx_vals = Vec::new();
+    let mut sy_vals = Vec::new();
+    for i in 0..anchors.len() {
+        for j in (i + 1)..anchors.len() {
+            let (rx0, ry0, ox0, oy0) = anchors[i];
+            let (rx1, ry1, ox1, oy1) = anchors[j];
+            let drx = rx1 - rx0;
+            let dry = ry1 - ry0;
+            if drx.abs() >= 0.12 {
+                let s = (ox1 - ox0) / drx;
+                if s.is_finite() {
+                    sx_vals.push(s);
+                }
+            }
+            if dry.abs() >= 0.08 {
+                let s = (oy1 - oy0) / dry;
+                if s.is_finite() {
+                    sy_vals.push(s);
+                }
+            }
+        }
+    }
+
+    let raw_sx = median_f64(&mut sx_vals);
+    let raw_sy = median_f64(&mut sy_vals);
+
+    if raw_sx.is_some_and(|s| s < 0.40 || s > 2.00) || raw_sy.is_some_and(|s| s < 0.40 || s > 2.00)
+    {
+        return ModalTransform::identity();
+    }
+
+    let (scale_x, scale_y) = match (raw_sx, raw_sy) {
+        (Some(sx), Some(sy)) => (
+            sx.clamp(ModalTransform::MIN_SCALE, ModalTransform::MAX_SCALE),
+            sy.clamp(ModalTransform::MIN_SCALE, ModalTransform::MAX_SCALE),
+        ),
+        (Some(sx), None) => {
+            let s = sx.clamp(ModalTransform::MIN_SCALE, ModalTransform::MAX_SCALE);
+            (s, s)
+        }
+        (None, Some(sy)) => {
+            let s = sy.clamp(ModalTransform::MIN_SCALE, ModalTransform::MAX_SCALE);
+            (s, s)
+        }
+        (None, None) => (1.0, 1.0),
+    };
+
+    let mut ox_vals: Vec<f64> = anchors.iter().map(|&(rx, _, ox, _)| ox - scale_x * rx).collect();
+    let mut oy_vals: Vec<f64> = anchors.iter().map(|&(_, ry, _, oy)| oy - scale_y * ry).collect();
+    let Some(offset_x) = median_f64(&mut ox_vals) else {
+        return ModalTransform::identity();
+    };
+    let Some(offset_y) = median_f64(&mut oy_vals) else {
+        return ModalTransform::identity();
+    };
+
+    let xf = ModalTransform {
+        offset_x,
+        offset_y,
+        scale_x,
+        scale_y,
+    };
+    if !xf.is_sane() {
+        return ModalTransform::identity();
+    }
+
+    let mut residuals: Vec<f64> = anchors
+        .iter()
+        .map(|&(rx, ry, ox, oy)| {
+            (ox - (xf.offset_x + xf.scale_x * rx)).abs()
+                + (oy - (xf.offset_y + xf.scale_y * ry)).abs()
+        })
+        .collect();
+    if median_f64(&mut residuals).unwrap_or(1.0) > ModalTransform::MAX_MEDIAN_RESIDUAL {
+        return ModalTransform::identity();
+    }
+
+    xf
+}
+
+fn ocr_box_center_norm(tb: &OcrTextBox, img_w: usize, img_h: usize) -> (f64, f64) {
+    let rw = img_w.max(1) as f64;
+    let rh = img_h.max(1) as f64;
+    let mut min_x = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for pt in &tb.bbox {
+        let x = pt[0] as f64;
+        let y = pt[1] as f64;
+        if x < min_x {
+            min_x = x;
+        }
+        if x > max_x {
+            max_x = x;
+        }
+        if y < min_y {
+            min_y = y;
+        }
+        if y > max_y {
+            max_y = y;
+        }
+    }
+    if !min_x.is_finite() || !min_y.is_finite() {
+        return (0.0, 0.0);
+    }
+    (
+        ((min_x + max_x) * 0.5 / rw).clamp(0.0, 1.0),
+        ((min_y + max_y) * 0.5 / rh).clamp(0.0, 1.0),
+    )
+}
+
+fn parse_slash_pair(text: &str) -> Option<(u32, u32)> {
+    let bytes = text.as_bytes();
+    for (idx, &b) in bytes.iter().enumerate() {
+        if b != b'/' {
+            continue;
+        }
+        let mut l = idx;
+        while l > 0 && bytes[l - 1].is_ascii_whitespace() {
+            l -= 1;
+        }
+        let l_end = l;
+        while l > 0 && bytes[l - 1].is_ascii_digit() {
+            l -= 1;
+        }
+        let mut r = idx + 1;
+        while r < bytes.len() && bytes[r].is_ascii_whitespace() {
+            r += 1;
+        }
+        let r_start = r;
+        while r < bytes.len() && bytes[r].is_ascii_digit() {
+            r += 1;
+        }
+        if l < l_end && r_start < r {
+            if let (Ok(a), Ok(b)) = (
+                text[l..l_end].parse::<u32>(),
+                text[r_start..r].parse::<u32>(),
+            ) {
+                return Some((a, b));
+            }
+        }
+    }
+    None
+}
+
+fn has_ascii_word(upper: &str, needle: &str) -> bool {
+    upper
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|tok| tok == needle)
+}
+
+/// Estimates a per-frame `ModalTransform` for the Droidex modal from title, sidebar, and page-counter OCR anchors.
+pub fn estimate_droidex_transform(
+    texts: &[OcrTextBox],
+    img_w: usize,
+    img_h: usize,
+) -> ModalTransform {
+    const SIDEBAR_TABS: [(&str, f64); 9] = [
+        ("DEFAULT", 0.246),
+        ("GOLD", 0.300),
+        ("DIAMOND", 0.355),
+        ("RAINBOW", 0.409),
+        ("BESKAR", 0.464),
+        ("GALACTIC", 0.519),
+        ("STELLAR", 0.573),
+        ("KYBER", 0.628),
+        ("SCOURGE", 0.682),
+    ];
+
+    let mut anchors: Vec<(f64, f64, f64, f64)> = Vec::new();
+    let mut saw_title = false;
+    let mut saw_variant_hdr = false;
+    let mut saw_page = false;
+
+    for tb in texts {
+        let u = tb.text.trim().to_uppercase();
+        if u.is_empty() {
+            continue;
+        }
+        let (cx, cy) = ocr_box_center_norm(tb, img_w, img_h);
+
+        if !saw_title && cy < 0.35 && cx < 0.50 && (u.contains("DROIDEX") || u.contains("DR0IDEX"))
+        {
+            anchors.push((0.173, 0.089, cx, cy));
+            saw_title = true;
+            continue;
+        }
+        if !saw_variant_hdr && cy < 0.40 && cx < 0.30 && has_ascii_word(&u, "VARIANT") {
+            anchors.push((0.0875, 0.200, cx, cy));
+            saw_variant_hdr = true;
+            continue;
+        }
+        if !saw_page && cy > 0.50 && cx < 0.65 {
+            if let Some((p, tp)) = parse_slash_pair(&u) {
+                if tp == 6 && (1..=6).contains(&p) {
+                    anchors.push((0.348, 0.819, cx, cy));
+                    saw_page = true;
+                    continue;
+                }
+            }
+        }
+        if cx < 0.28 && cy > 0.14 && cy < 0.88 && !u.contains('/') && !has_ascii_word(&u, "PRIME") {
+            for &(label, ref_y) in &SIDEBAR_TABS {
+                if has_ascii_word(&u, label) {
+                    anchors.push((0.081, ref_y, cx, cy));
+                    break;
+                }
+            }
+        }
+    }
+
+    fit_modal_transform(&anchors)
+}
+
+/// Estimates a per-frame `ModalTransform` for the Scourgedex modal from title, sidebar, and page-counter OCR anchors.
+pub fn estimate_scourgedex_transform(
+    texts: &[OcrTextBox],
+    img_w: usize,
+    img_h: usize,
+) -> ModalTransform {
+    let mut anchors: Vec<(f64, f64, f64, f64)> = Vec::new();
+    let mut saw_title = false;
+    let mut saw_submitted = false;
+    let mut saw_add_sidebar = false;
+    let mut saw_submit_btn = false;
+    let mut saw_page = false;
+
+    for tb in texts {
+        let u = tb.text.trim().to_uppercase();
+        if u.is_empty() {
+            continue;
+        }
+        let (cx, cy) = ocr_box_center_norm(tb, img_w, img_h);
+
+        if !saw_title
+            && cy < 0.38
+            && (u.contains("SCOURGEDEX") || u.contains("SCOURCEDEX") || u.contains("SCOURGEBEX"))
+        {
+            anchors.push((0.500, 0.186, cx, cy));
+            saw_title = true;
+            continue;
+        }
+        if !saw_submitted && cx < 0.30 && cy < 0.35 {
+            if let Some((sub, tot)) = parse_slash_pair(&u) {
+                if (50..=300).contains(&tot) && sub <= tot {
+                    anchors.push((0.0906, 0.1306, cx, cy));
+                    saw_submitted = true;
+                    continue;
+                }
+            }
+        }
+        if !saw_add_sidebar
+            && cx < 0.30
+            && cy > 0.25
+            && cy < 0.75
+            && u.contains("ADD TO SCOURGE")
+        {
+            anchors.push((0.0875, 0.490, cx, cy));
+            saw_add_sidebar = true;
+            continue;
+        }
+        if !saw_submit_btn && cx < 0.30 && cy > 0.30 && cy < 0.80 && has_ascii_word(&u, "SUBMIT") {
+            anchors.push((0.0891, 0.550, cx, cy));
+            saw_submit_btn = true;
+            continue;
+        }
+        if !saw_page && cy > 0.55 && cx > 0.25 && cx < 0.75 {
+            if let Some((p, tp)) = parse_slash_pair(&u) {
+                if (2..=9).contains(&tp) && (1..=tp).contains(&p) {
+                    anchors.push((0.500, 0.808, cx, cy));
+                    saw_page = true;
+                    continue;
+                }
+            }
+        }
+    }
+
+    fit_modal_transform(&anchors)
+}
+
+/// Estimates a per-frame `ModalTransform` for the Select-Droid modal from title and close-button OCR anchors.
+pub fn estimate_select_droid_transform(
+    texts: &[OcrTextBox],
+    img_w: usize,
+    img_h: usize,
+) -> ModalTransform {
+    let mut anchors: Vec<(f64, f64, f64, f64)> = Vec::new();
+    let mut saw_title = false;
+    let mut saw_close = false;
+    let mut saw_page = false;
+
+    for tb in texts {
+        let u = tb.text.trim().to_uppercase();
+        if u.is_empty() {
+            continue;
+        }
+        let (cx, cy) = ocr_box_center_norm(tb, img_w, img_h);
+
+        if !saw_title
+            && cy < 0.35
+            && (u.contains("SELECT DROID") || u.contains("SELECTDROID"))
+        {
+            anchors.push((0.500, 0.0875, cx, cy));
+            saw_title = true;
+            continue;
+        }
+        if !saw_close && cx > 0.65 && cy > 0.65 && has_ascii_word(&u, "CLOSE") {
+            anchors.push((0.934, 0.975, cx, cy));
+            saw_close = true;
+            continue;
+        }
+        if !saw_page && cy > 0.60 && cx > 0.30 && cx < 0.70 {
+            if let Some((p, tp)) = parse_slash_pair(&u) {
+                if (1..=9).contains(&tp) && (1..=tp).contains(&p) {
+                    anchors.push((0.500, 0.810, cx, cy));
+                    saw_page = true;
+                    continue;
+                }
+            }
+        }
+    }
+
+    fit_modal_transform(&anchors)
+}
+
+/// Detects the active Droidex variant label strictly inside the calibrated modal header region
+/// (right of the left sidebar and above the 5x4 grid), ignoring sidebar tabs and Page 6 "SCOURGE PRIME".
+pub fn detect_droidex_header_variant(
+    texts: &[OcrTextBox],
+    img_w: usize,
+    img_h: usize,
+    xf: &ModalTransform,
+) -> Option<&'static str> {
+    let (hx0, hy0, hx1, hy1) = xf.map_rect(0.145, 0.120, 0.520, 0.255);
+    const VARIANTS: [(&str, &str); 9] = [
+        ("SCOURGE", "SCOURGE"),
+        ("KYBER", "KYBER"),
+        ("STELLAR", "STELLAR"),
+        ("GALACTIC", "GALACTIC"),
+        ("BESKAR", "BESKAR"),
+        ("RAINBOW", "RAINBOW"),
+        ("DIAMOND", "DIAMOND"),
+        ("GOLD", "GOLD"),
+        ("DEFAULT", "BASE"),
+    ];
+    for tb in texts {
+        let (cx, cy) = ocr_box_center_norm(tb, img_w, img_h);
+        if cx < hx0 || cx > hx1 || cy < hy0 || cy > hy1 {
+            continue;
+        }
+        let u = tb.text.trim().to_uppercase();
+        if u.is_empty() {
+            continue;
+        }
+        let has_prime = has_ascii_word(&u, "PRIME");
+        for &(needle, canonical) in &VARIANTS {
+            if needle == "SCOURGE" && has_prime {
+                continue;
+            }
+            if has_ascii_word(&u, needle) {
+                return Some(canonical);
+            }
+        }
+    }
+    None
+}
+
+/// Resolves the active Droidex tab and mode flags strictly from the active sidebar indicator
+/// and calibrated header region (never from unanchored full-frame substring checks).
+pub fn resolve_droidex_tab_flags(
+    visual_tab: Option<String>,
+    header_variant: Option<&'static str>,
+) -> (Option<String>, bool, bool) {
+    let effective_tab = visual_tab.or_else(|| header_variant.map(|s| s.to_string()));
+    let is_scourge_tab = effective_tab.as_deref() == Some("SCOURGE");
+    let should_scan_kyber = effective_tab.as_deref() == Some("KYBER");
+    (effective_tab, is_scourge_tab, should_scan_kyber)
 }
 
 fn slice_norm_from_header(
@@ -315,6 +791,24 @@ fn blit_rgba_into(
 /// - Samples each cell's portrait right above its label (bright purple art = submitted, flat dark-grey = missing).
 /// - Packs all 21 label crops into 2 single-column vertical strips so PaddleOCR never merges adjacent columns.
 pub fn scan_scourgedex_grid(hdr: &HeaderSlice) -> Vec<ScourgedexCellScan> {
+    scan_scourgedex_grid_with_transform(hdr, &ModalTransform::identity())
+}
+
+pub fn scan_scourgedex_grid_with_transform(
+    hdr: &HeaderSlice,
+    xf: &ModalTransform,
+) -> Vec<ScourgedexCellScan> {
+    scan_scourgedex_grid_with_ocr(hdr, xf, detect_rgba)
+}
+
+fn scan_scourgedex_grid_with_ocr<F>(
+    hdr: &HeaderSlice,
+    xf: &ModalTransform,
+    ocr_fn: F,
+) -> Vec<ScourgedexCellScan>
+where
+    F: Fn(&[u8], usize, usize) -> OcrDetectResult,
+{
     const COL_CENTERS: [f64; 7] = [0.244, 0.330, 0.415, 0.500, 0.585, 0.671, 0.756];
     const ROW_PORT_TOP: [f64; 3] = [0.312, 0.445, 0.585];
     const ROW_PORT_BOT: [f64; 3] = [0.398, 0.542, 0.688];
@@ -332,9 +826,9 @@ pub fn scan_scourgedex_grid(hdr: &HeaderSlice) -> Vec<ScourgedexCellScan> {
         // Sample portrait purple chroma right above the droid label
         let mut purple_px = 0u32;
         let mut total_px = 0u32;
-        if let Some((port, pw, ph)) =
-            slice_norm_from_header(hdr, cx - 0.036, ROW_PORT_TOP[r], cx + 0.036, ROW_PORT_BOT[r])
-        {
+        let (px0, py0, px1, py1) =
+            xf.map_rect(cx - 0.036, ROW_PORT_TOP[r], cx + 0.036, ROW_PORT_BOT[r]);
+        if let Some((port, pw, ph)) = slice_norm_from_header(hdr, px0, py0, px1, py1) {
             let mut y = 0usize;
             while y < ph {
                 let mut x = 0usize;
@@ -357,9 +851,9 @@ pub fn scan_scourgedex_grid(hdr: &HeaderSlice) -> Vec<ScourgedexCellScan> {
         // Submitted droids also print crisp pure-white labels while missing droids print dim-grey labels
         let mut white_px = 0u32;
         let mut lbl_total = 0u32;
-        if let Some((lbl, _lw, _lh)) =
-            slice_norm_from_header(hdr, cx - 0.043, ROW_LBL_TOP[r], cx + 0.043, ROW_LBL_BOT[r])
-        {
+        let (lx0, ly0, lx1, ly1) =
+            xf.map_rect(cx - 0.043, ROW_LBL_TOP[r], cx + 0.043, ROW_LBL_BOT[r]);
+        if let Some((lbl, _lw, _lh)) = slice_norm_from_header(hdr, lx0, ly0, lx1, ly1) {
             for px in lbl.chunks_exact(4) {
                 lbl_total += 1;
                 if px[0] > 180 && px[1] > 180 && px[2] > 180 {
@@ -391,9 +885,9 @@ pub fn scan_scourgedex_grid(hdr: &HeaderSlice) -> Vec<ScourgedexCellScan> {
             let r = i / 7;
             let c = i % 7;
             let cx = COL_CENTERS[c];
-            if let Some((lbl, lw, lh)) =
-                slice_norm_from_header(hdr, cx - 0.043, ROW_LBL_TOP[r], cx + 0.043, ROW_LBL_BOT[r])
-            {
+            let (lx0, ly0, lx1, ly1) =
+                xf.map_rect(cx - 0.043, ROW_LBL_TOP[r], cx + 0.043, ROW_LBL_BOT[r]);
+            if let Some((lbl, lw, lh)) = slice_norm_from_header(hdr, lx0, ly0, lx1, ly1) {
                 let resized = resize_rgba_bilinear(&lbl, lw, lh, CELL_W, CELL_H);
                 let slot = i - start;
                 blit_rgba_into(
@@ -407,7 +901,7 @@ pub fn scan_scourgedex_grid(hdr: &HeaderSlice) -> Vec<ScourgedexCellScan> {
                 );
             }
         }
-        let ocr_res = detect_rgba(&sheet, sheet_w, sheet_h);
+        let ocr_res = ocr_fn(&sheet, sheet_w, sheet_h);
         if ocr_res.ok {
             let y_scale = (sheet_h as f32) / (ocr_res.resized_image_height.max(1) as f32);
             let mut buckets: Vec<Vec<(f32, String)>> = vec![Vec::new(); count];
@@ -460,6 +954,14 @@ pub fn scan_scourgedex_grid(hdr: &HeaderSlice) -> Vec<ScourgedexCellScan> {
 /// rarity-colored fusion icons!) are dimmed to luma_max <= 80 / 0.00% bright pixels, while every
 /// owned 3D portrait (including dark Scourge Prime) reaches luma_max >= 225 / >= 1.85% bright px.
 pub fn scan_droidex_grid(hdr: &HeaderSlice, is_scourge: bool) -> Vec<DroidexCellScan> {
+    scan_droidex_grid_with_transform(hdr, is_scourge, &ModalTransform::identity())
+}
+
+pub fn scan_droidex_grid_with_transform(
+    hdr: &HeaderSlice,
+    is_scourge: bool,
+    xf: &ModalTransform,
+) -> Vec<DroidexCellScan> {
     const COL_X0: [f64; 5] = [0.1793, 0.2439, 0.3085, 0.3731, 0.4377];
     const COL_W: f64 = 0.0552;
     const ROW_Y0: [f64; 4] = [0.2271, 0.3605, 0.4940, 0.6274];
@@ -478,13 +980,13 @@ pub fn scan_droidex_grid(hdr: &HeaderSlice, is_scourge: bool) -> Vec<DroidexCell
         let mut bright_px = 0u32;
         let mut purple_px = 0u32;
         let mut total_px = 0u32;
-        if let Some((port, pw, ph)) = slice_norm_from_header(
-            hdr,
+        let (px0, py0, px1, py1) = xf.map_rect(
             x0 + COL_W * 0.22,
             y0 + ROW_H * 0.25,
             x0 + COL_W * 0.78,
             y0 + ROW_H * 0.75,
-        ) {
+        );
+        if let Some((port, pw, ph)) = slice_norm_from_header(hdr, px0, py0, px1, py1) {
             let mut y = 0usize;
             while y < ph {
                 let mut x = 0usize;
@@ -520,13 +1022,13 @@ pub fn scan_droidex_grid(hdr: &HeaderSlice, is_scourge: bool) -> Vec<DroidexCell
         // Detect bright white 4-point Flawless sparkle in top-left interior corner
         let mut flawless = false;
         if owned {
-            if let Some((sp, sw, sh)) = slice_norm_from_header(
-                hdr,
+            let (sx0, sy0, sx1, sy1) = xf.map_rect(
                 x0 + COL_W * 0.04,
                 y0 + ROW_H * 0.04,
                 x0 + COL_W * 0.24,
                 y0 + ROW_H * 0.22,
-            ) {
+            );
+            if let Some((sp, sw, sh)) = slice_norm_from_header(hdr, sx0, sy0, sx1, sy1) {
                 let mut white_px = 0u32;
                 let mut sp_total = 0u32;
                 for y in 0..sh {
@@ -546,13 +1048,13 @@ pub fn scan_droidex_grid(hdr: &HeaderSlice, is_scourge: bool) -> Vec<DroidexCell
         // Detect orange highlight border (selected tile) so right-panel "FUSION DROID / ???"
         // acts as a second safety net against hovered rarity-colored locked fusions.
         let mut selected = false;
-        if let Some((top_b, bw, bh)) = slice_norm_from_header(
-            hdr,
+        let (bx0, by0, bx1, by1) = xf.map_rect(
             x0 + COL_W * 0.10,
-            (y0 - 0.004).max(0.12),
+            (y0 - 0.004).max(0.0),
             x0 + COL_W * 0.90,
             y0 + 0.005,
-        ) {
+        );
+        if let Some((top_b, bw, bh)) = slice_norm_from_header(hdr, bx0, by0, bx1, by1) {
             let mut orange_px = 0u32;
             let mut b_total = 0u32;
             for y in 0..bh {
@@ -584,6 +1086,13 @@ pub fn scan_droidex_grid(hdr: &HeaderSlice, is_scourge: bool) -> Vec<DroidexCell
 
 /// Detects the active left-sidebar variant tab on the Droidex screen via its orange bottom bar.
 pub fn scan_droidex_active_tab(hdr: &HeaderSlice) -> Option<String> {
+    scan_droidex_active_tab_with_transform(hdr, &ModalTransform::identity())
+}
+
+pub fn scan_droidex_active_tab_with_transform(
+    hdr: &HeaderSlice,
+    xf: &ModalTransform,
+) -> Option<String> {
     const TABS: [(&str, f64); 9] = [
         ("BASE", 0.270),
         ("GOLD", 0.324),
@@ -597,9 +1106,8 @@ pub fn scan_droidex_active_tab(hdr: &HeaderSlice) -> Option<String> {
     ];
     let mut best: Option<(&str, f32)> = None;
     for &(variant, y_bar) in &TABS {
-        if let Some((strip, sw, sh)) =
-            slice_norm_from_header(hdr, 0.030, y_bar - 0.008, 0.132, y_bar + 0.008)
-        {
+        let (tx0, ty0, tx1, ty1) = xf.map_rect(0.030, y_bar - 0.008, 0.132, y_bar + 0.008);
+        if let Some((strip, sw, sh)) = slice_norm_from_header(hdr, tx0, ty0, tx1, ty1) {
             let mut orange = 0u32;
             let mut total = 0u32;
             for y in 0..sh {
@@ -633,7 +1141,15 @@ pub fn scan_droidex_active_tab(hdr: &HeaderSlice) -> Option<String> {
 /// Immune to badge-width shifts (`1/101` vs `67/101` vs `100/101`) and supports all 6 colors:
 /// White=UNACTIVATED, Green, Blue, Purple, Yellow, Red.
 pub fn scan_droidex_kyber_filter(hdr: &HeaderSlice) -> Option<String> {
-    let (strip, sw, sh) = slice_norm_from_header(hdr, 0.28, 0.155, 0.54, 0.175)?;
+    scan_droidex_kyber_filter_with_transform(hdr, &ModalTransform::identity())
+}
+
+pub fn scan_droidex_kyber_filter_with_transform(
+    hdr: &HeaderSlice,
+    xf: &ModalTransform,
+) -> Option<String> {
+    let (sx0, sy0, sx1, sy1) = xf.map_rect(0.28, 0.155, 0.54, 0.175);
+    let (strip, sw, sh) = slice_norm_from_header(hdr, sx0, sy0, sx1, sy1)?;
     let mut sum_x = 0u64;
     let mut count = 0u64;
     for y in 0..sh {
@@ -648,8 +1164,15 @@ pub fn scan_droidex_kyber_filter(hdr: &HeaderSlice) -> Option<String> {
     if count < 20 {
         return None;
     }
-    let tx = 0.28 + ((sum_x as f64) / (count as f64)) / (sw.max(1) as f64) * (0.54 - 0.28);
-    let (dot, dw, dh) = slice_norm_from_header(hdr, tx - 0.005, 0.182, tx + 0.005, 0.198)?;
+    let tx = sx0 + ((sum_x as f64) / (count as f64)) / (sw.max(1) as f64) * (sx1 - sx0);
+    let dx = 0.005 * xf.scale_x;
+    let (dot, dw, dh) = slice_norm_from_header(
+        hdr,
+        (tx - dx).clamp(0.0, 1.0),
+        xf.map_y(0.182),
+        (tx + dx).clamp(0.0, 1.0),
+        xf.map_y(0.198),
+    )?;
     let mut sr = 0u64;
     let mut sg = 0u64;
     let mut sb = 0u64;
@@ -690,6 +1213,24 @@ pub fn scan_droidex_kyber_filter(hdr: &HeaderSlice) -> Option<String> {
 /// Scans all 10 slots of the 5x2 SELECT DROID modal grid (used by Syndicate & Scourgedex turn-ins)
 /// via a single vertical strip OCR pass and returns each card's OCR lines + clickable screen rect.
 pub fn scan_select_droid_grid(hdr: &HeaderSlice) -> Vec<SelectDroidSlotScan> {
+    scan_select_droid_grid_with_transform(hdr, &ModalTransform::identity())
+}
+
+pub fn scan_select_droid_grid_with_transform(
+    hdr: &HeaderSlice,
+    xf: &ModalTransform,
+) -> Vec<SelectDroidSlotScan> {
+    scan_select_droid_grid_with_ocr(hdr, xf, detect_rgba)
+}
+
+fn scan_select_droid_grid_with_ocr<F>(
+    hdr: &HeaderSlice,
+    xf: &ModalTransform,
+    ocr_fn: F,
+) -> Vec<SelectDroidSlotScan>
+where
+    F: Fn(&[u8], usize, usize) -> OcrDetectResult,
+{
     const COLS: [f64; 5] = [0.242, 0.371, 0.500, 0.629, 0.758];
     const ROW_LBL: [(f64, f64); 2] = [(0.435, 0.515), (0.680, 0.760)];
     const ROW_CLICK: [(f64, f64); 2] = [(0.255, 0.520), (0.500, 0.765)];
@@ -709,9 +1250,9 @@ pub fn scan_select_droid_grid(hdr: &HeaderSlice) -> Vec<SelectDroidSlotScan> {
         let r = i / 5;
         let c = i % 5;
         let cx = COLS[c];
-        if let Some((lbl, lw, lh)) =
-            slice_norm_from_header(hdr, cx - 0.062, ROW_LBL[r].0, cx + 0.062, ROW_LBL[r].1)
-        {
+        let (lx0, ly0, lx1, ly1) =
+            xf.map_rect(cx - 0.062, ROW_LBL[r].0, cx + 0.062, ROW_LBL[r].1);
+        if let Some((lbl, lw, lh)) = slice_norm_from_header(hdr, lx0, ly0, lx1, ly1) {
             let resized = resize_rgba_bilinear(&lbl, lw, lh, CELL_W, CELL_H);
             blit_rgba_into(
                 &mut sheet,
@@ -725,7 +1266,7 @@ pub fn scan_select_droid_grid(hdr: &HeaderSlice) -> Vec<SelectDroidSlotScan> {
         }
     }
 
-    let ocr_res = detect_rgba(&sheet, sheet_w, sheet_h);
+    let ocr_res = ocr_fn(&sheet, sheet_w, sheet_h);
     if !ocr_res.ok {
         return Vec::new();
     }
@@ -755,14 +1296,16 @@ pub fn scan_select_droid_grid(hdr: &HeaderSlice) -> Vec<SelectDroidSlotScan> {
         parts.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
         let r = i / 5;
         let c = i % 5;
-        let cx = COLS[c] as f32;
+        let cx = COLS[c];
+        let (rx0, ry0, rx1, ry1) =
+            xf.map_rect(cx - 0.062, ROW_CLICK[r].0, cx + 0.062, ROW_CLICK[r].1);
         out.push(SelectDroidSlotScan {
             index: i,
             lines: parts.into_iter().map(|(_, s)| s).collect(),
-            x0: (cx - 0.062).max(0.0),
-            y0: ROW_CLICK[r].0 as f32,
-            x1: (cx + 0.062).min(1.0),
-            y1: ROW_CLICK[r].1 as f32,
+            x0: rx0 as f32,
+            y0: ry0 as f32,
+            x1: rx1 as f32,
+            y1: ry1 as f32,
         });
     }
     out
@@ -1030,16 +1573,33 @@ fn extract_center_boxes(
         || upper_joined.contains("DROID SOLD");
 
     let scourgedex_cells = if looks_like_scourgedex {
-        header.map(scan_scourgedex_grid)
+        let xf = estimate_scourgedex_transform(
+            &res.texts,
+            res.resized_image_width,
+            res.resized_image_height,
+        );
+        header.map(|h| scan_scourgedex_grid_with_transform(h, &xf))
     } else {
         None
     };
     let (droidex_cells, droidex_active_tab, droidex_kyber_filter) = if looks_like_droidex {
-        let tab = header.and_then(scan_droidex_active_tab);
-        let is_scourge_tab = tab.as_deref() == Some("SCOURGE") || upper_joined.contains("SCOURGE");
-        let cells = header.map(|h| scan_droidex_grid(h, is_scourge_tab));
-        let kfilter = if tab.as_deref() == Some("KYBER") || upper_joined.contains("KYBER") {
-            header.and_then(scan_droidex_kyber_filter)
+        let xf = estimate_droidex_transform(
+            &res.texts,
+            res.resized_image_width,
+            res.resized_image_height,
+        );
+        let visual_tab = header.and_then(|h| scan_droidex_active_tab_with_transform(h, &xf));
+        let header_variant = detect_droidex_header_variant(
+            &res.texts,
+            res.resized_image_width,
+            res.resized_image_height,
+            &xf,
+        );
+        let (tab, is_scourge_tab, should_scan_kyber) =
+            resolve_droidex_tab_flags(visual_tab, header_variant);
+        let cells = header.map(|h| scan_droidex_grid_with_transform(h, is_scourge_tab, &xf));
+        let kfilter = if should_scan_kyber {
+            header.and_then(|h| scan_droidex_kyber_filter_with_transform(h, &xf))
         } else {
             None
         };
@@ -1048,7 +1608,12 @@ fn extract_center_boxes(
         (None, None, None)
     };
     let select_droid_slots = if looks_like_select_droid {
-        header.map(scan_select_droid_grid)
+        let xf = estimate_select_droid_transform(
+            &res.texts,
+            res.resized_image_width,
+            res.resized_image_height,
+        );
+        header.map(|h| scan_select_droid_grid_with_transform(h, &xf))
     } else {
         None
     };
@@ -2462,5 +3027,494 @@ mod tests {
                 || compact.contains("SLOT");
             assert!(!has_lets_go && is_pre_rebirth_modal, "sample not blocked: {s}");
         }
+    }
+
+    fn make_ocr_box(cx: f64, cy: f64, w: f64, h: f64, img_w: usize, img_h: usize, text: &str) -> OcrTextBox {
+        let x0 = ((cx - w * 0.5) * img_w as f64) as f32;
+        let x1 = ((cx + w * 0.5) * img_w as f64) as f32;
+        let y0 = ((cy - h * 0.5) * img_h as f64) as f32;
+        let y1 = ((cy + h * 0.5) * img_h as f64) as f32;
+        OcrTextBox {
+            text: text.to_string(),
+            mean: 0.99,
+            bbox: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]],
+        }
+    }
+
+    fn fill_norm_rect(
+        buf: &mut [u8],
+        w: usize,
+        h: usize,
+        nx0: f64,
+        ny0: f64,
+        nx1: f64,
+        ny1: f64,
+        rgba: [u8; 4],
+    ) {
+        let px0 = ((nx0 * w as f64).floor().max(0.0) as usize).min(w);
+        let py0 = ((ny0 * h as f64).floor().max(0.0) as usize).min(h);
+        let px1 = ((nx1 * w as f64).ceil().max(0.0) as usize).min(w);
+        let py1 = ((ny1 * h as f64).ceil().max(0.0) as usize).min(h);
+        for y in py0..py1 {
+            for x in px0..px1 {
+                let o = (y * w + x) * 4;
+                buf[o..o + 4].copy_from_slice(&rgba);
+            }
+        }
+    }
+
+    #[test]
+    fn slice_header_band_covers_bottom_rows_and_page_counters_up_to_0_90() {
+        let w = 1920usize;
+        let h = 1080usize;
+        let mut frame = vec![0u8; w * h * 4];
+        // Paint distinctive markers at (x=0.90, y=0.90) and (x=0.35, y=0.89)
+        fill_norm_rect(&mut frame, w, h, 0.89, 0.89, 0.91, 0.91, [12, 234, 56, 255]);
+        fill_norm_rect(&mut frame, w, h, 0.34, 0.88, 0.36, 0.90, [200, 100, 50, 255]);
+
+        let hdr = slice_header_band(&frame, w, h).expect("header slice");
+        let y_end = (hdr.y0 + hdr.h) as f64 / h as f64;
+        let x_end = (hdr.x0 + hdr.w) as f64 / w as f64;
+        assert!(y_end >= 0.90, "expected header y_end >= 0.90, got {y_end}");
+        assert!(x_end >= 0.90, "expected header x_end >= 0.90, got {x_end}");
+        assert!(
+            (hdr.y0 as f64 / h as f64) <= 0.08,
+            "expected header y0 <= 0.08 for scaled-up headers"
+        );
+
+        let (br, bw, bh) = slice_norm_from_header(&hdr, 0.895, 0.895, 0.905, 0.905)
+            .expect("must slice (0.90, 0.90) cleanly");
+        assert!(bw > 4 && bh > 4);
+        assert_eq!(&br[0..4], &[12, 234, 56, 255]);
+
+        let (pg, pw, ph) = slice_norm_from_header(&hdr, 0.345, 0.885, 0.355, 0.895)
+            .expect("must slice page counter near y=0.90");
+        assert!(pw > 4 && ph > 4);
+        assert_eq!(&pg[0..4], &[200, 100, 50, 255]);
+    }
+
+    #[test]
+    fn modal_transform_clamps_scales_and_falls_back_to_identity_on_missing_or_noisy_anchors() {
+        assert_eq!(fit_modal_transform(&[]), ModalTransform::identity());
+
+        // Wildly inverted/corrupt anchors -> safe identity fallback
+        let corrupt = [
+            (0.10, 0.20, 0.80, 0.80),
+            (0.50, 0.80, 0.10, 0.10),
+        ];
+        assert_eq!(fit_modal_transform(&corrupt), ModalTransform::identity());
+
+        // Huge offset beyond sanity bounds -> safe identity fallback
+        let huge_shift = [(0.10, 0.20, 0.65, 0.80)];
+        assert_eq!(fit_modal_transform(&huge_shift), ModalTransform::identity());
+
+        // Extreme scale (1.42) gets clamped to MAX_SCALE (1.35) when residuals remain sane
+        let near_max = [
+            (0.20, 0.20, 0.20 * 1.40, 0.20 * 1.40),
+            (0.50, 0.50, 0.50 * 1.40, 0.50 * 1.40),
+        ];
+        let xf = fit_modal_transform(&near_max);
+        assert!(
+            xf.scale_x <= ModalTransform::MAX_SCALE && xf.scale_y <= ModalTransform::MAX_SCALE,
+            "scale must be clamped <= 1.35, got {:?}",
+            xf
+        );
+    }
+
+    #[test]
+    fn synthetic_shifted_and_scaled_droidex_grid_and_tab_align_from_ocr_anchors() {
+        const COL_X0: [f64; 5] = [0.1793, 0.2439, 0.3085, 0.3731, 0.4377];
+        const COL_W: f64 = 0.0552;
+        const ROW_Y0: [f64; 4] = [0.2271, 0.3605, 0.4940, 0.6274];
+        const ROW_H: f64 = 0.1122;
+
+        // Test both 85% shifted-down and 115% scaled-up HUD layouts
+        let transforms = [
+            ModalTransform {
+                offset_x: 0.06,
+                offset_y: 0.07,
+                scale_x: 0.85,
+                scale_y: 0.85,
+            },
+            ModalTransform {
+                offset_x: -0.02,
+                offset_y: 0.03,
+                scale_x: 1.15,
+                scale_y: 1.15,
+            },
+        ];
+
+        for target_xf in transforms {
+            let w = 1280usize;
+            let h = 720usize;
+            let mut frame = vec![20u8; w * h * 4];
+            for px in frame.chunks_exact_mut(4) {
+                px[3] = 255;
+            }
+
+            let expected_owned: [bool; 20] = [
+                true, false, true, true, false,
+                false, true, false, true, true,
+                true, true, false, false, true,
+                false, true, true, false, true,
+            ];
+            let flawless_idx = 2usize;
+            let selected_idx = 6usize;
+
+            for i in 0..20usize {
+                let r = i / 5;
+                let c = i % 5;
+                let x0 = COL_X0[c];
+                let y0 = ROW_Y0[r];
+                if expected_owned[i] {
+                    let (px0, py0, px1, py1) = target_xf.map_rect(
+                        x0 + COL_W * 0.25,
+                        y0 + ROW_H * 0.28,
+                        x0 + COL_W * 0.75,
+                        y0 + ROW_H * 0.72,
+                    );
+                    fill_norm_rect(&mut frame, w, h, px0, py0, px1, py1, [230, 230, 230, 255]);
+                }
+                if i == flawless_idx {
+                    let (sx0, sy0, sx1, sy1) = target_xf.map_rect(
+                        x0 + COL_W * 0.08,
+                        y0 + ROW_H * 0.08,
+                        x0 + COL_W * 0.16,
+                        y0 + ROW_H * 0.16,
+                    );
+                    fill_norm_rect(&mut frame, w, h, sx0, sy0, sx1, sy1, [255, 255, 255, 255]);
+                }
+                if i == selected_idx {
+                    let (bx0, by0, bx1, by1) = target_xf.map_rect(
+                        x0 + COL_W * 0.10,
+                        y0 - 0.003,
+                        x0 + COL_W * 0.90,
+                        y0 + 0.004,
+                    );
+                    fill_norm_rect(&mut frame, w, h, bx0, by0, bx1, by1, [245, 130, 20, 255]);
+                }
+            }
+
+            // Paint active GOLD sidebar indicator bar (y_bar = 0.324)
+            let (tx0, ty0, tx1, ty1) = target_xf.map_rect(0.032, 0.324 - 0.005, 0.130, 0.324 + 0.005);
+            fill_norm_rect(&mut frame, w, h, tx0, ty0, tx1, ty1, [240, 120, 20, 255]);
+
+            let img_w = 640usize;
+            let img_h = 360usize;
+            let anchors = vec![
+                make_ocr_box(target_xf.map_x(0.173), target_xf.map_y(0.089), 0.16, 0.05, img_w, img_h, "DROIDEX"),
+                make_ocr_box(target_xf.map_x(0.0875), target_xf.map_y(0.200), 0.10, 0.04, img_w, img_h, "VARIANT"),
+                make_ocr_box(target_xf.map_x(0.081), target_xf.map_y(0.246), 0.09, 0.03, img_w, img_h, "DEFAULT"),
+                make_ocr_box(target_xf.map_x(0.081), target_xf.map_y(0.300), 0.09, 0.03, img_w, img_h, "GOLD"),
+                make_ocr_box(target_xf.map_x(0.081), target_xf.map_y(0.628), 0.09, 0.03, img_w, img_h, "KYBER"),
+                make_ocr_box(target_xf.map_x(0.348), target_xf.map_y(0.819), 0.05, 0.04, img_w, img_h, "2/6"),
+            ];
+
+            let est = estimate_droidex_transform(&anchors, img_w, img_h);
+            assert!((est.scale_x - target_xf.scale_x).abs() < 0.02, "scale_x mismatch: {est:?}");
+            assert!((est.scale_y - target_xf.scale_y).abs() < 0.02, "scale_y mismatch: {est:?}");
+            assert!((est.offset_x - target_xf.offset_x).abs() < 0.02, "offset_x mismatch: {est:?}");
+            assert!((est.offset_y - target_xf.offset_y).abs() < 0.02, "offset_y mismatch: {est:?}");
+
+            let hdr = slice_header_band(&frame, w, h).expect("header slice");
+            let cells = scan_droidex_grid_with_transform(&hdr, false, &est);
+            assert_eq!(cells.len(), 20);
+            for (i, &exp) in expected_owned.iter().enumerate() {
+                assert_eq!(cells[i].owned, exp, "slot {i} owned mismatch for {target_xf:?}");
+                assert_eq!(
+                    cells[i].flawless,
+                    i == flawless_idx,
+                    "slot {i} flawless mismatch for {target_xf:?}"
+                );
+                assert_eq!(
+                    cells[i].selected,
+                    i == selected_idx,
+                    "slot {i} selected mismatch for {target_xf:?}"
+                );
+            }
+            assert_eq!(
+                scan_droidex_active_tab_with_transform(&hdr, &est).as_deref(),
+                Some("GOLD")
+            );
+        }
+    }
+
+    #[test]
+    fn synthetic_shifted_and_scaled_scourgedex_grid_aligns_all_21_cells_from_ocr_anchors() {
+        const COL_CENTERS: [f64; 7] = [0.244, 0.330, 0.415, 0.500, 0.585, 0.671, 0.756];
+        const ROW_PORT_TOP: [f64; 3] = [0.312, 0.445, 0.585];
+        const ROW_PORT_BOT: [f64; 3] = [0.398, 0.542, 0.688];
+        const ROW_LBL_TOP: [f64; 3] = [0.398, 0.538, 0.678];
+        const ROW_LBL_BOT: [f64; 3] = [0.448, 0.592, 0.742];
+
+        // Scale up 1.12x + shift down so row 2 labels land around y = 0.87 (past legacy 0.78 clip!)
+        let target_xf = ModalTransform {
+            offset_x: -0.03,
+            offset_y: 0.04,
+            scale_x: 1.12,
+            scale_y: 1.12,
+        };
+        let w = 1280usize;
+        let h = 720usize;
+        let mut frame = vec![15u8; w * h * 4];
+        for px in frame.chunks_exact_mut(4) {
+            px[3] = 255;
+        }
+
+        let expected_sub: [bool; 21] = [
+            true, false, true, false, true, true, false,
+            false, true, true, false, false, true, true,
+            true, false, false, true, false, true, true,
+        ];
+
+        for i in 0..21usize {
+            let r = i / 7;
+            let c = i % 7;
+            let cx = COL_CENTERS[c];
+            if expected_sub[i] {
+                let (px0, py0, px1, py1) = target_xf.map_rect(
+                    cx - 0.028,
+                    ROW_PORT_TOP[r] + 0.01,
+                    cx + 0.028,
+                    ROW_PORT_BOT[r] - 0.01,
+                );
+                fill_norm_rect(&mut frame, w, h, px0, py0, px1, py1, [160, 40, 210, 255]);
+            }
+            // Encode cell index (i + 1) * 10 into green channel of the label box
+            let (lx0, ly0, lx1, ly1) = target_xf.map_rect(
+                cx - 0.030,
+                ROW_LBL_TOP[r] + 0.008,
+                cx + 0.030,
+                ROW_LBL_BOT[r] - 0.008,
+            );
+            let marker_g = ((i + 1) * 10) as u8;
+            fill_norm_rect(&mut frame, w, h, lx0, ly0, lx1, ly1, [40, marker_g, 40, 255]);
+        }
+
+        let img_w = 640usize;
+        let img_h = 360usize;
+        let anchors = vec![
+            make_ocr_box(target_xf.map_x(0.0906), target_xf.map_y(0.1306), 0.10, 0.05, img_w, img_h, "36/101"),
+            make_ocr_box(target_xf.map_x(0.500), target_xf.map_y(0.186), 0.30, 0.06, img_w, img_h, "SCOURGEDEX"),
+            make_ocr_box(target_xf.map_x(0.0875), target_xf.map_y(0.490), 0.12, 0.04, img_w, img_h, "ADD TO SCOURGEDEX"),
+            make_ocr_box(target_xf.map_x(0.500), target_xf.map_y(0.808), 0.05, 0.04, img_w, img_h, "1/5"),
+        ];
+        let est = estimate_scourgedex_transform(&anchors, img_w, img_h);
+        assert!((est.scale_x - target_xf.scale_x).abs() < 0.02);
+        assert!((est.scale_y - target_xf.scale_y).abs() < 0.02);
+
+        let hdr = slice_header_band(&frame, w, h).expect("header slice");
+        let mock_ocr = |sheet: &[u8], sw: usize, sh: usize| -> OcrDetectResult {
+            const CELL_W: usize = 190;
+            const CELL_H: usize = 54;
+            const PAD_X: usize = 16;
+            const PAD_Y: usize = 18;
+            let count = (sh - PAD_Y) / (CELL_H + PAD_Y);
+            let mut texts = Vec::new();
+            for slot in 0..count {
+                let cx = PAD_X + CELL_W / 2;
+                let cy = PAD_Y + slot * (CELL_H + PAD_Y) + CELL_H / 2;
+                let g = sheet[(cy * sw + cx) * 4 + 1];
+                let decoded_idx = ((g as f32) / 10.0).round() as usize;
+                if decoded_idx >= 1 && decoded_idx <= 21 {
+                    let y0 = (cy - 6) as f32;
+                    let y1 = (cy + 6) as f32;
+                    texts.push(OcrTextBox {
+                        text: format!("CELL_{}", decoded_idx - 1),
+                        mean: 0.99,
+                        bbox: [[20.0, y0], [120.0, y0], [120.0, y1], [20.0, y1]],
+                    });
+                }
+            }
+            OcrDetectResult {
+                ok: true,
+                elapsed_ms: 0,
+                texts,
+                resized_image_width: sw,
+                resized_image_height: sh,
+                engine: "mock".into(),
+                error: None,
+            }
+        };
+
+        let cells = scan_scourgedex_grid_with_ocr(&hdr, &est, mock_ocr);
+        assert_eq!(cells.len(), 21, "expected all 21 shifted/scaled Scourgedex cells");
+        for i in 0..21usize {
+            assert_eq!(cells[i].index, i);
+            assert_eq!(cells[i].label, format!("CELL_{i}"));
+            assert_eq!(cells[i].submitted, expected_sub[i], "cell {i} submitted mismatch");
+        }
+    }
+
+    #[test]
+    fn synthetic_shifted_and_scaled_select_droid_grid_aligns_all_10_slots_from_ocr_anchors() {
+        const COLS: [f64; 5] = [0.242, 0.371, 0.500, 0.629, 0.758];
+        const ROW_LBL: [(f64, f64); 2] = [(0.435, 0.515), (0.680, 0.760)];
+        const ROW_CLICK: [(f64, f64); 2] = [(0.255, 0.520), (0.500, 0.765)];
+
+        let target_xf = ModalTransform {
+            offset_x: 0.05,
+            offset_y: 0.06,
+            scale_x: 0.86,
+            scale_y: 0.86,
+        };
+        let w = 1280usize;
+        let h = 720usize;
+        let mut frame = vec![10u8; w * h * 4];
+        for px in frame.chunks_exact_mut(4) {
+            px[3] = 255;
+        }
+
+        for i in 0..10usize {
+            let r = i / 5;
+            let c = i % 5;
+            let cx = COLS[c];
+            let (lx0, ly0, lx1, ly1) = target_xf.map_rect(
+                cx - 0.045,
+                ROW_LBL[r].0 + 0.01,
+                cx + 0.045,
+                ROW_LBL[r].1 - 0.01,
+            );
+            let marker_b = ((i + 1) * 20) as u8;
+            fill_norm_rect(&mut frame, w, h, lx0, ly0, lx1, ly1, [30, 30, marker_b, 255]);
+        }
+
+        let img_w = 640usize;
+        let img_h = 360usize;
+        let anchors = vec![
+            make_ocr_box(target_xf.map_x(0.500), target_xf.map_y(0.0875), 0.30, 0.07, img_w, img_h, "SELECT DROID"),
+            make_ocr_box(target_xf.map_x(0.934), target_xf.map_y(0.975), 0.08, 0.04, img_w, img_h, "CLOSE"),
+        ];
+        let est = estimate_select_droid_transform(&anchors, img_w, img_h);
+        assert!((est.scale_x - target_xf.scale_x).abs() < 0.02);
+        assert!((est.scale_y - target_xf.scale_y).abs() < 0.02);
+
+        let hdr = slice_header_band(&frame, w, h).expect("header slice");
+        let mock_ocr = |sheet: &[u8], sw: usize, sh: usize| -> OcrDetectResult {
+            const CELL_W: usize = 220;
+            const CELL_H: usize = 74;
+            const PAD_X: usize = 16;
+            const PAD_Y: usize = 18;
+            let mut texts = Vec::new();
+            for slot in 0..10usize {
+                let cx = PAD_X + CELL_W / 2;
+                let cy = PAD_Y + slot * (CELL_H + PAD_Y) + CELL_H / 2;
+                let b = sheet[(cy * sw + cx) * 4 + 2];
+                let decoded = ((b as f32) / 20.0).round() as usize;
+                if decoded >= 1 && decoded <= 10 {
+                    let y0 = (cy - 8) as f32;
+                    let y1 = (cy + 8) as f32;
+                    texts.push(OcrTextBox {
+                        text: format!("SLOT_{}", decoded - 1),
+                        mean: 0.99,
+                        bbox: [[20.0, y0], [160.0, y0], [160.0, y1], [20.0, y1]],
+                    });
+                }
+            }
+            OcrDetectResult {
+                ok: true,
+                elapsed_ms: 0,
+                texts,
+                resized_image_width: sw,
+                resized_image_height: sh,
+                engine: "mock".into(),
+                error: None,
+            }
+        };
+
+        let slots = scan_select_droid_grid_with_ocr(&hdr, &est, mock_ocr);
+        assert_eq!(slots.len(), 10);
+        for i in 0..10usize {
+            let r = i / 5;
+            let c = i % 5;
+            assert_eq!(slots[i].index, i);
+            assert_eq!(slots[i].lines, vec![format!("SLOT_{i}")]);
+            let (ex0, ey0, ex1, ey1) =
+                target_xf.map_rect(COLS[c] - 0.062, ROW_CLICK[r].0, COLS[c] + 0.062, ROW_CLICK[r].1);
+            assert!((slots[i].x0 as f64 - ex0).abs() < 0.015);
+            assert!((slots[i].y0 as f64 - ey0).abs() < 0.015);
+            assert!((slots[i].x1 as f64 - ex1).abs() < 0.015);
+            assert!((slots[i].y1 as f64 - ey1).abs() < 0.015);
+        }
+    }
+
+    #[test]
+    fn page_6_default_tab_with_scourge_prime_and_sidebar_kyber_never_triggers_scourge_or_kyber() {
+        let img_w = 640usize;
+        let img_h = 360usize;
+        let texts = vec![
+            make_ocr_box(0.173, 0.089, 0.16, 0.05, img_w, img_h, "DROIDEX"),
+            make_ocr_box(0.0875, 0.200, 0.10, 0.04, img_w, img_h, "VARIANT"),
+            make_ocr_box(0.260, 0.195, 0.16, 0.04, img_w, img_h, "DEFAULT 82/115"),
+            // Left sidebar labels containing KYBER and SCOURGE
+            make_ocr_box(0.081, 0.246, 0.09, 0.03, img_w, img_h, "DEFAULT"),
+            make_ocr_box(0.081, 0.628, 0.09, 0.03, img_w, img_h, "KYBER"),
+            make_ocr_box(0.081, 0.682, 0.09, 0.03, img_w, img_h, "SCOURGE"),
+            // Page 6 grid / right detail panel showing SCOURGE PRIME
+            make_ocr_box(0.460, 0.560, 0.12, 0.04, img_w, img_h, "SCOURGE PRIME"),
+            make_ocr_box(0.720, 0.220, 0.18, 0.05, img_w, img_h, "SCOURGE PRIME"),
+            make_ocr_box(0.348, 0.819, 0.05, 0.04, img_w, img_h, "6/6"),
+        ];
+
+        let xf = estimate_droidex_transform(&texts, img_w, img_h);
+        let header_var = detect_droidex_header_variant(&texts, img_w, img_h, &xf);
+        assert_eq!(header_var, Some("BASE"));
+
+        // Case 1: visual active tab detected as BASE
+        let (tab1, is_scourge1, scan_kyber1) =
+            resolve_droidex_tab_flags(Some("BASE".to_string()), header_var);
+        assert_eq!(tab1.as_deref(), Some("BASE"));
+        assert!(!is_scourge1, "Default Page 6 must never set is_scourge_tab");
+        assert!(!scan_kyber1, "Default Page 6 must never trigger kyber filter scan");
+
+        // Case 2: visual active tab missed -> falls back to header region (still BASE, never SCOURGE/KYBER)
+        let (tab2, is_scourge2, scan_kyber2) = resolve_droidex_tab_flags(None, header_var);
+        assert_eq!(tab2.as_deref(), Some("BASE"));
+        assert!(!is_scourge2);
+        assert!(!scan_kyber2);
+
+        // Case 3: header OCR missed "DEFAULT" (only "82/115"), visual tab missed -> still must NOT trigger SCOURGE/KYBER
+        let texts_no_variant = texts
+            .iter()
+            .map(|tb| {
+                if tb.text == "DEFAULT 82/115" {
+                    let mut cloned = tb.clone();
+                    cloned.text = "82/115".to_string();
+                    cloned
+                } else {
+                    tb.clone()
+                }
+            })
+            .collect::<Vec<_>>();
+        let header_var3 = detect_droidex_header_variant(&texts_no_variant, img_w, img_h, &xf);
+        assert_eq!(header_var3, None);
+        let (_tab3, is_scourge3, scan_kyber3) = resolve_droidex_tab_flags(None, header_var3);
+        assert!(!is_scourge3);
+        assert!(!scan_kyber3);
+
+        // Case 4: genuine SCOURGE or KYBER header DOES set the corresponding mode
+        let scourge_hdr_texts = vec![
+            make_ocr_box(0.173, 0.089, 0.16, 0.05, img_w, img_h, "DROIDEX"),
+            make_ocr_box(0.260, 0.195, 0.16, 0.04, img_w, img_h, "SCOURGE 55/101"),
+            make_ocr_box(0.348, 0.819, 0.05, 0.04, img_w, img_h, "1/6"),
+        ];
+        let xf_sc = estimate_droidex_transform(&scourge_hdr_texts, img_w, img_h);
+        let hv_sc = detect_droidex_header_variant(&scourge_hdr_texts, img_w, img_h, &xf_sc);
+        assert_eq!(hv_sc, Some("SCOURGE"));
+        let (_, is_scourge4, scan_kyber4) = resolve_droidex_tab_flags(None, hv_sc);
+        assert!(is_scourge4);
+        assert!(!scan_kyber4);
+
+        let kyber_hdr_texts = vec![
+            make_ocr_box(0.173, 0.089, 0.16, 0.05, img_w, img_h, "DROIDEX"),
+            make_ocr_box(0.260, 0.195, 0.16, 0.04, img_w, img_h, "KYBER 40/101"),
+            make_ocr_box(0.348, 0.819, 0.05, 0.04, img_w, img_h, "1/6"),
+        ];
+        let xf_ky = estimate_droidex_transform(&kyber_hdr_texts, img_w, img_h);
+        let hv_ky = detect_droidex_header_variant(&kyber_hdr_texts, img_w, img_h, &xf_ky);
+        assert_eq!(hv_ky, Some("KYBER"));
+        let (_, is_scourge5, scan_kyber5) = resolve_droidex_tab_flags(None, hv_ky);
+        assert!(!is_scourge5);
+        assert!(scan_kyber5);
     }
 }

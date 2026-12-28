@@ -144,17 +144,34 @@ pub struct SafeRect {
     pub h: i32,
 }
 
-/// Computes the centered 16:9 safe modal viewport inside any viewport (handles 16:9, 16:10, 21:9, 32:9).
+/// Computes the centered 16:9 safe modal viewport inside any viewport
+/// (handles 16:9, 16:10, 4:3, 21:9, 32:9 via vertical letterboxing or horizontal pillarboxing).
 pub fn get_modal_safe_rect(w: i32, h: i32) -> SafeRect {
-    let aspect = (w as f64) / (h.max(1) as f64);
-    if aspect > 1.85 {
-        let safe_w = ((h as f64) * (16.0 / 9.0)).round() as i32;
-        let x0 = ((w - safe_w) / 2).max(0);
+    const TARGET_ASPECT: f64 = 16.0 / 9.0;
+    const ASPECT_EPS: f64 = 0.02;
+    let w = w.max(1);
+    let h = h.max(1);
+    let aspect = (w as f64) / (h as f64);
+    if aspect > TARGET_ASPECT + ASPECT_EPS {
+        let safe_w = ((h as f64) * TARGET_ASPECT).round() as i32;
+        let clamped_w = w.min(safe_w).max(1);
+        let x0 = ((w - clamped_w) / 2).max(0);
         return SafeRect {
             x: x0,
             y: 0,
-            w: w.min(safe_w),
+            w: clamped_w,
             h,
+        };
+    }
+    if aspect < TARGET_ASPECT - ASPECT_EPS {
+        let safe_h = ((w as f64) / TARGET_ASPECT).round() as i32;
+        let clamped_h = h.min(safe_h).max(1);
+        let y0 = ((h - clamped_h) / 2).max(0);
+        return SafeRect {
+            x: 0,
+            y: y0,
+            w,
+            h: clamped_h,
         };
     }
     SafeRect { x: 0, y: 0, w, h }
@@ -1012,5 +1029,58 @@ mod tests {
         assert!(is_ignored_occluder_class("SmoothShell"));
         assert!(is_ignored_occluder_class("Shell_TrayWnd"));
         assert!(!is_ignored_occluder_class("Chrome_WidgetWin_1"));
+    }
+
+    #[test]
+    fn get_modal_safe_rect_centers_16_9_across_16_10_4_3_16_9_and_ultrawide() {
+        // 16:10 displays -> vertically letterboxed
+        assert_eq!(
+            get_modal_safe_rect(1920, 1200),
+            SafeRect {
+                x: 0,
+                y: 60,
+                w: 1920,
+                h: 1080,
+            }
+        );
+        assert_eq!(
+            get_modal_safe_rect(2560, 1600),
+            SafeRect {
+                x: 0,
+                y: 80,
+                w: 2560,
+                h: 1440,
+            }
+        );
+        // 4:3 display -> vertically letterboxed
+        assert_eq!(
+            get_modal_safe_rect(1600, 1200),
+            SafeRect {
+                x: 0,
+                y: 150,
+                w: 1600,
+                h: 900,
+            }
+        );
+        // 16:9 standard -> unchanged full frame
+        assert_eq!(
+            get_modal_safe_rect(1920, 1080),
+            SafeRect {
+                x: 0,
+                y: 0,
+                w: 1920,
+                h: 1080,
+            }
+        );
+        // 21:9 ultrawide -> horizontally pillarboxed
+        assert_eq!(
+            get_modal_safe_rect(3440, 1440),
+            SafeRect {
+                x: 440,
+                y: 0,
+                w: 2560,
+                h: 1440,
+            }
+        );
     }
 }

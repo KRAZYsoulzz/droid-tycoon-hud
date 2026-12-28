@@ -902,4 +902,106 @@ describe('Text-First PaddleOCR ONNX Parser & PS5 Controller Triggers', () => {
       expect(kyberBuilt.parsed.modal.kyberFilter).toBe('GREEN');
     }
   });
+
+  it('extracts DROIDEX variant, collected count, and page numbers when modal headers shift outside legacy cy: 0.14..0.25 bounds', () => {
+    const mkNormBox = (cx: number, cy: number, w: number, h: number, text: string) =>
+      box(
+        Math.round((cx - w / 2) * 640),
+        Math.round((cy - h / 2) * 360),
+        Math.round((cx + w / 2) * 640),
+        Math.round((cy + h / 2) * 360),
+        text
+      );
+
+    // Case 1: 74% HUD scale centered so header lands at cy = 0.2565 (outside legacy 0.14..0.25)
+    // and page counter lands at cy = 0.716 (outside legacy 0.72..0.90)
+    const downXf = (rx: number, ry: number): [number, number] => [
+      0.13 + rx * 0.74,
+      0.11 + ry * 0.74,
+    ];
+    const [dx1, dy1] = downXf(0.173, 0.089);
+    const [vx1, vy1] = downXf(0.0875, 0.200);
+    const [hx1, hy1] = downXf(0.265, 0.198);
+    const [px1, py1] = downXf(0.348, 0.819);
+    expect(hy1).toBeGreaterThan(0.25); // strictly outside legacy cy <= 0.25
+    expect(py1).toBeLessThan(0.72); // strictly outside legacy cy >= 0.72
+
+    const shiftedDown = parseTextFirstFrame(
+      [
+        mkNormBox(dx1, dy1, 0.14, 0.05, 'DROIDEX'),
+        mkNormBox(vx1, vy1, 0.09, 0.04, 'VARIANT'),
+        mkNormBox(hx1, hy1, 0.16, 0.04, 'GOLD 64/101'),
+        mkNormBox(px1, py1, 0.05, 0.04, '3/6'),
+      ],
+      640,
+      360
+    );
+    expect(shiftedDown.screenKind).toBe('droidex_modal');
+    expect(shiftedDown.parsed.modal).toMatchObject({
+      kind: 'droidex_modal',
+      variant: 'GOLD',
+      collectedCount: 64,
+      totalCount: 101,
+      page: 3,
+      totalPages: 6,
+    });
+
+    // Case 2: 120% HUD scale shifted upward so header lands at cy = 0.115 (above legacy 0.14)
+    // and page counter lands at cy = 0.925 (below legacy 0.90), with Page 6 SCOURGE PRIME & sidebar KYBER
+    const upXf = (rx: number, ry: number): [number, number] => [
+      -0.02 + rx * 1.18,
+      -0.04 + ry * 1.18,
+    ];
+    const [dx2, dy2] = upXf(0.173, 0.089);
+    const [vx2, vy2] = upXf(0.0875, 0.200);
+    const [hx2, hy2] = upXf(0.265, 0.198);
+    const [sx2, sy2] = upXf(0.081, 0.628);
+    const [px2, py2] = upXf(0.348, 0.819);
+    const [prx2, pry2] = upXf(0.72, 0.22);
+    expect(hy2).toBeLessThan(0.20);
+    expect(py2).toBeGreaterThan(0.90);
+
+    // Explicitly shift header above cy = 0.14 (e.g. shifted upward by -0.09)
+    const upShift = parseTextFirstFrame(
+      [
+        mkNormBox(0.173, 0.025, 0.16, 0.04, 'DROIDEX'),
+        mkNormBox(0.0875, 0.115, 0.10, 0.04, 'VARIANT'),
+        mkNormBox(0.265, 0.115, 0.18, 0.04, 'DEFAULT 91/115'),
+        mkNormBox(sx2, sy2, 0.09, 0.04, 'KYBER'),
+        mkNormBox(prx2, pry2, 0.16, 0.04, 'SCOURGE PRIME'),
+        mkNormBox(0.348, 0.745, 0.05, 0.04, '6/6'),
+      ],
+      640,
+      360
+    );
+    expect(upShift.screenKind).toBe('droidex_modal');
+    expect(upShift.parsed.modal).toMatchObject({
+      kind: 'droidex_modal',
+      variant: 'BASE',
+      collectedCount: 91,
+      totalCount: 115,
+      page: 6,
+      totalPages: 6,
+    });
+
+    // And verify the 120% scaled page counter at cy > 0.90 is also extracted cleanly
+    const scaledUp = parseTextFirstFrame(
+      [
+        mkNormBox(dx2, Math.max(0.02, dy2), 0.16, 0.04, 'DROIDEX'),
+        mkNormBox(vx2, vy2, 0.10, 0.04, 'VARIANT'),
+        mkNormBox(hx2, hy2, 0.18, 0.04, 'BESKAR 50/101'),
+        mkNormBox(px2, py2, 0.05, 0.04, '5/6'),
+      ],
+      640,
+      360
+    );
+    expect(scaledUp.parsed.modal).toMatchObject({
+      kind: 'droidex_modal',
+      variant: 'BESKAR',
+      collectedCount: 50,
+      totalCount: 101,
+      page: 5,
+      totalPages: 6,
+    });
+  });
 });

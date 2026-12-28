@@ -210,6 +210,173 @@ function findMatchedControls(lines: SpatialLine[]): { keys: string[]; controlLin
   return { keys: Array.from(keys), controlLines };
 }
 
+interface ModalTransform {
+  offsetX: number;
+  offsetY: number;
+  scaleX: number;
+  scaleY: number;
+}
+
+const IDENTITY_MODAL_TRANSFORM: ModalTransform = {
+  offsetX: 0,
+  offsetY: 0,
+  scaleX: 1,
+  scaleY: 1,
+};
+
+function medianNum(vals: number[]): number | null {
+  if (vals.length === 0) return null;
+  const sorted = [...vals].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) * 0.5;
+}
+
+function fitModalTransform(anchors: Array<[number, number, number, number]>): ModalTransform {
+  const MIN_SCALE = 0.7;
+  const MAX_SCALE = 1.35;
+  const MAX_ABS_OFFSET = 0.35;
+  const MAX_MEDIAN_RESIDUAL = 0.08;
+
+  if (anchors.length === 0) return IDENTITY_MODAL_TRANSFORM;
+  if (anchors.length === 1) {
+    const [rx, ry, ox, oy] = anchors[0];
+    const offsetX = ox - rx;
+    const offsetY = oy - ry;
+    if (
+      Number.isFinite(offsetX) &&
+      Number.isFinite(offsetY) &&
+      Math.abs(offsetX) <= MAX_ABS_OFFSET &&
+      Math.abs(offsetY) <= MAX_ABS_OFFSET
+    ) {
+      return { offsetX, offsetY, scaleX: 1, scaleY: 1 };
+    }
+    return IDENTITY_MODAL_TRANSFORM;
+  }
+
+  const sxVals: number[] = [];
+  const syVals: number[] = [];
+  for (let i = 0; i < anchors.length; i++) {
+    for (let j = i + 1; j < anchors.length; j++) {
+      const [rx0, ry0, ox0, oy0] = anchors[i];
+      const [rx1, ry1, ox1, oy1] = anchors[j];
+      const drx = rx1 - rx0;
+      const dry = ry1 - ry0;
+      if (Math.abs(drx) >= 0.12) {
+        const s = (ox1 - ox0) / drx;
+        if (Number.isFinite(s)) sxVals.push(s);
+      }
+      if (Math.abs(dry) >= 0.08) {
+        const s = (oy1 - oy0) / dry;
+        if (Number.isFinite(s)) syVals.push(s);
+      }
+    }
+  }
+
+  const rawSx = medianNum(sxVals);
+  const rawSy = medianNum(syVals);
+  if (
+    (rawSx !== null && (rawSx < 0.4 || rawSx > 2.0)) ||
+    (rawSy !== null && (rawSy < 0.4 || rawSy > 2.0))
+  ) {
+    return IDENTITY_MODAL_TRANSFORM;
+  }
+
+  const clampScale = (s: number) => Math.max(MIN_SCALE, Math.min(MAX_SCALE, s));
+  let scaleX = 1;
+  let scaleY = 1;
+  if (rawSx !== null && rawSy !== null) {
+    scaleX = clampScale(rawSx);
+    scaleY = clampScale(rawSy);
+  } else if (rawSx !== null) {
+    scaleX = clampScale(rawSx);
+    scaleY = scaleX;
+  } else if (rawSy !== null) {
+    scaleY = clampScale(rawSy);
+    scaleX = scaleY;
+  }
+
+  const offsetX = medianNum(anchors.map(([rx, , ox]) => ox - scaleX * rx));
+  const offsetY = medianNum(anchors.map(([, ry, , oy]) => oy - scaleY * ry));
+  if (
+    offsetX === null ||
+    offsetY === null ||
+    !Number.isFinite(offsetX) ||
+    !Number.isFinite(offsetY) ||
+    Math.abs(offsetX) > MAX_ABS_OFFSET ||
+    Math.abs(offsetY) > MAX_ABS_OFFSET
+  ) {
+    return IDENTITY_MODAL_TRANSFORM;
+  }
+
+  const residuals = anchors.map(
+    ([rx, ry, ox, oy]) =>
+      Math.abs(ox - (offsetX + scaleX * rx)) + Math.abs(oy - (offsetY + scaleY * ry))
+  );
+  const medRes = medianNum(residuals);
+  if (medRes === null || medRes > MAX_MEDIAN_RESIDUAL) {
+    return IDENTITY_MODAL_TRANSFORM;
+  }
+
+  return { offsetX, offsetY, scaleX, scaleY };
+}
+
+function estimateDroidexModalTransform(lines: SpatialLine[]): ModalTransform {
+  const sidebarTabs: Array<[RegExp, number]> = [
+    [/\bDEFAULT\b/, 0.246],
+    [/\bGOLD\b/, 0.300],
+    [/\bDIAMOND\b/, 0.355],
+    [/\bRAINBOW\b/, 0.409],
+    [/\bBESKAR\b/, 0.464],
+    [/\bGALACTIC\b/, 0.519],
+    [/\bSTELLAR\b/, 0.573],
+    [/\bKYBER\b/, 0.628],
+    [/\bSCOURGE\b/, 0.682],
+  ];
+
+  const anchors: Array<[number, number, number, number]> = [];
+  let sawTitle = false;
+  let sawVariantHdr = false;
+  let sawPage = false;
+
+  for (const line of lines) {
+    const up = line.cleanText.toUpperCase();
+    if (!sawTitle && line.cy < 0.38 && line.cx < 0.55 && /DR[O0][I1]DEX/.test(up)) {
+      anchors.push([0.173, 0.089, line.cx, line.cy]);
+      sawTitle = true;
+      continue;
+    }
+    if (!sawVariantHdr && line.cy < 0.42 && line.cx < 0.35 && /\bVAR[I1]ANT\b/.test(up)) {
+      anchors.push([0.0875, 0.200, line.cx, line.cy]);
+      sawVariantHdr = true;
+      continue;
+    }
+    if (!sawPage && line.cy > 0.48 && line.cx < 0.68) {
+      const mPg = up.match(/\b([1-6])\s*\/\s*(6)\b/);
+      if (mPg) {
+        anchors.push([0.348, 0.819, line.cx, line.cy]);
+        sawPage = true;
+        continue;
+      }
+    }
+    if (
+      line.cx < 0.30 &&
+      line.cy > 0.12 &&
+      line.cy < 0.90 &&
+      !up.includes('/') &&
+      !/\bPRIME\b/.test(up)
+    ) {
+      for (const [re, refY] of sidebarTabs) {
+        if (re.test(up)) {
+          anchors.push([0.081, refY, line.cx, line.cy]);
+          break;
+        }
+      }
+    }
+  }
+
+  return fitModalTransform(anchors);
+}
+
 /**
  * Converts full-frame or center-crop OCR text boxes (from PaddleOCR ONNX or WinRT word boxes)
  * into a structured OcrScanOutput + ParsedFrameResult WITHOUT relying on any RGB color gatekeeper!
@@ -465,13 +632,29 @@ export function parseTextFirstFrame(
       [/\bDEFAULT\b/, 'BASE'],
     ];
 
+    const xf = estimateDroidexModalTransform(lines);
+    const mapX = (rx: number) => Math.max(0, Math.min(1, xf.offsetX + rx * xf.scaleX));
+    const mapY = (ry: number) => Math.max(0, Math.min(1, xf.offsetY + ry * xf.scaleY));
+    const hdrX0 = mapX(0.14);
+    const hdrX1 = mapX(0.52);
+    const hdrY0 = mapY(0.13);
+    const hdrY1 = mapY(0.26);
+    const pageX0 = mapX(0.14);
+    const pageX1 = mapX(0.60);
+    const pageY0 = mapY(0.68);
+    const pageY1 = mapY(0.94);
+
     for (const line of lines) {
       const up = line.cleanText.toUpperCase();
-      if (line.cy >= 0.14 && line.cy <= 0.25 && line.cx >= 0.15 && line.cx <= 0.45) {
-        for (const [re, v] of variantMap) {
-          if (re.test(up)) {
-            variant = v;
-            break;
+      if (line.cy >= hdrY0 && line.cy <= hdrY1 && line.cx >= hdrX0 && line.cx <= hdrX1) {
+        if (!variant) {
+          const hasPrime = /\bPRIME\b/.test(up);
+          for (const [re, v] of variantMap) {
+            if (v === 'SCOURGE' && hasPrime) continue;
+            if (re.test(up)) {
+              variant = v;
+              break;
+            }
           }
         }
         const mCnt = up.match(/\b(\d{1,3})\s*\/\s*(\d{2,3})\b/);
@@ -484,11 +667,30 @@ export function parseTextFirstFrame(
           }
         }
       }
-      if (line.cy >= 0.72 && line.cy <= 0.90 && page === null) {
+      if (
+        page === null &&
+        line.cy >= pageY0 &&
+        line.cy <= pageY1 &&
+        line.cx >= pageX0 &&
+        line.cx <= pageX1
+      ) {
         const mPg = up.match(/\b([1-6])\s*\/\s*(6)\b/);
         if (mPg) {
           page = Number(mPg[1]);
           totalPages = Number(mPg[2]);
+        }
+      }
+    }
+
+    if (page === null) {
+      for (const line of lines) {
+        if (line.cy > hdrY1 && line.cx <= Math.min(1, hdrX1 + 0.12)) {
+          const mPg = line.cleanText.toUpperCase().match(/\b([1-6])\s*\/\s*(6)\b/);
+          if (mPg) {
+            page = Number(mPg[1]);
+            totalPages = Number(mPg[2]);
+            break;
+          }
         }
       }
     }

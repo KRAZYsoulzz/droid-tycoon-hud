@@ -48,13 +48,22 @@ export interface CalibratedTemplate {
  * and ultrawide (3440x1440, 2560x1080) monitors.
  */
 export function getModalSafeRect(width: number, height: number): RectPx {
-  const aspect = width / Math.max(1, height);
-  if (aspect > 1.85) {
-    const safeW = Math.round(height * (16 / 9));
-    const x = Math.max(0, Math.floor((width - safeW) / 2));
-    return { x, y: 0, width: Math.min(width, safeW), height };
+  const TARGET_ASPECT = 16 / 9;
+  const ASPECT_EPS = 0.02;
+  const safeInputW = Math.max(1, width);
+  const safeInputH = Math.max(1, height);
+  const aspect = safeInputW / safeInputH;
+  if (aspect > TARGET_ASPECT + ASPECT_EPS) {
+    const safeW = Math.min(safeInputW, Math.max(1, Math.round(safeInputH * TARGET_ASPECT)));
+    const x = Math.max(0, Math.floor((safeInputW - safeW) / 2));
+    return { x, y: 0, width: safeW, height: safeInputH };
   }
-  return { x: 0, y: 0, width, height };
+  if (aspect < TARGET_ASPECT - ASPECT_EPS) {
+    const safeH = Math.min(safeInputH, Math.max(1, Math.round(safeInputW / TARGET_ASPECT)));
+    const y = Math.max(0, Math.floor((safeInputH - safeH) / 2));
+    return { x: 0, y, width: safeInputW, height: safeH };
+  }
+  return { x: 0, y: 0, width: safeInputW, height: safeInputH };
 }
 
 /**
