@@ -22,10 +22,8 @@ import {
 import type { LastScanInfo } from '../App';
 import {
   GAME_DATA,
-  KYBER_COLOR_STYLES,
   RARITY_STYLES,
   VARIANT_ORDER,
-  VARIANT_RANK,
   VARIANT_STYLES,
   formatChipCost,
   getNextVariant,
@@ -54,6 +52,8 @@ import type { StreamMetricsEvent, UpdateStatusEvent } from '../types/global';
 import { ActionAlertBanner } from './ActionAlertBanner';
 import { BrandMark, RarityBadge, VariantBadge, VerdictBadge } from './Badges';
 import { LiveCardToast } from './LiveCardToast';
+import { UpcomingNeedRow } from './UpcomingNeedRow';
+import { UpgradeDiffLine } from './UpgradeDiffLine';
 import { WindowResizeHandles } from './WindowResizeHandles';
 
 interface CompactHudProps {
@@ -978,164 +978,14 @@ export const CompactHud: React.FC<CompactHudProps> = ({
           upcomingNeeds
             .filter((n) => n.status !== 'READY')
             .slice(0, 35)
-            .map((need) => {
-              const meta = GAME_DATA.droids[need.droidId];
-              const isUpgradeNeed = need.status === 'NEEDS_UPGRADE' && Boolean(need.bestOwnedVariant);
-              const primaryDroidId =
-                isUpgradeNeed && need.bestOwnedDroidId ? need.bestOwnedDroidId : need.droidId;
-              const isPrimaryFusion = Boolean(
-                isUpgradeNeed && need.bestOwnedDroidId && need.bestOwnedDroidId !== need.droidId
-              );
-              const secondaryOptions =
-                isUpgradeNeed && need.upgradeOptions ? need.upgradeOptions.slice(1) : [];
-              return (
-                <div
-                  key={need.droidId}
-                  className="py-1.5 transition-colors hover:bg-white/[0.03] rounded-lg px-1"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5 leading-tight">
-                        <span className="font-display truncate text-[12px] font-bold text-white">
-                          {need.droidId}
-                        </span>
-                        {meta && <RarityBadge rarity={meta.rarity} />}
-                        <span className="font-mono-tabular text-[10.5px] font-semibold text-sky-300">
-                          RB {need.firstNeededRb}
-                        </span>
-                      </div>
-                      {isUpgradeNeed && need.bestOwnedVariant ? (
-                        <div className="mt-0.5 flex flex-wrap items-center gap-x-1 text-[10.5px] leading-tight">
-                          {isPrimaryFusion && (
-                            <span className="rounded bg-fuchsia-500/20 px-1 py-0 text-[9.5px] font-semibold text-fuchsia-300">
-                              Via {need.bestOwnedDroidId}
-                            </span>
-                          )}
-                          <span
-                            className={`font-semibold ${getVariantTextClass(
-                              need.bestOwnedVariant,
-                              need.bestOwnedKyberColor
-                            )}`}
-                          >
-                            {getVariantLabel(need.bestOwnedVariant, need.bestOwnedKyberColor)}
-                          </span>
-                          <span className="text-slate-500" aria-hidden="true">→</span>
-                          <span
-                            className={`font-semibold ${getVariantTextClass(
-                              need.nextRequiredVariant,
-                              need.nextRequiredColour
-                            )}`}
-                          >
-                            {getVariantLabel(need.nextRequiredVariant, need.nextRequiredColour)}
-                          </span>
-                          {typeof need.upgradeChipsNeeded === 'number' && (
-                            <>
-                              <span className="text-white/25" aria-hidden="true">·</span>
-                              <span
-                                className="font-mono-tabular font-semibold text-sky-300"
-                                title={`${need.upgradeChipsNeeded.toLocaleString()} upgrade chips needed`}
-                              >
-                                {formatChipCost(need.upgradeChipsNeeded)}
-                              </span>
-                            </>
-                          )}
-                        </div>
-                      ) : (
-                        need.forFusionOf.length > 0 && (
-                          <div className="mt-1 truncate text-[11px] text-fuchsia-300">
-                            Fuse to {need.forFusionOf.join(', ')}
-                          </div>
-                        )
-                      )}
-                      {isUpgradeNeed && need.forFusionOf.length > 0 && (
-                        <div className="mt-0.5 truncate text-[11px] text-fuchsia-300">
-                          Fuse to {need.forFusionOf.join(', ')}
-                        </div>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      {!isUpgradeNeed && (
-                        <VariantBadge
-                          variant={need.nextRequiredVariant}
-                          kyberColor={need.nextRequiredColour}
-                        />
-                      )}
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onFulfillRebirthReq(
-                            primaryDroidId,
-                            need.nextRequiredVariant,
-                            need.nextRequiredColour
-                          )
-                        }
-                        title={
-                          isUpgradeNeed && need.bestOwnedVariant
-                            ? `${isPrimaryFusion ? `Upgrade ${need.bestOwnedDroidId}: ` : 'Upgrade '}${getVariantLabel(need.bestOwnedVariant, need.bestOwnedKyberColor)} → ${getVariantLabel(need.nextRequiredVariant, need.nextRequiredColour)}${
-                                typeof need.upgradeChipsNeeded === 'number'
-                                  ? ` (${need.upgradeChipsNeeded.toLocaleString()} chips)`
-                                  : ''
-                              }`
-                            : 'Mark owned'
-                        }
-                        className={`rounded-lg border p-1.5 transition-colors ${
-                          isUpgradeNeed
-                            ? 'border-sky-300/40 bg-sky-400/15 text-sky-200 hover:bg-sky-400/25'
-                            : 'border-white/[0.12] bg-white/[0.05] text-slate-300 hover:border-sky-300/50 hover:text-sky-200'
-                        }`}
-                      >
-                        {need.status === 'NEEDS_UPGRADE' ? (
-                          <ArrowUp className="h-3.5 w-3.5" />
-                        ) : (
-                          <Plus className="h-3.5 w-3.5" />
-                        )}
-                      </button>
-                    </div>
-                  </div>
-                  {secondaryOptions.length > 0 && (
-                    <div className="mt-1.5 ml-2.5 border-l-2 border-white/[0.14] pl-2.5 space-y-1">
-                      {secondaryOptions.map((opt) => (
-                        <div
-                          key={opt.ownedUid}
-                          className="flex items-center justify-between gap-2 text-[10.5px] text-slate-400"
-                        >
-                          <div className="flex flex-wrap items-center gap-1 min-w-0">
-                            <span className="text-slate-500">or</span>
-                            <span className="font-semibold text-slate-300">
-                              {opt.isFusion ? `Via ${opt.droidId}` : opt.droidId}
-                            </span>
-                            <VariantBadge
-                              variant={opt.currentVariant}
-                              kyberColor={opt.currentKyberColor}
-                            />
-                            <span className="text-slate-500" aria-hidden="true">→</span>
-                            <VariantBadge
-                              variant={opt.targetVariant}
-                              kyberColor={opt.targetKyberColor}
-                            />
-                            {typeof opt.upgradeChipsNeeded === 'number' && (
-                              <span className="font-mono-tabular text-slate-300">
-                                · {formatChipCost(opt.upgradeChipsNeeded)}
-                              </span>
-                            )}
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onFulfillRebirthReq(opt.droidId, opt.targetVariant, opt.targetKyberColor)
-                            }
-                            title={`Upgrade ${opt.droidId}: ${getVariantLabel(opt.currentVariant, opt.currentKyberColor)} → ${getVariantLabel(opt.targetVariant, opt.targetKyberColor)}`}
-                            className="shrink-0 rounded border border-white/[0.12] bg-white/[0.04] p-1 text-slate-300 hover:border-sky-300/40 hover:text-sky-200 transition-colors"
-                          >
-                            <ArrowUp className="h-3 w-3" />
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              );
-            })
+            .map((need) => (
+              <UpcomingNeedRow
+                key={need.droidId}
+                need={need}
+                density="compact"
+                onFulfillRebirthReq={onFulfillRebirthReq}
+              />
+            ))
         ) : filteredInventory.length === 0 ? (
           <div className="flex h-36 flex-col items-center justify-center px-5 text-center">
             <p className="font-display text-xs font-bold text-slate-300">No droids tracked yet</p>
@@ -1150,13 +1000,6 @@ export const CompactHud: React.FC<CompactHudProps> = ({
             const nextVar = getNextVariant(item.variant);
             const isSell = verdict?.kind === 'SAFE_TO_SELL';
             const isUpgrade = verdict?.kind === 'KEEP_UPGRADE';
-            const needsHigher = Boolean(
-              verdict?.targetVariant &&
-                ((VARIANT_RANK[verdict.targetVariant] ?? 1) > (VARIANT_RANK[item.variant] ?? 1) ||
-                  (verdict.kind === 'KEEP_UPGRADE' &&
-                    verdict.targetVariant === 'KYBER' &&
-                    Boolean(verdict.targetKyberColor)))
-            );
             const friendNeeds = isSell
               ? findFriendsNeedingDroid(
                   item.droidId,
@@ -1190,41 +1033,7 @@ export const CompactHud: React.FC<CompactHudProps> = ({
                       {friendNeeds.map((m) => m.name).join(', ')} needs (RB {friendNeeds[0].firstNeededRb})
                     </div>
                   )}
-                  {needsHigher && verdict?.targetVariant && (
-                    <div className="mt-0.5 flex flex-wrap items-center gap-x-1 gap-y-0.5 text-[11px]">
-                      <span className="text-slate-500">Have</span>
-                      <span
-                        className={`font-semibold ${
-                          item.variant === 'KYBER' && item.kyberColor
-                            ? KYBER_COLOR_STYLES[item.kyberColor].text
-                            : VARIANT_STYLES[item.variant].text
-                        }`}
-                      >
-                        {getVariantLabel(item.variant, item.kyberColor)}
-                      </span>
-                      <span className="text-slate-500" aria-hidden="true">→</span>
-                      <span className="text-slate-500">Need</span>
-                      <span
-                        className={`font-semibold ${getVariantTextClass(
-                          verdict.targetVariant,
-                          verdict.targetKyberColor
-                        )}`}
-                      >
-                        {getVariantLabel(verdict.targetVariant, verdict.targetKyberColor)}
-                      </span>
-                      {typeof verdict.upgradeChipsNeeded === 'number' && (
-                        <>
-                          <span className="text-white/25" aria-hidden="true">·</span>
-                          <span
-                            className="font-mono-tabular font-semibold text-sky-300"
-                            title={`${verdict.upgradeChipsNeeded.toLocaleString()} upgrade chips needed`}
-                          >
-                            {formatChipCost(verdict.upgradeChipsNeeded)}
-                          </span>
-                        </>
-                      )}
-                    </div>
-                  )}
+                  <UpgradeDiffLine item={item} verdict={verdict} layout="compact" />
                 </div>
 
                 <div className="flex items-center gap-1 shrink-0">
