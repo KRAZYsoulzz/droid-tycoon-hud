@@ -7,7 +7,7 @@ import type {
   DiagLevel,
   LiveProbeSnapshot,
 } from '../lib/diagnostics';
-import type { FriendLink, FriendProfileSnapshot } from './game';
+import type { FriendLink, FriendProfileSnapshot, KyberColor } from './game';
 
 export interface MonitorOption {
   index: number;
@@ -63,6 +63,7 @@ export interface InputSignalEvent {
   screenKind: string;
   droidId?: string;
   variant?: string | null;
+  kyberColor?: KyberColor | null;
   ts: number;
 }
 

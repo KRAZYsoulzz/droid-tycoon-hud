@@ -16,6 +16,7 @@ import {
   GAME_DATA,
   VARIANT_RANK,
   VARIANT_STYLES,
+  estimateSellChips,
   formatKyberStatusLabel,
   getNextVariant,
   getPreviousVariant,
@@ -38,9 +39,11 @@ import {
 } from './lib/sellAdvisor';
 import {
   createInitialSellMachineState,
+  findBestInventoryMatch,
   onDroidCardResolved,
   onInputSignal,
   onModalTransition,
+  onSellHudCurrencyUpdate,
   verifyUpgradeOutcome,
   type SellMachineAction,
   type SellMachineState,
@@ -262,7 +265,12 @@ export function App() {
   const lastScourgedexLogKeyRef = useRef<string | null>(null);
   const lastDroidexLogKeyRef = useRef<string | null>(null);
   const recentlyRemovedScourgeRef = useRef<Map<string, number>>(new Map());
-  const pendingTurnInRef = useRef<{ droidId: string; variant: VariantId | null; ts: number } | null>(null);
+  const pendingTurnInRef = useRef<{
+    droidId: string;
+    variant: VariantId | null;
+    kyberColor?: KyberColor | null;
+    ts: number;
+  } | null>(null);
   const scanInFlightRef = useRef(false);
   const decisionInFlightRef = useRef(false);
   const lastDecisionHashRef = useRef<string | null>(null);
@@ -388,19 +396,8 @@ export function App() {
   }, [state.currentRebirth]);
 
   const findBestSellMatch = useCallback(
-    (droidId: string, variant: VariantId | null): OwnedDroid | undefined => {
-      if (variant) {
-        return state.inventory.find((i) => i.droidId === droidId && i.variant === variant);
-      }
-      const sameDroid = state.inventory.filter((i) => i.droidId === droidId);
-      if (sameDroid.length <= 1) return sameDroid[0];
-      return [...sameDroid].sort((a, b) => {
-        const aSafe = verdicts[a.uid]?.kind === 'SAFE_TO_SELL' ? 0 : 1;
-        const bSafe = verdicts[b.uid]?.kind === 'SAFE_TO_SELL' ? 0 : 1;
-        if (aSafe !== bSafe) return aSafe - bSafe;
-        return (VARIANT_RANK[a.variant] ?? 1) - (VARIANT_RANK[b.variant] ?? 1);
-      })[0];
-    },
+    (droidId: string, variant: VariantId | null, kyberColor?: KyberColor | null): OwnedDroid | undefined =>
+      findBestInventoryMatch(state.inventory, verdicts, { droidId, variant, kyberColor }),
     [state.inventory, verdicts]
   );
 
@@ -439,17 +436,18 @@ export function App() {
       if (action.type === 'commit_sell' || action.type === 'skip_add_and_commit_sell') {
         setActiveCardToast(null);
         if (!state.autoRemoveSold) return;
-        const match = findBestSellMatch(action.droidId, action.variant);
+        const match = findBestSellMatch(action.droidId, action.variant, action.kyberColor ?? null);
         lastCardKeyRef.current = null;
         if (match) {
           removeDroid(match.uid);
-          recordDiag('info', 'sell', `Committed sale (${action.source}): ${match.droidId} [${match.variant}]`);
+          const matchLabel = getVariantLabel(match.variant, match.kyberColor);
+          recordDiag('info', 'sell', `Committed sale (${action.source}): ${match.droidId} [${matchLabel}]`);
           setUndoNotice({
             id: `${Date.now()}`,
             kind: 'removed',
             titleLabel: 'Sold & Removed',
             source: 'scan',
-            message: `Sold & removed ${match.droidId} (${VARIANT_STYLES[match.variant].label})`,
+            message: `Sold & removed ${match.droidId} (${matchLabel})`,
             droidId: match.droidId,
             variant: match.variant,
             removedItem: match,
@@ -457,7 +455,7 @@ export function App() {
           });
           pushDetection({
             type: 'sell_modal',
-            summary: `Sold & Removed (${action.source}): ${match.droidId} [${match.variant}]`,
+            summary: `Sold & Removed (${action.source}): ${match.droidId} [${matchLabel}]`,
           });
         } else {
           const otherCopies = state.inventory.filter((i) => i.droidId === action.droidId);
@@ -716,7 +714,12 @@ export function App() {
 
       const { next, action } = onDroidCardResolved(
         sellMachineRef.current,
-        { droidId, variant, frameHash },
+        {
+          droidId,
+          variant,
+          kyberColor: variant === 'KYBER' && !isInactiveKyber ? (kyberColor ?? null) : null,
+          frameHash,
+        },
         Date.now()
       );
       sellMachineRef.current = next;
@@ -1149,6 +1152,26 @@ export function App() {
             });
           }
         }
+
+        // HUD currency delta verification for a recently dismissed sell_modal (confirms controller sales if DROID SOLD! was missed)
+        if (
+          sellMachineRef.current.pendingSellVerification &&
+          (parsed.hud.creditsText || parsed.hud.upgradeChipsText)
+        ) {
+          const postCredits = parsed.hud.creditsText
+            ? parseCompactNumber(parsed.hud.creditsText)
+            : null;
+          const postChips = parsed.hud.upgradeChipsText
+            ? parseCompactNumber(parsed.hud.upgradeChipsText)
+            : null;
+          const { next, action } = onSellHudCurrencyUpdate(
+            sellMachineRef.current,
+            { postCredits, postChips },
+            Date.now()
+          );
+          sellMachineRef.current = next;
+          executeSellAction(action);
+        }
       }
 
       // Debounced HUD rebirth sync: strictly locked to +1 steps with Credits-drop
@@ -1311,21 +1334,56 @@ export function App() {
       // For manual / non-stream scans, also drive the sell state machine with the parsed modal kind
       if (!fromPushStream) {
         const kind = parsed.modal?.kind ?? res.screenKind ?? 'hud';
+        const pendingBeforeTransition = sellMachineRef.current.pendingSell;
+        const isExitingSellModal =
+          Boolean(pendingBeforeTransition?.seenSellModal) &&
+          kind !== 'droid_card' &&
+          kind !== 'sell_modal' &&
+          kind !== 'droid_sold';
         const sellInfo =
           parsed.modal?.kind === 'sell_modal'
-            ? { droidId: parsed.modal.droidId, variant: parsed.modal.variant }
-            : undefined;
+            ? { droidId: parsed.modal.droidId, variant: parsed.modal.variant, frameHash: res.frameHash }
+            : isExitingSellModal
+              ? {
+                  frameHash: res.frameHash,
+                  preCredits: parseCompactNumber(state.telemetry.creditsText),
+                  preChips: parseCompactNumber(state.telemetry.upgradeChipsText),
+                  expectedCredits:
+                    pendingBeforeTransition?.droidId && pendingBeforeTransition?.variant
+                      ? (GAME_DATA.droids[pendingBeforeTransition.droidId]?.sellCredits?.[
+                          pendingBeforeTransition.variant
+                        ] ?? null)
+                      : null,
+                  expectedChips:
+                    pendingBeforeTransition?.droidId && pendingBeforeTransition?.variant
+                      ? estimateSellChips(
+                          pendingBeforeTransition.droidId,
+                          pendingBeforeTransition.variant
+                        ) || null
+                      : null,
+                }
+              : { frameHash: res.frameHash };
         const { next, action } = onModalTransition(sellMachineRef.current, kind, Date.now(), sellInfo);
         sellMachineRef.current = next;
         if (isManual && parsed.modal?.kind === 'sell_modal' && state.autoRemoveSold) {
           const targetId = next.pendingSell?.droidId ?? parsed.modal.droidId;
           const targetVar = next.pendingSell?.variant ?? parsed.modal.variant;
+          const targetKyber = next.pendingSell?.kyberColor ?? null;
           if (targetId) {
-            sellMachineRef.current = { ...next, pendingSell: null, activeCard: null, lastCommittedSaleAt: Date.now() };
+            sellMachineRef.current = {
+              ...next,
+              pendingSell: null,
+              pendingSellVerification: null,
+              activeCard: null,
+              lastCommittedSaleAt: Date.now(),
+              lastCommittedCardHash: next.pendingSell?.frameHash ?? res.frameHash ?? null,
+              hasNewSellTransactionSinceLastSale: false,
+            };
             executeSellAction({
               type: 'commit_sell',
               droidId: targetId,
               variant: targetVar,
+              ...(targetKyber ? { kyberColor: targetKyber } : {}),
               source: 'manual_f9',
             });
           } else {
@@ -1660,7 +1718,12 @@ export function App() {
           // Still feed into sellMachineRef so fast sells know the droidId even if variant is unclear!
           const { next, action } = onDroidCardResolved(
             sellMachineRef.current,
-            { droidId: card.droidId, variant: null, frameHash: res.frameHash },
+            {
+              droidId: card.droidId,
+              variant: null,
+              kyberColor: card.kyberColor ?? null,
+              frameHash: res.frameHash,
+            },
             Date.now()
           );
           sellMachineRef.current = next;
@@ -1831,6 +1894,7 @@ export function App() {
             pendingTurnInRef.current = {
               droidId: ev.droidId,
               variant: (ev.variant as VariantId | null) ?? null,
+              kyberColor: (ev.kyberColor as KyberColor | null) ?? null,
               ts: ev.ts || Date.now(),
             };
           }
@@ -1850,23 +1914,23 @@ export function App() {
             state.autoRemoveSold &&
             !state.visitingMode
           ) {
-            const match =
-              (pending.variant
-                ? state.inventory.find(
-                    (i) => i.droidId === pending.droidId && i.variant === pending.variant
-                  )
-                : null) ?? state.inventory.find((i) => i.droidId === pending.droidId);
+            const match = findBestSellMatch(
+              pending.droidId,
+              pending.variant,
+              pending.kyberColor ?? null
+            );
             if (match) {
               if (match.variant === 'SCOURGE') {
                 recentlyRemovedScourgeRef.current.set(match.droidId, nowMs);
               }
               removeDroid(match.uid);
+              const matchLabel = getVariantLabel(match.variant, match.kyberColor);
               setUndoNotice({
                 id: `${nowMs}-${match.uid}`,
                 kind: 'removed',
                 titleLabel: 'Droid Handed In',
                 source: 'scan',
-                message: `Handed in ${match.droidId} (${getVariantLabel(match.variant, match.kyberColor)})`,
+                message: `Handed in ${match.droidId} (${matchLabel})`,
                 droidId: match.droidId,
                 variant: match.variant,
                 removedItem: match,
@@ -1874,7 +1938,7 @@ export function App() {
               });
               pushDetection({
                 type: 'sell_modal',
-                summary: `Turn-in confirmed: removed ${match.droidId} [${match.variant}]`,
+                summary: `Turn-in confirmed: removed ${match.droidId} [${matchLabel}]`,
               });
             }
           }
@@ -1986,10 +2050,43 @@ export function App() {
           }, waitMs);
         }
 
+        const pendingSellBeforeExit = sellMachineRef.current.pendingSell;
+        const isExitingSellModal =
+          Boolean(pendingSellBeforeExit?.seenSellModal) &&
+          ev.screenKind !== 'droid_card' &&
+          ev.screenKind !== 'sell_modal' &&
+          ev.screenKind !== 'droid_sold';
+        const sellTransitionInfo = isExitingSellModal
+          ? {
+              frameHash: ev.frameHash,
+              preCredits: parseCompactNumber(state.telemetry.creditsText),
+              preChips: parseCompactNumber(state.telemetry.upgradeChipsText),
+              expectedCredits:
+                pendingSellBeforeExit?.droidId && pendingSellBeforeExit?.variant
+                  ? (GAME_DATA.droids[pendingSellBeforeExit.droidId]?.sellCredits?.[
+                      pendingSellBeforeExit.variant
+                    ] ?? null)
+                  : null,
+              expectedChips:
+                pendingSellBeforeExit?.droidId && pendingSellBeforeExit?.variant
+                  ? estimateSellChips(
+                      pendingSellBeforeExit.droidId,
+                      pendingSellBeforeExit.variant
+                    ) || null
+                  : null,
+            }
+          : { frameHash: ev.frameHash };
+
+        if (isExitingSellModal) {
+          wgcWatcherRef.current?.triggerImmediateHudRefresh();
+          void window.droidHud?.triggerHudRefresh?.();
+        }
+
         const { next, action } = onModalTransition(
           sellMachineRef.current,
           ev.screenKind,
-          ev.ts || Date.now()
+          ev.ts || Date.now(),
+          sellTransitionInfo
         );
         sellMachineRef.current = next;
         executeSellAction(action);
@@ -2028,6 +2125,7 @@ export function App() {
     [
       clearHideCardToastTimer,
       executeSellAction,
+      findBestSellMatch,
       paddleStatus?.ready,
       processScanResult,
       promoteDroidByNameAndVariant,
@@ -2039,6 +2137,8 @@ export function App() {
       state.autoScanEnabled,
       state.currentRebirth,
       state.inventory,
+      state.telemetry.creditsText,
+      state.telemetry.upgradeChipsText,
       state.visitingMode,
       triggerDecisionFallback,
     ]
