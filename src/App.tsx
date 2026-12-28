@@ -45,7 +45,6 @@ import {
   type SellMachineAction,
   type SellMachineState,
 } from './lib/sellStateMachine';
-import { WgcLiveWatcher } from './lib/wgcWatcher';
 import {
   buildMyFriendSnapshot,
   fetchFriendProfiles,
@@ -138,8 +137,6 @@ export function App() {
   const [lastScanInfo, setLastScanInfo] = useState<LastScanInfo | null>(null);
   const [streamMetrics, setStreamMetrics] = useState<StreamMetricsEvent | null>(null);
   const [calibrationSummary, setCalibrationSummary] = useState<CalibrationSummary>({});
-  const [calibratingAnchor, setCalibratingAnchor] = useState<string | null>(null);
-  const [syncingHudLayout, setSyncingHudLayout] = useState(false);
   const [updateStatus, setUpdateStatus] = useState<UpdateStatusEvent | null>(null);
   const [undoNotice, setUndoNotice] = useState<UndoableNotice | null>(null);
   const [lastCardOcrDebug, setLastCardOcrDebug] = useState<LastOcrDebugSnapshot | null>(null);
@@ -229,7 +226,6 @@ export function App() {
   }, []);
 
   const sellMachineRef = useRef<SellMachineState>(createInitialSellMachineState());
-  const wgcWatcherRef = useRef<WgcLiveWatcher | null>(null);
   const lastCardKeyRef = useRef<string | null>(null);
   const pendingCardAddRef = useRef<{ key: string; count: number; ts: number } | null>(null);
   const recentCardVariantRef = useRef<{ droidId: string; variant: VariantId; ts: number } | null>(null);
@@ -290,19 +286,6 @@ export function App() {
     return () => {
       window.removeEventListener('error', onErr);
       window.removeEventListener('unhandledrejection', onRej);
-    };
-  }, []);
-
-  // Ensure Windows Graphics Capture tracks always release cleanly before Chromium unloads
-  useEffect(() => {
-    const stopWatcher = () => {
-      wgcWatcherRef.current?.stop();
-    };
-    window.addEventListener('beforeunload', stopWatcher);
-    window.addEventListener('pagehide', stopWatcher);
-    return () => {
-      window.removeEventListener('beforeunload', stopWatcher);
-      window.removeEventListener('pagehide', stopWatcher);
     };
   }, []);
 
@@ -1267,13 +1250,9 @@ export function App() {
             pending.preChips != null &&
             pending.chipCost != null &&
             pending.chipCost >= Math.max(20, pending.preChips * 0.015) &&
-            Boolean(
-              (wgcWatcherRef.current?.isRunning() && wgcWatcherRef.current?.isPaddleReady()) ||
-                (state.autoScanEnabled && window.droidHud?.triggerHudRefresh && paddleStatus?.ready)
-            );
+            Boolean(state.autoScanEnabled && window.droidHud?.triggerHudRefresh && paddleStatus?.ready);
           pending.closedAt = Date.now();
           if (canVerifyChips) {
-            wgcWatcherRef.current?.triggerImmediateHudRefresh();
             void window.droidHud?.triggerHudRefresh?.();
           }
           // Wait 650ms even when chips aren't verifiable so a 180–400ms upgrade animation
@@ -1815,11 +1794,6 @@ export function App() {
         return;
       }
 
-      if (ev.event === 'raw_input') {
-        wgcWatcherRef.current?.handleRawInput(ev);
-        return;
-      }
-
       if (ev.event === 'input_signal') {
         recordDiag('info', 'sell', `Input trigger: ${ev.action} (${ev.source})`, {
           screenKind: ev.screenKind,
@@ -1948,13 +1922,9 @@ export function App() {
             pending.preChips != null &&
             pending.chipCost != null &&
             pending.chipCost >= Math.max(20, pending.preChips * 0.015) &&
-            Boolean(
-              (wgcWatcherRef.current?.isRunning() && wgcWatcherRef.current?.isPaddleReady()) ||
-                (state.autoScanEnabled && window.droidHud?.triggerHudRefresh && paddleStatus?.ready)
-            );
+            Boolean(state.autoScanEnabled && window.droidHud?.triggerHudRefresh && paddleStatus?.ready);
           pending.closedAt = Date.now();
           if (canVerifyChips) {
-            wgcWatcherRef.current?.triggerImmediateHudRefresh();
             void window.droidHud?.triggerHudRefresh?.();
           }
           const waitMs = canVerifyChips ? 900 : 450;
@@ -2002,9 +1972,7 @@ export function App() {
           stage: ev.ocrStage,
         });
         if (ev.screenKind === 'droid_card') {
-          if (wgcWatcherRef.current?.isRunning()) {
-            wgcWatcherRef.current.markCardOcrOutcome(ev.frameHash, cardResolved);
-          } else if (!cardResolved && ev.frameHash && ev.frameHash !== lastNativeDeepHashRef.current) {
+          if (!cardResolved && ev.frameHash && ev.frameHash !== lastNativeDeepHashRef.current) {
             lastNativeDeepHashRef.current = ev.frameHash;
             void window.droidHud?.retryCardDeep?.();
           }
@@ -2062,15 +2030,6 @@ export function App() {
       scanInFlightRef.current = true;
       setIsScanning(true);
       try {
-        // When live WGC + PaddleOCR ONNX is active, run an immediate color-independent Text-First pass!
-        if (
-          isManual &&
-          wgcWatcherRef.current?.isRunning() &&
-          wgcWatcherRef.current?.isPaddleReady()
-        ) {
-          const handled = await wgcWatcherRef.current.scanNowTextFirst();
-          if (handled) return;
-        }
         const wantFallbackImage = Boolean(state.geminiDecisionEnabled && hasGeminiKey);
         const res = await window.droidHud.scanScreen(
           state.selectedMonitor,
@@ -2130,111 +2089,11 @@ export function App() {
     }
   }, [paddleStatus?.ready, processScanResult, pushDetection]);
 
-  const handleCalibrateAnchor = useCallback(
-    async (anchor: 'droid_card' | 'sell_modal' | 'droid_sold') => {
-      if (!window.droidHud?.calibrateAnchor) {
-        pushDetection({
-          type: 'error',
-          summary: 'Live Anchor Calibration is not required in PaddleOCR Text-First mode.',
-        });
-        return;
-      }
-      setCalibratingAnchor(anchor);
-      try {
-        // Prefer calibrating directly from live GPU WGC stream when active!
-        if (wgcWatcherRef.current?.isRunning()) {
-          const wgcRes = await wgcWatcherRef.current.calibrateFromLiveFrames(anchor);
-          if (wgcRes.ok) {
-            const cal = await window.droidHud.getCalibration?.();
-            if (cal) setCalibrationSummary(cal);
-            pushDetection({
-              type: 'hud',
-              summary: `Calibrated ${anchor} via WGC-GPU (${wgcRes.resKey ?? 'display'}, ${wgcRes.activePixels ?? 0} masked static pixels)`,
-            });
-            return;
-          }
-        }
-
-        const res = await window.droidHud.calibrateAnchor({
-          anchor,
-          monitorIndex: state.selectedMonitor,
-        });
-        if (res.ok) {
-          if (res.calibration) setCalibrationSummary(res.calibration);
-          pushDetection({
-            type: 'hud',
-            summary: `Calibrated ${anchor} template (${res.resKey ?? 'display'}, ${res.activePixels ?? 0} masked static UI pixels)`,
-          });
-        } else {
-          pushDetection({
-            type: 'error',
-            summary: `Calibration failed: ${res.error ?? 'unknown error'}`,
-          });
-        }
-      } finally {
-        setCalibratingAnchor(null);
-      }
-    },
-    [pushDetection, state.selectedMonitor]
-  );
-
-  const handleResetCalibration = useCallback(async () => {
-    if (!window.droidHud?.resetCalibration) return;
-    const res = await window.droidHud.resetCalibration();
-    wgcWatcherRef.current?.loadRawTemplates([]);
-    if (res.ok) {
-      setCalibrationSummary(res.calibration ?? {});
-      pushDetection({
-        type: 'hud',
-        summary: 'Reset calibrated templates — using built-in button-stack anchors',
-      });
-    }
-  }, [pushDetection]);
-
-  const handleAutoSyncHudLayout = useCallback(async () => {
-    const watcher = wgcWatcherRef.current;
-    if (!watcher?.isRunning()) {
-      pushDetection({
-        type: 'error',
-        summary: 'Turn Live Watcher ON with the game HUD visible before auto-syncing layout.',
-      });
-      return;
-    }
-    setSyncingHudLayout(true);
-    try {
-      const res = await watcher.autoCalibrateHudLayout();
-      if (res.ok && res.hudLayout) {
-        setScannerConfig({ hudLayout: res.hudLayout });
-        pushDetection({
-          type: 'hud',
-          summary: `Auto-Synced HUD Layout: ${res.hudLayout.summary}`,
-        });
-      } else {
-        pushDetection({
-          type: 'error',
-          summary: res.error || 'Could not auto-detect game HUD positions.',
-        });
-      }
-    } finally {
-      setSyncingHudLayout(false);
-    }
-  }, [pushDetection, setScannerConfig]);
-
-  const handleResetHudLayout = useCallback(() => {
-    setScannerConfig({ hudLayout: null });
-    wgcWatcherRef.current?.setHudLayout(null);
-    pushDetection({
-      type: 'hud',
-      summary: 'Reset HUD scale layout to automatic 80% / 100% defaults',
-    });
-  }, [pushDetection, setScannerConfig]);
-
   const handleCheckUpdates = useCallback(async () => {
     await window.droidHud?.checkForUpdates?.();
   }, []);
 
   const handleInstallUpdate = useCallback(async () => {
-    wgcWatcherRef.current?.stop();
     await new Promise((r) => window.setTimeout(r, 150));
     await window.droidHud?.installUpdate?.();
   }, []);
@@ -2256,37 +2115,20 @@ export function App() {
       }
       return;
     }
-    const watcher = wgcWatcherRef.current;
-    if (!watcher?.isRunning()) {
-      setVisionInspection({
-        ok: false,
-        error: 'Turn Live Watcher ON (with the game visible on Target Monitor) to inspect live bounding boxes.',
-        ts: Date.now(),
-        width: 0,
-        height: 0,
-        elapsedMs: 0,
-        screenKind: 'hud',
-        fullBoxCount: 0,
-        hudBoxCount: 0,
-        modalSummary: null,
-        hudSummary: null,
-        detectedWords: [],
-      });
-      return;
-    }
-    setInspectingVision(true);
-    try {
-      const res = await watcher.inspectLiveVision();
-      setVisionInspection(res);
-      if (res.ok) {
-        pushDetection({
-          type: 'hud',
-          summary: `Vision Check (${res.elapsedMs}ms): ${res.screenKind} · ${res.fullBoxCount} frame / ${res.hudBoxCount} HUD boxes`,
-        });
-      }
-    } finally {
-      setInspectingVision(false);
-    }
+    setVisionInspection({
+      ok: false,
+      error: 'Turn Live Watcher ON (with the game visible on Target Monitor) to inspect live bounding boxes.',
+      ts: Date.now(),
+      width: 0,
+      height: 0,
+      elapsedMs: 0,
+      screenKind: 'hud',
+      fullBoxCount: 0,
+      hudBoxCount: 0,
+      modalSummary: null,
+      hudSummary: null,
+      detectedWords: [],
+    });
   }, [pushDetection, state.selectedMonitor]);
 
   const buildBugReportBundle = useCallback(async (): Promise<BugReportBundle> => {
@@ -2305,24 +2147,7 @@ export function App() {
     }
 
     let lastProbe: LiveProbeSnapshot | null = null;
-    if (wgcWatcherRef.current?.isRunning()) {
-      lastProbe = wgcWatcherRef.current.captureDebugSnapshot();
-      // Attach crisp PaddleOCR bounding-box highlight overlay to the exported Bug Report when active!
-      if (lastProbe && wgcWatcherRef.current.isPaddleReady()) {
-        try {
-          const vision = await wgcWatcherRef.current.inspectLiveVision();
-          if (vision.ok && vision.annotatedPngDataUrl) {
-            lastProbe = {
-              ...lastProbe,
-              screenKind: vision.screenKind,
-              annotatedProbePngDataUrl: vision.annotatedPngDataUrl,
-            };
-          }
-        } catch {
-          // keep baseline probe snapshot
-        }
-      }
-    } else if (window.droidHud?.captureNativeDebugSnapshot) {
+    if (window.droidHud?.captureNativeDebugSnapshot) {
       try {
         const snap = await window.droidHud.captureNativeDebugSnapshot(state.selectedMonitor);
         if (snap?.ok) {
@@ -2374,7 +2199,6 @@ export function App() {
       generatedAt: new Date().toISOString(),
       appInfo,
       settings: {
-        captureEngine: state.captureEngine,
         selectedMonitor: state.selectedMonitor,
         streamFps: state.streamFps,
         autoScanEnabled: state.autoScanEnabled,
@@ -2384,7 +2208,6 @@ export function App() {
         autoRemoveSold: state.autoRemoveSold,
         visitingMode: state.visitingMode,
         hideFromCapture: Boolean(state.hideFromCapture),
-        hudLayout: state.hudLayout ?? null,
         calibration: calibrationSummary,
       },
       streamMetrics,
@@ -2403,10 +2226,8 @@ export function App() {
     state.autoApplyUpgrades,
     state.autoRemoveSold,
     state.autoScanEnabled,
-    state.captureEngine,
     state.detectionLog,
     state.hideFromCapture,
-    state.hudLayout,
     state.inputTriggersEnabled,
     state.selectedMonitor,
     state.streamFps,
@@ -2559,10 +2380,6 @@ export function App() {
 
     const effectiveFps = state.autoScanEnabled ? state.streamFps : 0;
     const stopAll = () => {
-      if (wgcWatcherRef.current) {
-        wgcWatcherRef.current.stop();
-        wgcWatcherRef.current = null;
-      }
       void bridge.stopStream?.();
       void bridge.stopInputHooks?.();
     };
@@ -2578,7 +2395,7 @@ export function App() {
     let cancelled = false;
     const includeCardImage = Boolean(state.geminiDecisionEnabled && hasGeminiKey);
 
-    const startNativeFallback = async () => {
+    const boot = async () => {
       if (cancelled || !bridge.startStream) return;
       const res = await bridge.startStream({
         monitorIndex: state.selectedMonitor,
@@ -2589,46 +2406,6 @@ export function App() {
       if (!cancelled && res?.calibration) {
         setCalibrationSummary(res.calibration);
       }
-    };
-
-    const boot = async () => {
-      if (state.captureEngine === 'wgc' && bridge.getDesktopSource && bridge.ocrBandSheet) {
-        const watcher = new WgcLiveWatcher({
-          monitorIndex: state.selectedMonitor,
-          fps: effectiveFps,
-          inputTriggers: state.inputTriggersEnabled,
-          includeCardImage,
-          hudLayout: state.hudLayout ?? null,
-          onHudLayoutSynced: (layout) => {
-            setScannerConfig({ hudLayout: layout });
-            pushDetection({
-              type: 'hud',
-              summary: `Auto-Synced HUD Layout: ${layout.summary}`,
-            });
-          },
-          onEvent: (ev) => handleScannerPushEventRef.current(ev),
-          onFatalError: (err) => {
-            if (cancelled) return;
-            pushDetection({ type: 'error', summary: err });
-            watcher.stop();
-            if (wgcWatcherRef.current === watcher) {
-              wgcWatcherRef.current = null;
-            }
-            void startNativeFallback();
-          },
-        });
-        const wgcStart = await watcher.start();
-        if (cancelled) {
-          watcher.stop();
-          return;
-        }
-        if (wgcStart.ok) {
-          wgcWatcherRef.current = watcher;
-          return;
-        }
-        watcher.stop();
-      }
-      await startNativeFallback();
     };
 
     void boot();
@@ -2647,7 +2424,6 @@ export function App() {
   }, [
     hasGeminiKey,
     state.autoScanEnabled,
-    state.captureEngine,
     state.geminiDecisionEnabled,
     state.inputTriggersEnabled,
     state.selectedMonitor,
@@ -3113,7 +2889,6 @@ export function App() {
           lastScanInfo={lastScanInfo}
           streamMetrics={streamMetrics}
           calibrationSummary={calibrationSummary}
-          calibratingAnchor={calibratingAnchor}
           undoNotice={undoNotice}
           onUndoNotice={handleUndoNotice}
           onDismissUndo={() => setUndoNotice(null)}
@@ -3138,12 +2913,7 @@ export function App() {
           onUpdateAdvisorOptions={updateAdvisorOptions}
           onScanNow={() => runLiveScan(true)}
           onTestScreenshot={handleTestScreenshot}
-          onCalibrateAnchor={handleCalibrateAnchor}
-          onResetCalibration={handleResetCalibration}
-          syncingHudLayout={syncingHudLayout}
           updateStatus={updateStatus}
-          onAutoSyncHudLayout={handleAutoSyncHudLayout}
-          onResetHudLayout={handleResetHudLayout}
           onCheckUpdates={handleCheckUpdates}
           onInstallUpdate={handleInstallUpdate}
           lastCardOcrDebug={lastCardOcrDebug}

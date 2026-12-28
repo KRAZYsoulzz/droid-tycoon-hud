@@ -5,9 +5,8 @@ pub mod storage;
 pub mod watcher;
 pub mod window_mgr;
 
-use base64::Engine as _;
 use capture::{list_monitors, resolve_monitor};
-use ocr::{detect_file, detect_rgba, get_status, init_engine, OcrDetectResult, PaddleEngineStatus};
+use ocr::{detect_file, get_status, init_engine, OcrDetectResult, PaddleEngineStatus};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -324,30 +323,6 @@ fn scanner_stop_input_hooks() -> Value {
 #[tauri::command]
 fn scanner_paddle_status() -> PaddleEngineStatus {
     get_status()
-}
-
-#[tauri::command]
-async fn scanner_ocr_paddle_raw(
-    rgba_base64: String,
-    width: usize,
-    height: usize,
-) -> Result<OcrDetectResult, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        match base64::engine::general_purpose::STANDARD.decode(&rgba_base64) {
-            Ok(bytes) => detect_rgba(&bytes, width, height),
-            Err(e) => OcrDetectResult {
-                ok: false,
-                elapsed_ms: 0,
-                texts: vec![],
-                resized_image_width: width,
-                resized_image_height: height,
-                engine: "rust_ort_paddle".into(),
-                error: Some(format!("Invalid base64 RGBA: {e}")),
-            },
-        }
-    })
-    .await
-    .map_err(|e| format!("Paddle OCR worker failed: {e}"))
 }
 
 #[tauri::command]
@@ -830,7 +805,6 @@ pub fn run() {
             scanner_start_input_hooks,
             scanner_stop_input_hooks,
             scanner_paddle_status,
-            scanner_ocr_paddle_raw,
             scanner_ocr_paddle_file,
             scanner_pick_file,
             scanner_get_calibration,

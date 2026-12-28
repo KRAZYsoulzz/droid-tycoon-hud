@@ -53,7 +53,6 @@ function makeBaseState(overrides?: Partial<TrackerState>): TrackerState {
     autoScanEnabled: false,
     scanIntervalMs: 300,
     streamFps: 30,
-    captureEngine: 'wgc',
     inputTriggersEnabled: true,
     autoApplyCardAdds: true,
     autoApplyUpgrades: true,

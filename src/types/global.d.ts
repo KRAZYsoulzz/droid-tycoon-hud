@@ -129,19 +129,6 @@ export interface DiagSystemInfo {
   workerStderrTail?: string;
 }
 
-export interface SerializedTemplate {
-  name: string;
-  resKey: string;
-  rx: number;
-  ry: number;
-  rw: number;
-  rh: number;
-  meanRgb: string;
-  mask: string;
-  activePixels: number;
-  threshold: number;
-}
-
 export interface PaddleStatusResult {
   ready: boolean;
   loading: boolean;
@@ -186,46 +173,7 @@ export interface DroidHudBridge {
     includeCardImage: boolean;
   }) => Promise<{ ok: boolean; streaming?: boolean; monitorLabel?: string; resKey?: string; calibration?: CalibrationSummary; error?: string }>;
   stopStream?: () => Promise<{ ok: boolean; streaming?: boolean }>;
-  getDesktopSource?: (monitorIndex?: number) => Promise<{
-    ok: boolean;
-    sourceId?: string;
-    monitorLabel?: string;
-    bounds?: { x: number; y: number; width: number; height: number };
-    resKey?: string;
-    templates?: SerializedTemplate[];
-    calibration?: CalibrationSummary;
-    error?: string;
-  }>;
-  ocrBandSheet?: (payload: {
-    pngBase64: string;
-    bands: Array<{ name: string; yStart: number; yEnd: number }>;
-  }) => Promise<{ ok: boolean; elapsedMs?: number; rois?: Record<string, string[]>; error?: string }>;
-  ocrRawBandSheet?: (payload: {
-    width: number;
-    height: number;
-    grayBytes: Uint8Array;
-    bands: Array<{ name: string; yStart: number; yEnd: number }>;
-  }) => Promise<{
-    ok: boolean;
-    elapsedMs?: number;
-    rois?: Record<string, string[]>;
-    words?: Array<{ text: string; x: number; y: number; w: number; h: number }>;
-    error?: string;
-  }>;
   getPaddleStatus?: () => Promise<PaddleStatusResult>;
-  ocrPaddleRaw?: (payload: {
-    width: number;
-    height: number;
-    rgbaBytes: Uint8Array;
-  }) => Promise<{
-    ok: boolean;
-    elapsedMs?: number;
-    texts?: Array<{ text: string; mean?: number; box: number[][] }>;
-    resizedImageWidth?: number;
-    resizedImageHeight?: number;
-    engine?: string;
-    error?: string;
-  }>;
   ocrPaddleFile?: (
     filePath: string,
     maxWidth?: number
@@ -243,13 +191,8 @@ export interface DroidHudBridge {
   triggerHudRefresh?: () => Promise<{ ok: boolean }>;
   markCardResolved?: (frameHash: string) => Promise<{ ok: boolean }>;
   inspectVision?: (monitorIndex?: number) => Promise<VisionInspectionResult>;
-  saveTemplate?: (template: SerializedTemplate) => Promise<{ ok: boolean; calibration?: CalibrationSummary; error?: string }>;
   startInputHooks?: () => Promise<{ ok: boolean; hooks?: boolean }>;
   stopInputHooks?: () => Promise<{ ok: boolean; hooks?: boolean }>;
-  calibrateAnchor?: (opts: {
-    anchor: 'droid_card' | 'sell_modal' | 'droid_sold';
-    monitorIndex: number;
-  }) => Promise<{ ok: boolean; anchor?: string; resKey?: string; activePixels?: number; calibration?: CalibrationSummary; error?: string }>;
   resetCalibration?: () => Promise<{ ok: boolean; calibration?: CalibrationSummary }>;
   getCalibration?: () => Promise<CalibrationSummary>;
   hasGeminiKey?: () => Promise<boolean>;

@@ -21,8 +21,6 @@ interface WatcherStudioViewProps {
   lastScanInfo: LastScanInfo | null;
   streamMetrics: StreamMetricsEvent | null;
   calibrationSummary: CalibrationSummary;
-  calibratingAnchor: string | null;
-  syncingHudLayout?: boolean;
   updateStatus?: UpdateStatusEvent | null;
   lastCardOcrDebug?: LastOcrDebugSnapshot | null;
   lastHudOcrDebug?: LastOcrDebugSnapshot | null;
@@ -34,10 +32,6 @@ interface WatcherStudioViewProps {
   bugReportNotice?: string | null;
   onScanNow: () => void;
   onTestScreenshot: () => void;
-  onCalibrateAnchor: (anchor: 'droid_card' | 'sell_modal' | 'droid_sold') => void;
-  onResetCalibration: () => void;
-  onAutoSyncHudLayout?: () => void;
-  onResetHudLayout?: () => void;
   onCheckUpdates?: () => void;
   onInstallUpdate?: () => void;
   onExportBugReport?: () => void;
@@ -61,8 +55,6 @@ interface WatcherStudioViewProps {
         | 'hideFromCapture'
         | 'floatingCardToast'
         | 'sandcrawlerAlerts'
-        | 'hudLayout'
-        | 'captureEngine'
       >
     >
   ) => void;

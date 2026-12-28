@@ -174,15 +174,6 @@ async function renderAnnotatedVisionPreview(
   });
 }
 
-function bytesToBase64(bytes: Uint8Array): string {
-  let binary = '';
-  const chunk = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunk) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
-  }
-  return btoa(binary);
-}
-
 /**
  * Installs a drop-in `window.droidHud` bridge backed by Tauri v2 + native Rust
  * whenever the app is running inside the Tauri shell (leaves Electron untouched).
@@ -417,17 +408,6 @@ export function installTauriBridgeIfPresent(): void {
       };
     },
     getPaddleStatus: () => invoke('scanner_paddle_status'),
-    ocrPaddleRaw: (payload) => {
-      const bytes =
-        payload.rgbaBytes instanceof Uint8Array
-          ? payload.rgbaBytes
-          : new Uint8Array(payload.rgbaBytes);
-      return invoke('scanner_ocr_paddle_raw', {
-        rgbaBase64: bytesToBase64(bytes),
-        width: payload.width,
-        height: payload.height,
-      });
-    },
     ocrPaddleFile: (filePath, maxWidth = 960) =>
       invoke('scanner_ocr_paddle_file', { filePath, maxWidth }),
     retryCardDeep: () => invoke('scanner_retry_card_deep'),

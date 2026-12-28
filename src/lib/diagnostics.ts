@@ -1,4 +1,4 @@
-import type { HudLayoutCalibration, ProbeDiagnostics } from './frameDetector';
+import type { ProbeDiagnostics } from './frameDetector';
 import type { CalibrationSummary, StreamMetricsEvent } from '../types/global';
 import type { DetectionEvent } from '../types/game';
 
@@ -66,7 +66,6 @@ export interface BugReportBundle {
     workerStderrTail?: string;
   };
   settings: {
-    captureEngine: string;
     selectedMonitor: number;
     streamFps: number;
     autoScanEnabled: boolean;
@@ -76,7 +75,6 @@ export interface BugReportBundle {
     autoRemoveSold: boolean;
     visitingMode: boolean;
     hideFromCapture: boolean;
-    hudLayout: HudLayoutCalibration | null;
     calibration: CalibrationSummary;
   };
   streamMetrics: StreamMetricsEvent | null;
@@ -188,13 +186,8 @@ export function formatDiagnosticSummaryText(bundle: BugReportBundle): string {
     );
   }
   lines.push(
-    `Watcher: engine=${bundle.settings.captureEngine} mon=${bundle.settings.selectedMonitor} fps=${bundle.settings.streamFps} autoScan=${bundle.settings.autoScanEnabled} autoAdd=${bundle.settings.autoApplyCardAdds} visiting=${bundle.settings.visitingMode}`
+    `Watcher: mon=${bundle.settings.selectedMonitor} fps=${bundle.settings.streamFps} autoScan=${bundle.settings.autoScanEnabled} autoAdd=${bundle.settings.autoApplyCardAdds} visiting=${bundle.settings.visitingMode}`
   );
-  if (bundle.settings.hudLayout) {
-    lines.push(`HUD Auto-Sync: ${bundle.settings.hudLayout.summary}`);
-  } else {
-    lines.push('HUD Auto-Sync: default (not synced)');
-  }
   const calKeys = Object.entries(bundle.settings.calibration || {});
   lines.push(
     `Calibrated Anchors: ${
