@@ -9,6 +9,7 @@ import {
   VARIANT_STYLES,
 } from '../data';
 import { getNextRebirthProgress, getUpcomingNeeds } from '../lib/sellAdvisor';
+import { useStreamMetrics } from '../store/telemetryStore';
 import type { TrackerState } from '../store/useTrackerStore';
 import type {
   AdvisorOptions,
@@ -51,7 +52,7 @@ interface CommandDeckProps {
   monitors: MonitorOption[];
   hasGeminiKey: boolean;
   lastScanInfo: LastScanInfo | null;
-  streamMetrics: StreamMetricsEvent | null;
+  streamMetrics?: StreamMetricsEvent | null;
   calibrationSummary: CalibrationSummary;
   calibratingAnchor: string | null;
   undoNotice: UndoableNotice | null;
@@ -149,6 +150,57 @@ const TAB_TITLES: Record<DeckTab, string> = {
   friends: 'Friends',
   scanner: 'Watcher',
 };
+
+interface CommandDeckLiveButtonProps {
+  autoScanEnabled: boolean;
+  onToggleAutoScan: () => void;
+  streamMetricsOverride?: StreamMetricsEvent | null;
+}
+
+const CommandDeckLiveButton: React.FC<CommandDeckLiveButtonProps> = React.memo(
+  ({ autoScanEnabled, onToggleAutoScan, streamMetricsOverride }) => {
+    const streamMetrics = useStreamMetrics(streamMetricsOverride);
+    return (
+      <button
+        type="button"
+        onClick={onToggleAutoScan}
+        title={
+          autoScanEnabled
+            ? streamMetrics
+              ? `${streamMetrics.engine || 'Live'} · ${streamMetrics.fps.toFixed(0)} FPS (${streamMetrics.captureMs.toFixed(1)}ms) — click to pause`
+              : 'Watcher Active — click to pause'
+            : 'Watcher Paused — click to start'
+        }
+        className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold whitespace-nowrap transition-colors ${
+          autoScanEnabled
+            ? 'border-white/[0.16] bg-white/[0.08] text-slate-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.2)] hover:bg-white/[0.14]'
+            : 'border-white/[0.09] bg-white/[0.03] text-slate-400 hover:bg-white/[0.08] hover:text-white'
+        }`}
+      >
+        <span
+          className={`h-1.5 w-1.5 rounded-full ${
+            autoScanEnabled ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'
+          }`}
+          aria-hidden="true"
+        />
+        {autoScanEnabled ? (
+          <Eye className="h-3.5 w-3.5 text-slate-300" />
+        ) : (
+          <EyeOff className="h-3.5 w-3.5" />
+        )}
+        <span>
+          {autoScanEnabled
+            ? streamMetrics
+              ? streamMetrics.screenKind.startsWith('paused_')
+                ? 'Auto-Paused'
+                : `Live · ${streamMetrics.fps.toFixed(0)} fps`
+              : 'Live'
+            : 'Paused'}
+        </span>
+      </button>
+    );
+  }
+);
 
 export const CommandDeck: React.FC<CommandDeckProps> = ({
   state,
@@ -327,43 +379,11 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
           </h1>
 
           <div className="app-no-drag flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={onToggleAutoScan}
-              title={
-                state.autoScanEnabled
-                  ? streamMetrics
-                    ? `${streamMetrics.engine || 'Live'} · ${streamMetrics.fps.toFixed(0)} FPS (${streamMetrics.captureMs.toFixed(1)}ms) — click to pause`
-                    : 'Watcher Active — click to pause'
-                  : 'Watcher Paused — click to start'
-              }
-              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold whitespace-nowrap transition-colors ${
-                state.autoScanEnabled
-                  ? 'border-white/[0.16] bg-white/[0.08] text-slate-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.2)] hover:bg-white/[0.14]'
-                  : 'border-white/[0.09] bg-white/[0.03] text-slate-400 hover:bg-white/[0.08] hover:text-white'
-              }`}
-            >
-              <span
-                className={`h-1.5 w-1.5 rounded-full ${
-                  state.autoScanEnabled ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'
-                }`}
-                aria-hidden="true"
-              />
-              {state.autoScanEnabled ? (
-                <Eye className="h-3.5 w-3.5 text-slate-300" />
-              ) : (
-                <EyeOff className="h-3.5 w-3.5" />
-              )}
-              <span>
-                {state.autoScanEnabled
-                  ? streamMetrics
-                    ? streamMetrics.screenKind.startsWith('paused_')
-                      ? 'Auto-Paused'
-                      : `Live · ${streamMetrics.fps.toFixed(0)} fps`
-                    : 'Live'
-                  : 'Paused'}
-              </span>
-            </button>
+            <CommandDeckLiveButton
+              autoScanEnabled={state.autoScanEnabled}
+              onToggleAutoScan={onToggleAutoScan}
+              streamMetricsOverride={streamMetrics}
+            />
 
             <button
               type="button"

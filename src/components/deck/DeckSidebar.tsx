@@ -13,6 +13,7 @@ import {
   Users,
 } from 'lucide-react';
 import { GAME_DATA } from '../../data';
+import { useStreamMetrics } from '../../store/telemetryStore';
 import type { TrackerState } from '../../store/useTrackerStore';
 import type { CycleId } from '../../types/game';
 import type { StreamMetricsEvent } from '../../types/global';
@@ -29,7 +30,7 @@ interface DeckSidebarProps {
   nextRbTotal: number;
   droidexPct: number;
   readyFusionCount: number;
-  streamMetrics: StreamMetricsEvent | null;
+  streamMetrics?: StreamMetricsEvent | null;
   onChangeCycle: (cycleId: CycleId) => void;
   onChangeRebirth: (rb: number) => void;
   onOpenCycleFinder: () => void;
@@ -39,6 +40,26 @@ interface DeckSidebarProps {
   onOpenTip: () => void;
   onOpenFeedback?: () => void;
 }
+
+interface WatcherNavMetaProps {
+  autoScanEnabled: boolean;
+  streamMetricsOverride?: StreamMetricsEvent | null;
+}
+
+const WatcherNavMeta: React.FC<WatcherNavMetaProps> = React.memo(
+  ({ autoScanEnabled, streamMetricsOverride }) => {
+    const streamMetrics = useStreamMetrics(streamMetricsOverride);
+    return (
+      <>
+        {autoScanEnabled
+          ? streamMetrics
+            ? `${streamMetrics.fps.toFixed(0)} fps`
+            : 'Live'
+          : 'Off'}
+      </>
+    );
+  }
+);
 
 export const DeckSidebar: React.FC<DeckSidebarProps> = ({
   state,
@@ -65,7 +86,7 @@ export const DeckSidebar: React.FC<DeckSidebarProps> = ({
     id: DeckTab;
     label: string;
     icon: React.ElementType;
-    meta?: string;
+    meta?: React.ReactNode;
     metaTone?: string;
   }> = [
     {
@@ -110,11 +131,12 @@ export const DeckSidebar: React.FC<DeckSidebarProps> = ({
       id: 'scanner',
       label: 'Watcher',
       icon: Radar,
-      meta: state.autoScanEnabled
-        ? streamMetrics
-          ? `${streamMetrics.fps.toFixed(0)} fps`
-          : 'Live'
-        : 'Off',
+      meta: (
+        <WatcherNavMeta
+          autoScanEnabled={state.autoScanEnabled}
+          streamMetricsOverride={streamMetrics}
+        />
+      ),
       metaTone: state.autoScanEnabled ? 'text-emerald-300' : 'text-slate-500',
     },
   ];

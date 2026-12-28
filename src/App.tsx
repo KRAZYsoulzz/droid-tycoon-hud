@@ -62,6 +62,7 @@ import {
   type LastOcrDebugSnapshot,
   type LiveProbeSnapshot,
 } from './lib/diagnostics';
+import { telemetryStore } from './store/telemetryStore';
 import { useTrackerStore } from './store/useTrackerStore';
 import type { CycleId, DroidLocation, FriendProfileSnapshot, KyberColor, OwnedDroid, UndoableNotice, VariantId } from './types/game';
 import type {
@@ -69,7 +70,6 @@ import type {
   CardToastFlash,
   PaddleStatusResult,
   ScannerPushEvent,
-  StreamMetricsEvent,
   UpdateStatusEvent,
   VisionInspectionResult,
 } from './types/global';
@@ -136,7 +136,6 @@ export function App() {
   const [monitors, setMonitors] = useState<Array<{ index: number; label: string }>>([]);
   const [hasGeminiKey, setHasGeminiKey] = useState(false);
   const [lastScanInfo, setLastScanInfo] = useState<LastScanInfo | null>(null);
-  const [streamMetrics, setStreamMetrics] = useState<StreamMetricsEvent | null>(null);
   const [calibrationSummary, setCalibrationSummary] = useState<CalibrationSummary>({});
   const [calibratingAnchor, setCalibratingAnchor] = useState<string | null>(null);
   const [syncingHudLayout, setSyncingHudLayout] = useState(false);
@@ -1765,7 +1764,7 @@ export function App() {
   const handleScannerPushEvent = useCallback(
     (ev: ScannerPushEvent) => {
       if (ev.event === 'stream_metrics') {
-        setStreamMetrics(ev);
+        telemetryStore.setStreamMetrics(ev);
         return;
       }
 
@@ -2387,7 +2386,7 @@ export function App() {
         hudLayout: state.hudLayout ?? null,
         calibration: calibrationSummary,
       },
-      streamMetrics,
+      streamMetrics: telemetryStore.getStreamMetrics(),
       lastProbe,
       lastOcr: lastOcrDebugRef.current,
       lastCardOcr: lastCardOcrDebug,
@@ -2411,7 +2410,6 @@ export function App() {
     state.selectedMonitor,
     state.streamFps,
     state.visitingMode,
-    streamMetrics,
   ]);
 
   const handleExportBugReport = useCallback(async () => {
@@ -2569,7 +2567,7 @@ export function App() {
 
     if (effectiveFps <= 0) {
       streamDesiredRef.current = false;
-      setStreamMetrics(null);
+      telemetryStore.setStreamMetrics(null);
       stopAll();
       return;
     }
@@ -3111,7 +3109,6 @@ export function App() {
           monitors={monitors}
           hasGeminiKey={hasGeminiKey}
           lastScanInfo={lastScanInfo}
-          streamMetrics={streamMetrics}
           calibrationSummary={calibrationSummary}
           calibratingAnchor={calibratingAnchor}
           undoNotice={undoNotice}
@@ -3288,7 +3285,6 @@ export function App() {
         isClickThrough={isClickThrough}
         isScanning={isScanning}
         lastScanInfo={lastScanInfo}
-        streamMetrics={streamMetrics}
         updateStatus={updateStatus}
         onInstallUpdate={handleInstallUpdate}
         undoNotice={undoNotice}

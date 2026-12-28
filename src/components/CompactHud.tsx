@@ -39,6 +39,7 @@ import {
   getNextRebirthProgress,
   getUpcomingNeeds,
 } from '../lib/sellAdvisor';
+import { useStreamMetrics } from '../store/telemetryStore';
 import type { TrackerState } from '../store/useTrackerStore';
 import type {
   AdvisorOptions,
@@ -62,7 +63,7 @@ interface CompactHudProps {
   isClickThrough: boolean;
   isScanning: boolean;
   lastScanInfo: LastScanInfo | null;
-  streamMetrics: StreamMetricsEvent | null;
+  streamMetrics?: StreamMetricsEvent | null;
   updateStatus?: UpdateStatusEvent | null;
   onInstallUpdate?: () => void;
   undoNotice: UndoableNotice | null;
@@ -105,6 +106,51 @@ interface CompactHudProps {
 type FilterTab = 'sell' | 'all' | 'keep' | 'needed' | 'friends';
 
 const ALL_DROIDS = Object.values(GAME_DATA.droids).sort((a, b) => a.name.localeCompare(b.name));
+
+interface CompactHudLivePillProps {
+  autoScanEnabled: boolean;
+  lastScanInfo: LastScanInfo | null;
+  onToggleAutoScan: () => void;
+  streamMetricsOverride?: StreamMetricsEvent | null;
+}
+
+const CompactHudLivePill: React.FC<CompactHudLivePillProps> = React.memo(
+  ({ autoScanEnabled, lastScanInfo, onToggleAutoScan, streamMetricsOverride }) => {
+    const streamMetrics = useStreamMetrics(streamMetricsOverride);
+    return (
+      <button
+        type="button"
+        onClick={onToggleAutoScan}
+        title={
+          autoScanEnabled
+            ? streamMetrics
+              ? `${streamMetrics.engine || 'Live'} · ${streamMetrics.fps.toFixed(0)} FPS (${streamMetrics.captureMs.toFixed(1)}ms)`
+              : `Watcher Active${lastScanInfo ? ` · ${lastScanInfo.elapsedMs}ms` : ''}`
+            : 'Watcher Paused — click to start'
+        }
+        className={`mr-0.5 inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10.5px] font-semibold whitespace-nowrap transition-colors ${
+          autoScanEnabled
+            ? 'border-white/[0.16] bg-white/[0.08] text-slate-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.2)] hover:bg-white/[0.14]'
+            : 'border-white/[0.09] bg-white/[0.03] text-slate-400 hover:text-slate-200'
+        }`}
+      >
+        <span
+          className={`h-1.5 w-1.5 rounded-full ${
+            autoScanEnabled ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'
+          }`}
+          aria-hidden="true"
+        />
+        <span>
+          {autoScanEnabled
+            ? streamMetrics
+              ? `Live · ${streamMetrics.fps.toFixed(0)}`
+              : 'Live'
+            : 'Paused'}
+        </span>
+      </button>
+    );
+  }
+);
 
 export const CompactHud: React.FC<CompactHudProps> = ({
   state,
@@ -369,36 +415,12 @@ export const CompactHud: React.FC<CompactHudProps> = ({
           </div>
 
           <div className="app-no-drag flex items-center gap-0 shrink-0">
-            <button
-              type="button"
-              onClick={onToggleAutoScan}
-              title={
-                state.autoScanEnabled
-                  ? streamMetrics
-                    ? `${streamMetrics.engine || 'Live'} · ${streamMetrics.fps.toFixed(0)} FPS (${streamMetrics.captureMs.toFixed(1)}ms)`
-                    : `Watcher Active${lastScanInfo ? ` · ${lastScanInfo.elapsedMs}ms` : ''}`
-                  : 'Watcher Paused — click to start'
-              }
-              className={`mr-0.5 inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10.5px] font-semibold whitespace-nowrap transition-colors ${
-                state.autoScanEnabled
-                  ? 'border-white/[0.16] bg-white/[0.08] text-slate-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.2)] hover:bg-white/[0.14]'
-                  : 'border-white/[0.09] bg-white/[0.03] text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              <span
-                className={`h-1.5 w-1.5 rounded-full ${
-                  state.autoScanEnabled ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'
-                }`}
-                aria-hidden="true"
-              />
-              <span>
-                {state.autoScanEnabled
-                  ? streamMetrics
-                    ? `Live · ${streamMetrics.fps.toFixed(0)}`
-                    : 'Live'
-                  : 'Paused'}
-              </span>
-            </button>
+            <CompactHudLivePill
+              autoScanEnabled={state.autoScanEnabled}
+              lastScanInfo={lastScanInfo}
+              onToggleAutoScan={onToggleAutoScan}
+              streamMetricsOverride={streamMetrics}
+            />
 
             <button
               type="button"
