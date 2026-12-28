@@ -608,7 +608,9 @@ export const CompactHud: React.FC<CompactHudProps> = ({
           verdict={activeCardVerdict}
           timeline={activeCardTimeline}
           friendMatches={activeCardFriendMatches}
-          isIconic={Boolean(activeCardToast.isIconic)}
+          isIconic={Boolean(
+            activeCardToast.isIconic || GAME_DATA.droids[activeCardToast.droidId]?.rarity === 'ICONIC'
+          )}
         />
       )}
 

@@ -1,7 +1,10 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
-import { getCurrentWindow } from '@tauri-apps/api/window';
 import { getModalSafeRect, resolveRawInputToAction } from './frameDetector';
+import {
+  createOverlayBridgeMethods,
+  installDragRegionListener,
+  subscribeTauriEvent,
+} from './overlayBridge';
 import {
   HUD_METRIC_SUFFIX_RE,
   hudUpdateToRois,
@@ -15,7 +18,6 @@ import {
 } from './textFirstParser';
 import type { ParsedHudUpdate, ParsedSelectDroidCard } from './ocrParser';
 import type {
-  CardToastPayload,
   DroidHudBridge,
   RawInputEvent,
   ScannerPushEvent,
@@ -101,27 +103,6 @@ function combineHudPasses(
   return scoreHudCompleteness(p2) > scoreHudCompleteness(p1)
     ? mergeHudUpdates(p2, p1)
     : mergeHudUpdates(p1, p2);
-}
-
-function subscribeTauriEvent<T = unknown>(
-  eventName: string,
-  handler: (payload: T) => void
-): () => void {
-  let unsub: (() => void) | null = null;
-  let disposed = false;
-  void listen<T>(eventName, (ev) => {
-    if (!disposed) handler(ev.payload);
-  }).then((u) => {
-    if (disposed) u();
-    else unsub = u;
-  });
-  return () => {
-    if (disposed) return;
-    disposed = true;
-    const fn = unsub;
-    unsub = null;
-    fn?.();
-  };
 }
 
 function parseVisionInspectPayload(raw: NativeVisionInspectPayload) {
@@ -243,17 +224,7 @@ export function installTauriBridgeIfPresent(): void {
   if (window.droidHud?.isDesktop) return;
   if (!isTauri()) return;
 
-  // Enable native frameless window dragging on `.app-drag` regions in WebView2
-  // (Electron handles `-webkit-app-region: drag`, while Tauri uses `startDragging()`).
-  document.addEventListener('mousedown', (ev) => {
-    if (ev.button !== 0) return;
-    const target = ev.target as HTMLElement | null;
-    if (!target) return;
-    if (target.closest('.app-no-drag, button, input, select, textarea, a')) return;
-    if (target.closest('.app-drag')) {
-      void getCurrentWindow().startDragging();
-    }
-  });
+  installDragRegionListener();
 
   let lastCenterKind = 'hud';
   let prevCenterKind = 'hud';
@@ -697,24 +668,7 @@ export function installTauriBridgeIfPresent(): void {
     installUpdate: () => invoke('updater_install'),
     onUpdaterStatus: (cb) =>
       subscribeTauriEvent<Parameters<typeof cb>[0]>('updater:status', cb),
-    showCardToast: (payload, monitorIndex = -1) =>
-      invoke('toast_show', { payload, monitorIndex }),
-    markToastReady: () => invoke<CardToastPayload | null>('toast_ready'),
-    resizeCardToast: (height, monitorIndex = -1) =>
-      invoke('toast_resize', { height, monitorIndex }),
-    hideCardToast: () => invoke('toast_hide'),
-    onCardToastData: (cb) =>
-      subscribeTauriEvent<Parameters<typeof cb>[0]>('toast:data', cb),
-    openBuddyWindow: (payload) => invoke('buddy_open', { payload }),
-    updateBuddyData: (payload) => invoke('buddy_update', { payload }),
-    closeBuddyWindow: () => invoke('buddy_close'),
-    resizeBuddyWindow: (width, height, finalize = false, x, y) =>
-      invoke('buddy_resize', { width, height, finalize, x, y }),
-    markBuddyReady: () => invoke('buddy_mark_ready'),
-    onBuddyData: (cb) =>
-      subscribeTauriEvent<Parameters<typeof cb>[0]>('buddy:data', cb),
-    onBuddyWindowClosed: (cb) =>
-      subscribeTauriEvent('hud:buddy-window-closed', () => cb()),
+    ...createOverlayBridgeMethods(),
   };
 
   window.droidHud = bridge;

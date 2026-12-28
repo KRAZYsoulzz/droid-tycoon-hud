@@ -305,13 +305,15 @@ describe('Telemetry Store Isolation & Roadmap Memoization', () => {
     vi.restoreAllMocks();
   });
 
-  function mount(element: React.ReactElement) {
+  async function mount(element: React.ReactElement) {
     const container = doc.createElement('div');
     doc.body.appendChild(container);
     const root = createRoot(container as unknown as Element);
     roots.push(root);
-    act(() => {
+    await act(async () => {
       root.render(element);
+      await Promise.resolve();
+      await new Promise((resolve) => setTimeout(resolve, 0));
     });
     return { container, root };
   }
@@ -349,7 +351,7 @@ describe('Telemetry Store Isolation & Roadmap Memoization', () => {
       appRenders += 1;
       return App();
     };
-    const { container } = mount(<TrackedApp />);
+    const { container } = await mount(<TrackedApp />);
     await act(async () => {
       await new Promise((r) => setTimeout(r, 0));
     });
@@ -368,7 +370,9 @@ describe('Telemetry Store Isolation & Roadmap Memoization', () => {
     expect(container.textContent).toContain('Live · 30');
   });
 
-  it('produces 0 re-renders in CommandDeck, CompactHud, MiniHud, TopBarHud, RebirthRoadmapView, and DroidexView across 20 stream_metrics ticks while updating leaf nodes', () => {
+  it('produces 0 re-renders in CommandDeck, CompactHud, MiniHud, TopBarHud, RebirthRoadmapView, and DroidexView across 20 stream_metrics ticks while updating leaf nodes', async () => {
+    // Pre-warm lazy CommandDeck tab chunk so Suspense resolves deterministically inside mount's act()
+    await import('../../components/deck/WatcherStudioView');
     const baseState = {
       ...createInitialState(true),
       cycleId: 'RBC1' as const,
@@ -424,7 +428,7 @@ describe('Telemetry Store Isolation & Roadmap Memoization', () => {
       return DroidexView(props);
     };
 
-    const { container } = mount(
+    const { container } = await mount(
       <div>
         <TrackedCommandDeck
           state={baseState}
@@ -560,7 +564,7 @@ describe('Telemetry Store Isolation & Roadmap Memoization', () => {
     expect(container.textContent).toContain('30 FPS');
   });
 
-  it('benchmark: RebirthRoadmapView calls findBestMatchForReq at most 150 times on inventory change and 0 times across 10 stream_metrics ticks', () => {
+  it('benchmark: RebirthRoadmapView calls findBestMatchForReq at most 150 times on inventory change and 0 times across 10 stream_metrics ticks', async () => {
     const spy = vi.spyOn(sellAdvisor, 'findBestMatchForReq');
     const baseState = {
       ...createInitialState(true),
@@ -576,7 +580,7 @@ describe('Telemetry Store Isolation & Roadmap Memoization', () => {
     );
     const noop = () => {};
 
-    const { root } = mount(
+    const { root } = await mount(
       <RebirthRoadmapView
         state={baseState}
         remainingNeeds={remainingNeeds}
