@@ -382,61 +382,19 @@ pub fn scan_scourgedex_grid(hdr: &HeaderSlice) -> Vec<ScourgedexCellScan> {
 
     for &(start, end) in &[(0usize, 11usize), (11usize, 21usize)] {
         let count = end - start;
-        let sheet_w = CELL_W + PAD_X * 2;
-        let sheet_h = count * (CELL_H + PAD_Y) + PAD_Y;
-        let mut sheet = vec![0u8; sheet_w * sheet_h * 4];
-        for px in sheet.chunks_exact_mut(4) {
-            px[3] = 255;
-        }
-        for i in start..end {
-            let r = i / 7;
-            let c = i % 7;
-            let cx = COL_CENTERS[c];
-            if let Some((lbl, lw, lh)) =
+        if let Some(slot_lines) =
+            ocr_vertical_sprite_sheet(count, CELL_W, CELL_H, PAD_X, PAD_Y, |slot| {
+                let i = start + slot;
+                let r = i / 7;
+                let c = i % 7;
+                let cx = COL_CENTERS[c];
                 slice_norm_from_header(hdr, cx - 0.043, ROW_LBL_TOP[r], cx + 0.043, ROW_LBL_BOT[r])
-            {
-                let resized = resize_rgba_bilinear(&lbl, lw, lh, CELL_W, CELL_H);
-                let slot = i - start;
-                blit_rgba_into(
-                    &mut sheet,
-                    sheet_w,
-                    &resized,
-                    CELL_W,
-                    CELL_H,
-                    PAD_X,
-                    PAD_Y + slot * (CELL_H + PAD_Y),
-                );
-            }
-        }
-        let ocr_res = detect_rgba(&sheet, sheet_w, sheet_h);
-        if ocr_res.ok {
-            let y_scale = (sheet_h as f32) / (ocr_res.resized_image_height.max(1) as f32);
-            let mut buckets: Vec<Vec<(f32, String)>> = vec![Vec::new(); count];
-            for tb in ocr_res.texts {
-                let y0 = tb.bbox[0][1].min(tb.bbox[1][1]) * y_scale;
-                let y1 = tb.bbox[2][1].max(tb.bbox[3][1]) * y_scale;
-                let cy = (y0 + y1) * 0.5;
-                let slot_f = (cy - (PAD_Y as f32) * 0.5) / ((CELL_H + PAD_Y) as f32);
-                if slot_f >= 0.0 {
-                    let slot = slot_f as usize;
-                    if slot < count {
-                        let cleaned = tb.text.trim().to_string();
-                        if !cleaned.is_empty() {
-                            buckets[slot].push((y0, cleaned));
-                        }
-                    }
+            })
+        {
+            for (slot, lines) in slot_lines.into_iter().enumerate() {
+                if !lines.is_empty() {
+                    cell_labels[start + slot] = lines.join(" ");
                 }
-            }
-            for (slot, mut parts) in buckets.into_iter().enumerate() {
-                if parts.is_empty() {
-                    continue;
-                }
-                parts.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-                cell_labels[start + slot] = parts
-                    .into_iter()
-                    .map(|(_, s)| s)
-                    .collect::<Vec<_>>()
-                    .join(" ");
             }
         }
     }
@@ -688,6 +646,69 @@ pub fn scan_droidex_kyber_filter(hdr: &HeaderSlice) -> Option<String> {
     Some(label.to_string())
 }
 
+fn ocr_vertical_sprite_sheet(
+    count: usize,
+    cell_w: usize,
+    cell_h: usize,
+    pad_x: usize,
+    pad_y: usize,
+    mut crop_at: impl FnMut(usize) -> Option<(Vec<u8>, usize, usize)>,
+) -> Option<Vec<Vec<String>>> {
+    let sheet_w = cell_w + pad_x * 2;
+    let sheet_h = count * (cell_h + pad_y) + pad_y;
+    let mut sheet = vec![0u8; sheet_w * sheet_h * 4];
+    for px in sheet.chunks_exact_mut(4) {
+        px[3] = 255;
+    }
+
+    for slot in 0..count {
+        if let Some((lbl, lw, lh)) = crop_at(slot) {
+            let resized = resize_rgba_bilinear(&lbl, lw, lh, cell_w, cell_h);
+            blit_rgba_into(
+                &mut sheet,
+                sheet_w,
+                &resized,
+                cell_w,
+                cell_h,
+                pad_x,
+                pad_y + slot * (cell_h + pad_y),
+            );
+        }
+    }
+
+    let ocr_res = detect_rgba(&sheet, sheet_w, sheet_h);
+    if !ocr_res.ok {
+        return None;
+    }
+
+    let y_scale = (sheet_h as f32) / (ocr_res.resized_image_height.max(1) as f32);
+    let mut buckets: Vec<Vec<(f32, String)>> = vec![Vec::new(); count];
+    for tb in ocr_res.texts {
+        let y0 = tb.bbox[0][1].min(tb.bbox[1][1]) * y_scale;
+        let y1 = tb.bbox[2][1].max(tb.bbox[3][1]) * y_scale;
+        let cy = (y0 + y1) * 0.5;
+        let slot_f = (cy - (pad_y as f32) * 0.5) / ((cell_h + pad_y) as f32);
+        if slot_f >= 0.0 {
+            let slot = slot_f as usize;
+            if slot < count {
+                let cleaned = tb.text.trim().to_string();
+                if !cleaned.is_empty() {
+                    buckets[slot].push((y0, cleaned));
+                }
+            }
+        }
+    }
+
+    let sorted = buckets
+        .into_iter()
+        .map(|mut parts| {
+            parts.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+            parts.into_iter().map(|(_, s)| s).collect()
+        })
+        .collect();
+    Some(sorted)
+}
+
 /// Scans all 10 slots of the 5x2 SELECT DROID modal grid (used by Syndicate & Scourgedex turn-ins)
 /// via a single vertical strip OCR pass and returns each card's OCR lines + clickable screen rect.
 pub fn scan_select_droid_grid(hdr: &HeaderSlice) -> Vec<SelectDroidSlotScan> {
@@ -699,67 +720,26 @@ pub fn scan_select_droid_grid(hdr: &HeaderSlice) -> Vec<SelectDroidSlotScan> {
     const PAD_X: usize = 16;
     const PAD_Y: usize = 18;
 
-    let sheet_w = CELL_W + PAD_X * 2;
-    let sheet_h = 10 * (CELL_H + PAD_Y) + PAD_Y;
-    let mut sheet = vec![0u8; sheet_w * sheet_h * 4];
-    for px in sheet.chunks_exact_mut(4) {
-        px[3] = 255;
-    }
-
-    for i in 0..10usize {
+    let Some(slot_lines) = ocr_vertical_sprite_sheet(10, CELL_W, CELL_H, PAD_X, PAD_Y, |i| {
         let r = i / 5;
         let c = i % 5;
         let cx = COLS[c];
-        if let Some((lbl, lw, lh)) =
-            slice_norm_from_header(hdr, cx - 0.062, ROW_LBL[r].0, cx + 0.062, ROW_LBL[r].1)
-        {
-            let resized = resize_rgba_bilinear(&lbl, lw, lh, CELL_W, CELL_H);
-            blit_rgba_into(
-                &mut sheet,
-                sheet_w,
-                &resized,
-                CELL_W,
-                CELL_H,
-                PAD_X,
-                PAD_Y + i * (CELL_H + PAD_Y),
-            );
-        }
-    }
-
-    let ocr_res = detect_rgba(&sheet, sheet_w, sheet_h);
-    if !ocr_res.ok {
+        slice_norm_from_header(hdr, cx - 0.062, ROW_LBL[r].0, cx + 0.062, ROW_LBL[r].1)
+    }) else {
         return Vec::new();
-    }
-    let y_scale = (sheet_h as f32) / (ocr_res.resized_image_height.max(1) as f32);
-    let mut buckets: Vec<Vec<(f32, String)>> = vec![Vec::new(); 10];
-    for tb in ocr_res.texts {
-        let y0 = tb.bbox[0][1].min(tb.bbox[1][1]) * y_scale;
-        let y1 = tb.bbox[2][1].max(tb.bbox[3][1]) * y_scale;
-        let cy = (y0 + y1) * 0.5;
-        let slot_f = (cy - (PAD_Y as f32) * 0.5) / ((CELL_H + PAD_Y) as f32);
-        if slot_f >= 0.0 {
-            let slot = slot_f as usize;
-            if slot < 10 {
-                let cleaned = tb.text.trim().to_string();
-                if !cleaned.is_empty() {
-                    buckets[slot].push((y0, cleaned));
-                }
-            }
-        }
-    }
+    };
 
     let mut out = Vec::new();
-    for (i, mut parts) in buckets.into_iter().enumerate() {
-        if parts.is_empty() {
+    for (i, lines) in slot_lines.into_iter().enumerate() {
+        if lines.is_empty() {
             continue;
         }
-        parts.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
         let r = i / 5;
         let c = i % 5;
         let cx = COLS[c] as f32;
         out.push(SelectDroidSlotScan {
             index: i,
-            lines: parts.into_iter().map(|(_, s)| s).collect(),
+            lines,
             x0: (cx - 0.062).max(0.0),
             y0: ROW_CLICK[r].0 as f32,
             x1: (cx + 0.062).min(1.0),
