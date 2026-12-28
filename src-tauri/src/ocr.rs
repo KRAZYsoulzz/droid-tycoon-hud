@@ -544,7 +544,65 @@ fn recognize_micro_batch_with_mode(
         .collect()
 }
 
+pub(crate) fn rect_intersects_any(
+    bx0: f32,
+    by0: f32,
+    bx1: f32,
+    by1: f32,
+    skip_rects: &[(f32, f32, f32, f32)],
+) -> bool {
+    skip_rects.iter().any(|&(sx0, sy0, sx1, sy1)| {
+        sx1 > sx0 && sy1 > sy0 && bx0 < sx1 && bx1 > sx0 && by0 < sy1 && by1 > sy0
+    })
+}
+
+pub(crate) fn box_intersects_skip_rects(
+    tb: &OcrTextBox,
+    img_w: usize,
+    img_h: usize,
+    skip_rects: &[(f32, f32, f32, f32)],
+) -> bool {
+    if skip_rects.is_empty() {
+        return false;
+    }
+    let rw = img_w.max(1) as f32;
+    let rh = img_h.max(1) as f32;
+    let bx0 = tb.bbox.iter().map(|p| p[0]).fold(f32::INFINITY, f32::min) / rw;
+    let by0 = tb.bbox.iter().map(|p| p[1]).fold(f32::INFINITY, f32::min) / rh;
+    let bx1 = tb.bbox.iter().map(|p| p[0]).fold(f32::NEG_INFINITY, f32::max) / rw;
+    let by1 = tb.bbox.iter().map(|p| p[1]).fold(f32::NEG_INFINITY, f32::max) / rh;
+    rect_intersects_any(bx0, by0, bx1, by1, skip_rects)
+}
+
+/// Drops raw OCR boxes intersecting any normalized `(x0, y0, x1, y1)` skip rectangle before
+/// grouping boxes on the same horizontal midline into rows.
+pub(crate) fn filter_and_group_boxes(
+    raw_lines: Vec<OcrTextBox>,
+    img_w: usize,
+    img_h: usize,
+    skip_rects: &[(f32, f32, f32, f32)],
+) -> Vec<OcrTextBox> {
+    let filtered = if skip_rects.is_empty() {
+        raw_lines
+    } else {
+        raw_lines
+            .into_iter()
+            .filter(|tb| !box_intersects_skip_rects(tb, img_w, img_h, skip_rects))
+            .collect()
+    };
+    group_boxes_by_row(filtered)
+}
+
 pub fn detect_rgba(rgba: &[u8], width: usize, height: usize) -> OcrDetectResult {
+    detect_rgba_excluding(rgba, width, height, &[])
+}
+
+pub fn detect_rgba_excluding(
+    rgba: &[u8],
+    width: usize,
+    height: usize,
+    skip_rects: &[(f32, f32, f32, f32)],
+) -> OcrDetectResult {
     let t0 = Instant::now();
     if width == 0 || height == 0 || rgba.len() < width * height * 4 {
         return OcrDetectResult::err(0, width, height, "Truncated or empty RGBA buffer");
@@ -622,11 +680,24 @@ pub fn detect_rgba(rgba: &[u8], width: usize, height: usize) -> OcrDetectResult 
     // 2. Extract text boxes and prepare recognition crops completely outside any lock.
     let det_boxes = extract_text_boxes(&prob_map, out_w, out_h, 0.03);
     let mut prepared: Vec<PreparedRecBox> = Vec::with_capacity(det_boxes.len());
+    let det_w_f = det_w.max(1) as f32;
+    let det_h_f = det_h.max(1) as f32;
     for (orig_idx, (x0, y0, x1, y1)) in det_boxes.into_iter().enumerate() {
         let cw = x1 - x0;
         let ch = y1 - y0;
         // Skip massive full-frame background blobs that can never be text lines.
         if ch > (det_h * 45) / 100 && cw > (det_w * 40) / 100 {
+            continue;
+        }
+        if !skip_rects.is_empty()
+            && rect_intersects_any(
+                (x0 as f32) / det_w_f,
+                (y0 as f32) / det_h_f,
+                (x1 as f32) / det_w_f,
+                (y1 as f32) / det_h_f,
+                skip_rects,
+            )
+        {
             continue;
         }
         let crop = crop_rgba(&resized, det_w, x0, y0, x1, y1);
@@ -680,7 +751,7 @@ pub fn detect_rgba(rgba: &[u8], width: usize, height: usize) -> OcrDetectResult 
     indexed_lines.sort_by_key(|(orig_idx, _)| *orig_idx);
     let raw_lines: Vec<OcrTextBox> = indexed_lines.into_iter().map(|(_, tb)| tb).collect();
 
-    let grouped = group_boxes_by_row(raw_lines);
+    let grouped = filter_and_group_boxes(raw_lines, det_w, det_h, skip_rects);
     OcrDetectResult {
         ok: true,
         elapsed_ms: t0.elapsed().as_millis() as u64,
@@ -744,6 +815,64 @@ mod tests {
         let res = detect_rgba(&[0u8; 4], 4, 4);
         assert!(!res.ok);
         assert!(res.error.is_some());
+    }
+
+    fn make_box(text: &str, x0: f32, y0: f32, x1: f32, y1: f32) -> OcrTextBox {
+        OcrTextBox {
+            text: text.to_string(),
+            mean: 0.95,
+            bbox: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]],
+        }
+    }
+
+    #[test]
+    fn filter_and_group_boxes_drops_overlay_before_same_row_merge() {
+        // Game text on the left and overlay text on the right share the exact same horizontal midline.
+        // Without pre-merge filtering, group_boxes_by_row merges them into "CREDITS 1.2M REBIRTH 30"
+        // with a shifted midpoint outside the overlay rect.
+        let raw = vec![
+            make_box("CREDITS", 40.0, 100.0, 160.0, 130.0),
+            make_box("1.2M", 180.0, 100.0, 260.0, 130.0),
+            make_box("REBIRTH 30", 720.0, 100.0, 920.0, 130.0),
+        ];
+        let skip_rects = [(0.70, 0.08, 0.98, 0.22)];
+        let grouped = filter_and_group_boxes(raw, 1000, 1000, &skip_rects);
+
+        assert_eq!(grouped.len(), 1);
+        assert_eq!(grouped[0].text, "CREDITS 1.2M");
+        assert_eq!(grouped[0].bbox[0][0], 40.0);
+        assert_eq!(grouped[0].bbox[2][0], 260.0);
+    }
+
+    #[test]
+    fn filter_and_group_boxes_uses_rect_intersection_not_midpoint_only() {
+        // Box midpoint is at x=0.65 (outside skip_rect 0.70..0.95), but its right edge (0.74)
+        // intersects the skip_rect -> must be dropped.
+        let partial_overlap = make_box("OVERLAY EDGE", 560.0, 200.0, 740.0, 230.0);
+        // Box right edge touches x=0.70 without overlapping -> must be preserved.
+        let adjacent_game = make_box("LIVE GAME", 500.0, 300.0, 700.0, 330.0);
+        let skip_rects = [(0.70, 0.15, 0.95, 0.40)];
+
+        let grouped = filter_and_group_boxes(
+            vec![partial_overlap, adjacent_game],
+            1000,
+            1000,
+            &skip_rects,
+        );
+
+        assert_eq!(grouped.len(), 1);
+        assert_eq!(grouped[0].text, "LIVE GAME");
+    }
+
+    #[test]
+    fn filter_and_group_boxes_preserves_all_boxes_when_skip_rects_empty() {
+        let raw = vec![
+            make_box("KYBER", 100.0, 100.0, 180.0, 130.0),
+            make_box("EPIC", 190.0, 100.0, 260.0, 130.0),
+        ];
+        let grouped = filter_and_group_boxes(raw, 1000, 1000, &[]);
+        assert_eq!(grouped.len(), 1);
+        assert_eq!(grouped[0].text, "KYBER EPIC");
     }
 
     #[test]
