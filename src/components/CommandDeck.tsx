@@ -8,7 +8,11 @@ import {
   VARIANT_RANK,
   VARIANT_STYLES,
 } from '../data';
-import { getNextRebirthProgress, getUpcomingNeeds } from '../lib/sellAdvisor';
+import {
+  getNextRebirthProgress,
+  getUpcomingNeeds,
+  type NextRebirthProgress,
+} from '../lib/sellAdvisor';
 import type { TrackerState } from '../store/useTrackerStore';
 import type {
   AdvisorOptions,
@@ -18,6 +22,7 @@ import type {
   SellVerdict,
   SuperRebirthGoal,
   UndoableNotice,
+  UpcomingNeed,
   VariantId,
 } from '../types/game';
 import type {
@@ -46,6 +51,8 @@ interface CommandDeckProps {
   state: TrackerState;
   appVersion?: string;
   verdicts: Record<string, SellVerdict>;
+  nextRbProgress?: NextRebirthProgress;
+  upcomingNeeds?: UpcomingNeed[];
   activeTab: DeckTab;
   isScanning: boolean;
   monitors: MonitorOption[];
@@ -154,6 +161,8 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
   state,
   appVersion,
   verdicts,
+  nextRbProgress,
+  upcomingNeeds: upcomingNeedsProp,
   activeTab,
   isScanning,
   monitors,
@@ -226,28 +235,18 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
 }) => {
   const [showCycleFinder, setShowCycleFinder] = useState(false);
 
-  const nextRb = useMemo(
-    () => getNextRebirthProgress(state.inventory, state.cycleId, state.currentRebirth),
-    [state.inventory, state.cycleId, state.currentRebirth]
-  );
+  const nextRb =
+    nextRbProgress ?? getNextRebirthProgress(state.inventory, state.cycleId, state.currentRebirth);
 
-  const upcomingNeeds = useMemo(
-    () =>
-      getUpcomingNeeds(
-        state.inventory,
-        state.cycleId,
-        state.currentRebirth,
-        state.advisorOptions.lookaheadScope,
-        state.advisorOptions.targetRebirth
-      ),
-    [
+  const upcomingNeeds =
+    upcomingNeedsProp ??
+    getUpcomingNeeds(
       state.inventory,
       state.cycleId,
       state.currentRebirth,
       state.advisorOptions.lookaheadScope,
-      state.advisorOptions.targetRebirth,
-    ]
-  );
+      state.advisorOptions.targetRebirth
+    );
 
   const remainingNeeds = useMemo(
     () => upcomingNeeds.filter((n) => n.status !== 'READY'),
@@ -278,13 +277,19 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
   }, [state.droidex]);
 
   const readyFusionCount = useMemo(() => {
+    const eligibleCounts = new Map<string, number>();
+    for (const item of state.inventory) {
+      if ((VARIANT_RANK[item.variant] ?? 1) >= 1) {
+        eligibleCounts.set(item.droidId, (eligibleCounts.get(item.droidId) ?? 0) + 1);
+      }
+    }
     let count = 0;
     for (const ingredients of Object.values(GAME_DATA.fusionRecipes)) {
-      const pool = state.inventory.map((i) => ({ ...i }));
+      const used = new Map<string, number>();
       const ready = ingredients.every((ing) => {
-        const idx = pool.findIndex((p) => p.droidId === ing && (VARIANT_RANK[p.variant] ?? 1) >= 1);
-        if (idx === -1) return false;
-        pool.splice(idx, 1);
+        const nextUsed = (used.get(ing) ?? 0) + 1;
+        if (nextUsed > (eligibleCounts.get(ing) ?? 0)) return false;
+        used.set(ing, nextUsed);
         return true;
       });
       if (ready) count++;

@@ -4,10 +4,12 @@ import {
   DEFAULT_ADVISOR_OPTIONS,
   evaluateInventory,
   evaluateScannedCardVerdict,
+  findBestMatchForReq,
   getDroidNeedTimeline,
   getNewlySafeToSellAfterRebirth,
   getNextRebirthProgress,
   getUpcomingNeeds,
+  indexInventoryByDroid,
 } from '../sellAdvisor';
 import type { OwnedDroid } from '../../types/game';
 
@@ -656,5 +658,128 @@ describe('sellAdvisor', () => {
       kyberColor: 'BLUE',
     });
     expect(blueScan?.kind).toBe('SAFE_TO_SELL');
+  });
+
+  it('produces identical results for findBestMatchForReq with and without pre-indexed byDroid map', () => {
+    const inv: OwnedDroid[] = [
+      mkDroid('load_base', 'LOADLIFTER', 'BASE'),
+      mkDroid('lowmo_gold', 'LOW-MO', 'GOLD'),
+      mkDroid('riv_kyb', 'RIV-3T', 'KYBER', 'work', 'BLUE'),
+      mkDroid('j_scourge', 'J09-4MN', 'SCOURGE'),
+      mkDroid('j_stellar', 'J09-4MN', 'STELLAR'),
+    ];
+    const byDroid = indexInventoryByDroid(inv);
+
+    // 1. Direct match vs fusion shortcut met
+    expect(findBestMatchForReq(inv, 'LOADLIFTER', 'GOLD', null, byDroid)).toEqual(
+      findBestMatchForReq(inv, 'LOADLIFTER', 'GOLD', null)
+    );
+    expect(findBestMatchForReq(inv, 'LOADLIFTER', 'GOLD', null, byDroid).shortcutBy).toBe('LOW-MO');
+
+    // 2. Upgrade options ordering (direct + covering fusion)
+    const upgradeIndexed = findBestMatchForReq(inv, 'LOADLIFTER', 'GALACTIC', null, byDroid);
+    const upgradeUnindexed = findBestMatchForReq(inv, 'LOADLIFTER', 'GALACTIC', null);
+    expect(upgradeIndexed).toEqual(upgradeUnindexed);
+    expect(upgradeIndexed.upgradeOptions?.length).toBeGreaterThanOrEqual(2);
+
+    // 3. Colored Kyber + Scourge reachability (Scourge cannot reach YELLOW KYBER, so STELLAR is chosen)
+    const coloredIndexed = findBestMatchForReq(inv, 'J09-4MN', 'KYBER', 'YELLOW', byDroid);
+    const coloredUnindexed = findBestMatchForReq(inv, 'J09-4MN', 'KYBER', 'YELLOW');
+    expect(coloredIndexed).toEqual(coloredUnindexed);
+    expect(coloredIndexed.upgradeCandidate?.uid).toBe('j_stellar');
+
+    // 4. Fusion shortcut meeting colored Kyber requirement
+    const rivIndexed = findBestMatchForReq(inv, 'RIC', 'KYBER', 'BLUE', byDroid);
+    const rivUnindexed = findBestMatchForReq(inv, 'RIC', 'KYBER', 'BLUE');
+    expect(rivIndexed).toEqual(rivUnindexed);
+    expect(rivIndexed.metBy?.uid).toBe('riv_kyb');
+    expect(rivIndexed.shortcutBy).toBe('RIV-3T');
+  });
+
+  it('reserves distinct physical copies for duplicate-ingredient fusion recipes', () => {
+    // Find a cycle & RB where a duplicate-ingredient fusion recipe (e.g. LOW-MO: A-LT, A-LT, LOADLIFTER)
+    // is required directly while A-LT itself is not required directly after that RB.
+    let targetCycle = GAME_DATA.cycles[0];
+    let targetFusion = '';
+    let dupIng = '';
+    let fromRb = 0;
+
+    outer: for (const [fusionId, ings] of Object.entries(GAME_DATA.fusionRecipes)) {
+      const repeated = ings.find((id, idx) => ings.indexOf(id) !== idx);
+      if (!repeated) continue;
+      for (const cycle of GAME_DATA.cycles) {
+        for (const step of cycle.steps) {
+          if (step.reqs.some((r) => r.droid === fusionId)) {
+            const laterSteps = cycle.steps.filter((s) => s.to > step.from && s.to <= step.to);
+            const ingDirectNeeded = laterSteps.some((s) => s.reqs.some((r) => r.droid === repeated));
+            const otherFusionsNeedIng = laterSteps.some((s) =>
+              s.reqs.some(
+                (r) => r.droid !== fusionId && GAME_DATA.fusionRecipes[r.droid]?.includes(repeated)
+              )
+            );
+            if (!ingDirectNeeded && !otherFusionsNeedIng) {
+              targetCycle = cycle;
+              targetFusion = fusionId;
+              dupIng = repeated;
+              fromRb = step.from;
+              break outer;
+            }
+          }
+        }
+      }
+    }
+
+    expect(targetFusion).not.toBe('');
+    const inv: OwnedDroid[] = [
+      mkDroid('ing_1', dupIng, 'BASE'),
+      mkDroid('ing_2', dupIng, 'BASE'),
+      mkDroid('ing_3', dupIng, 'BASE'),
+    ];
+    const verdicts = evaluateInventory(inv, targetCycle.id, fromRb, {
+      ...DEFAULT_ADVISOR_OPTIONS,
+      lookaheadScope: 'target',
+      targetRebirth: fromRb + 1,
+    });
+    // Both ingredient slots for the repeated ingredient are reserved; the 3rd copy is SAFE_TO_SELL
+    expect(verdicts['ing_1'].kind).toBe('KEEP_FUSION');
+    expect(verdicts['ing_1'].fusionTarget).toBe(targetFusion);
+    expect(verdicts['ing_2'].kind).toBe('KEEP_FUSION');
+    expect(verdicts['ing_2'].fusionTarget).toBe(targetFusion);
+    expect(verdicts['ing_3'].kind).toBe('SAFE_TO_SELL');
+  });
+
+  it('handles getUpcomingNeeds first-step matching for unmet, partially met, and all-READY droids', () => {
+    // On RBC3 at RB 24 (target RB 35): LOADLIFTER is required at RB 25 (BASE) and RB 33 (GALACTIC).
+    // 1. Unmet first step (missing) -> targets RB 25
+    const missingNeed = getUpcomingNeeds([], 'RBC3', 24, 'target', 35).find(
+      (n) => n.droidId === 'LOADLIFTER'
+    )!;
+    expect(missingNeed.status).toBe('MISSING');
+    expect(missingNeed.firstNeededRb).toBe(25);
+    expect(missingNeed.nextRequiredVariant).toBe('BASE');
+
+    // 2. First step met (BASE), second step unmet (GALACTIC at RB 33) -> advances to RB 33
+    const partialNeed = getUpcomingNeeds(
+      [mkDroid('ll_base', 'LOADLIFTER', 'BASE')],
+      'RBC3',
+      24,
+      'target',
+      35
+    ).find((n) => n.droidId === 'LOADLIFTER')!;
+    expect(partialNeed.status).toBe('NEEDS_UPGRADE');
+    expect(partialNeed.firstNeededRb).toBe(33);
+    expect(partialNeed.nextRequiredVariant).toBe('GALACTIC');
+
+    // 3. All steps met (GALACTIC) -> falls back to sortedReqs[0] (RB 25) with status READY
+    const readyNeed = getUpcomingNeeds(
+      [mkDroid('ll_gal', 'LOADLIFTER', 'GALACTIC')],
+      'RBC3',
+      24,
+      'target',
+      35
+    ).find((n) => n.droidId === 'LOADLIFTER')!;
+    expect(readyNeed.status).toBe('READY');
+    expect(readyNeed.firstNeededRb).toBe(25);
+    expect(readyNeed.nextRequiredVariant).toBe('BASE');
   });
 });
