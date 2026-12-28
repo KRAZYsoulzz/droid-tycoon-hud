@@ -1,3 +1,4 @@
+import { GAME_DATA } from '../data';
 import {
   extractHudCountOrMetric,
   extractHudRowTokens,
@@ -7,10 +8,13 @@ import {
   matchScourgedexDroidName,
   parseScannerFrame,
   type OcrScanOutput,
+  type ParsedDroidSlot,
   type ParsedFrameResult,
+  type ParsedFusionModal,
   type ParsedHudUpdate,
   type ParsedScourgedexEntry,
   type ParsedSelectDroidCard,
+  type ParsedTradeModal,
 } from './ocrParser';
 
 export interface ScourgedexCellScan {
@@ -113,6 +117,8 @@ export interface TextFirstBuildResult {
     | 'droidex_modal'
     | 'select_droid_modal'
     | 'hand_in_modal'
+    | 'trade_modal'
+    | 'fusion_modal'
     | 'hud';
   scan: OcrScanOutput;
   parsed: ParsedFrameResult;
@@ -208,6 +214,277 @@ function findMatchedControls(lines: SpatialLine[]): { keys: string[]; controlLin
     if (hit) controlLines.push(line);
   }
   return { keys: Array.from(keys), controlLines };
+}
+
+const MODAL_CHROME_LINE_RE =
+  /^(?:TRADE|TRADING|TRADE\s+OFFER|TRADE\s+COMPLETE[D]?|TRADE\s+SUCCESS(?:FUL)?|TRADE\s+ACCEPTED|TRADE\s+CANCEL+ED|TRADE\s+DECLINED|YOUR\s+OFFER|THEIR\s+OFFER|MY\s+OFFER|YOU\s+GIVE|YOU\s+RECEIVE|OFFERING|RECEIVING|ACCEPT|ACCEPTED|DECLINE|CANCEL|CONFIRM|CONFIRM\s+TRADE|READY|LOCK\s*IN|LOCKED|WAITING(?:\s+FOR\s+\w+)?|CLOSE|RETURN|FUSION|FUSION\s+STATION|FUSION\s+CHAMBER|FUSION\s+MACHINE|FUSION\s+RECIPE|FUSION\s+COMPLETE[D]?|FUSION\s+SUCCESS(?:FUL)?|DROID\s+FUSED|FUSE|FUSE\s+DROID|CRAFT|CRAFT\s+FUSION|INGREDIENTS?|REQUIRED|RESULT|TARGET|OUTPUT|SLOTS?|\d+\s*\/\s*\d+)$/i;
+
+const VARIANT_ONLY_RE =
+  /^(?:DEFAULT|BASE|GOLD|DIAMOND|RAINBOW|BESKAR|GALACTIC|STELLAR|KYBER|SCOURGE|GREEN|BLUE|PURPLE|YELLOW|RED|COMMON|RARE|EPIC|LEGENDARY|MYTHIC|ICONIC|INACTIVE|ACTIVE|\s)+$/i;
+
+interface PositionedDroidSlot extends ParsedDroidSlot {
+  lineIdx: number;
+  cx: number;
+  cy: number;
+  explicitVariant: boolean;
+}
+
+function extractPositionedSlotsFromLines(regionLines: SpatialLine[]): PositionedDroidSlot[] {
+  const consumedBadgeIndices = new Set<number>();
+  const slots: PositionedDroidSlot[] = [];
+
+  for (let i = 0; i < regionLines.length; i++) {
+    if (consumedBadgeIndices.has(i)) continue;
+    const line = regionLines[i];
+    const trimmed = line.cleanText.trim();
+    if (!trimmed || MODAL_CHROME_LINE_RE.test(trimmed) || VARIANT_ONLY_RE.test(trimmed)) {
+      continue;
+    }
+
+    const qtyMatch = trimmed.match(/(?:^|\s)(?:(\d)\s*[x×]|[x×]\s*(\d))(?=\s|$)/i);
+    const qty = qtyMatch ? Math.min(6, Math.max(1, Number(qtyMatch[1] ?? qtyMatch[2]))) : 1;
+    const withoutQty = trimmed
+      .replace(/(?:^|\s)(?:\d\s*[x×]|[x×]\s*\d)(?=\s|$)/gi, ' ')
+      .replace(/\(\s*\d+\s*\/\s*\d+\s*\)/g, ' ')
+      .replace(/\b(?:YOUR\s+OFFER|THEIR\s+OFFER|RESULT|OUTPUT|TARGET|INGREDIENT\s*\d*|SLOT\s*\d*)\b/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    if (!withoutQty || MODAL_CHROME_LINE_RE.test(withoutQty) || VARIANT_ONLY_RE.test(withoutQty)) {
+      continue;
+    }
+
+    // Strip variant/color tokens when matching the droid name so "GREEN KYBER GONK" or "GOLD MOUSE" resolves cleanly
+    const nameOnly = withoutQty
+      .replace(
+        /\b(?:DEFAULT|BASE|GOLD|DIAMOND|RAINBOW|BESKAR|GALACTIC|STELLAR|KYBER|SCOURGE|GREEN|BLUE|PURPLE|YELLOW|RED|COMMON|RARE|EPIC|LEGENDARY|MYTHIC|ICONIC)\b/gi,
+        ' '
+      )
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    const droidId = (nameOnly ? matchDroidName(nameOnly) : null) ?? matchDroidName(withoutQty);
+    if (!droidId) continue;
+
+    let kyberColor = extractKyberColorFromLines([trimmed]);
+    let variant = extractVariantFromLines([trimmed], true) ?? (kyberColor ? 'KYBER' : null);
+
+    // Check immediately adjacent sibling badge line (e.g. variant/color printed directly below or above the droid name)
+    if (!variant || (variant === 'KYBER' && !kyberColor)) {
+      for (let j = 0; j < regionLines.length; j++) {
+        if (j === i || consumedBadgeIndices.has(j)) continue;
+        const sib = regionLines[j];
+        const dy = Math.abs(sib.cy - line.cy);
+        const dx = Math.abs(sib.cx - line.cx);
+        if (dy > 0.085 || dx > 0.24) continue;
+        if (!VARIANT_ONLY_RE.test(sib.cleanText.trim())) continue;
+        const sibKc = extractKyberColorFromLines([sib.cleanText]);
+        const sibVar = extractVariantFromLines([sib.cleanText], true) ?? (sibKc ? 'KYBER' : null);
+        if (sibVar || sibKc) {
+          if (!kyberColor && sibKc) kyberColor = sibKc;
+          if (!variant && sibVar) variant = sibVar;
+          consumedBadgeIndices.add(j);
+          break;
+        }
+      }
+    }
+
+    const resolvedVariant = variant ?? (kyberColor ? 'KYBER' : 'BASE');
+    const explicitVariant = variant !== null || kyberColor !== undefined;
+
+    for (let q = 0; q < qty; q++) {
+      slots.push({
+        droidId,
+        variant: resolvedVariant,
+        ...(kyberColor ? { kyberColor } : {}),
+        lineIdx: i,
+        cx: line.cx,
+        cy: line.cy,
+        explicitVariant,
+      });
+    }
+  }
+
+  return slots;
+}
+
+function multisetKey(ids: string[]): string {
+  return [...ids].sort().join('|');
+}
+
+function parseFusionModalFromLines(
+  lines: SpatialLine[],
+  fullUpper: string
+): Omit<ParsedFusionModal, 'kind'> {
+  const completed =
+    /\b(?:FUS[I1][O0]N\s*C[O0]MPLET[E3]D?|FUS[I1][O0]N\s*SUCCE(?:SS|ED)[A-Z]*|DR[O0][I1]D\s*FUS[E3]D|CRAFT[E3]D\s*FUS[I1][O0]N)\b/.test(
+      fullUpper
+    );
+
+  const modalLines = lines.filter((l) => l.cy >= 0.10 && l.cy <= 0.90);
+  const allSlots = extractPositionedSlotsFromLines(modalLines);
+
+  // Find candidate fusion targets present in GAME_DATA.fusionRecipes
+  let bestTargetSlot: PositionedDroidSlot | null = null;
+  let bestScore = -1;
+
+  for (const slot of allSlots) {
+    const recipe = GAME_DATA.fusionRecipes[slot.droidId];
+    if (!recipe) continue;
+    const remainingRecipe = [...recipe];
+    let matchedCount = 0;
+    for (const other of allSlots) {
+      if (other.lineIdx === slot.lineIdx) continue;
+      const idx = remainingRecipe.indexOf(other.droidId);
+      if (idx !== -1) {
+        remainingRecipe.splice(idx, 1);
+        matchedCount++;
+      }
+    }
+    // Prefer candidates whose recipe matches the most other slots on screen (tie-break: higher/rightmost)
+    const score = matchedCount * 10 + (slot.cx >= 0.5 ? 2 : 0) + (1 - slot.cy);
+    if (score > bestScore) {
+      bestScore = score;
+      bestTargetSlot = slot;
+    }
+  }
+
+  let targetDroidId: string | null = bestTargetSlot?.droidId ?? null;
+  let targetVariant: ParsedDroidSlot['variant'] | null =
+    bestTargetSlot && bestTargetSlot.explicitVariant ? bestTargetSlot.variant : null;
+  let targetKyberColor = bestTargetSlot?.kyberColor;
+  let ingredients: ParsedDroidSlot[] = [];
+  let recipeVerified = false;
+
+  if (bestTargetSlot && targetDroidId) {
+    const recipe = GAME_DATA.fusionRecipes[targetDroidId];
+    const otherSlots = allSlots.filter((s) => s.lineIdx !== bestTargetSlot!.lineIdx);
+    if (recipe) {
+      // Cross-check parsed ingredient slots against GAME_DATA.fusionRecipes[targetDroidId]
+      const remaining = [...recipe];
+      const matchedIngredients: ParsedDroidSlot[] = [];
+      for (const s of otherSlots) {
+        const idx = remaining.indexOf(s.droidId);
+        if (idx !== -1) {
+          remaining.splice(idx, 1);
+          matchedIngredients.push({
+            droidId: s.droidId,
+            variant: s.variant,
+            ...(s.kyberColor ? { kyberColor: s.kyberColor } : {}),
+          });
+        }
+      }
+      ingredients = matchedIngredients;
+      recipeVerified = remaining.length === 0 || (completed && otherSlots.length === 0);
+    } else {
+      ingredients = otherSlots.map((s) => ({
+        droidId: s.droidId,
+        variant: s.variant,
+        ...(s.kyberColor ? { kyberColor: s.kyberColor } : {}),
+      }));
+    }
+  } else if (allSlots.length >= 2) {
+    // Target title may have been occluded/missed; infer target from GAME_DATA.fusionRecipes by ingredient multiset
+    const slotKey = multisetKey(allSlots.map((s) => s.droidId));
+    const recipeMatches = Object.entries(GAME_DATA.fusionRecipes).filter(
+      ([, ingIds]) => multisetKey(ingIds) === slotKey
+    );
+    if (recipeMatches.length === 1) {
+      targetDroidId = recipeMatches[0][0];
+      recipeVerified = true;
+      ingredients = allSlots.map((s) => ({
+        droidId: s.droidId,
+        variant: s.variant,
+        ...(s.kyberColor ? { kyberColor: s.kyberColor } : {}),
+      }));
+    }
+  }
+
+  if (!targetVariant && targetDroidId) {
+    if (ingredients.length > 0 && ingredients.every((i) => i.variant === ingredients[0].variant)) {
+      targetVariant = ingredients[0].variant;
+    } else {
+      targetVariant = 'BASE';
+    }
+  }
+
+  return {
+    targetDroidId,
+    targetVariant,
+    ...(targetKyberColor ? { targetKyberColor } : {}),
+    ingredients,
+    recipeVerified,
+    completed,
+  };
+}
+
+function parseTradeModalFromLines(
+  lines: SpatialLine[],
+  fullUpper: string
+): Omit<ParsedTradeModal, 'kind'> {
+  const cancelled =
+    /\b(?:TRAD[E3]\s*CANC[E3]LL?[E3]D|TRAD[E3]\s*DECL[I1]N[E3]D|TRAD[E3]\s*FA[I1]L[E3]D|TRAD[E3]\s*AB[O0]RT[E3]D)\b/.test(
+      fullUpper
+    );
+  const completed =
+    !cancelled &&
+    /\b(?:TRAD[E3]\s*C[O0]MPLET[E3]D?|TRAD[E3]\s*SUCCE(?:SS|ED)[A-Z]*|TRAD[E3]\s*ACCE?PT[E3]D|TRAD[E3]\s*FIN[I1]SH[E3]D)\b/.test(
+      fullUpper
+    );
+
+  const yourHeader = lines.find((l) =>
+    /\b(?:YOUR\s*OFFER|YOU\s*(?:GIVE|OFFER)|MY\s*OFFER|OFFERING)\b/i.test(l.cleanText)
+  );
+  const theirHeader = lines.find((l) =>
+    /\b(?:THEIR\s*OFFER|YOU\s*(?:RECEIVE|GET)|PARTNER(?:'S)?\s*OFFER|RECEIVING)\b/i.test(
+      l.cleanText
+    )
+  );
+
+  const bodyLines = lines.filter((l) => l.cy >= 0.14 && l.cy <= 0.88);
+  let offeredLines: SpatialLine[] = [];
+  let receivedLines: SpatialLine[] = [];
+
+  if (
+    yourHeader &&
+    theirHeader &&
+    Math.abs(yourHeader.cx - theirHeader.cx) < 0.25 &&
+    Math.abs(yourHeader.cy - theirHeader.cy) >= 0.15
+  ) {
+    // Vertically stacked trade layout
+    const splitY = (yourHeader.cy + theirHeader.cy) / 2;
+    const yourOnTop = yourHeader.cy < theirHeader.cy;
+    offeredLines = bodyLines.filter((l) => (yourOnTop ? l.cy < splitY : l.cy >= splitY));
+    receivedLines = bodyLines.filter((l) => (yourOnTop ? l.cy >= splitY : l.cy < splitY));
+  } else {
+    // Standard side-by-side 2-column trade layout
+    const splitX = yourHeader && theirHeader ? (yourHeader.cx + theirHeader.cx) / 2 : 0.5;
+    const yourOnLeft = !yourHeader || !theirHeader || yourHeader.cx <= theirHeader.cx;
+    offeredLines = bodyLines.filter((l) => (yourOnLeft ? l.cx < splitX : l.cx >= splitX));
+    receivedLines = bodyLines.filter((l) => (yourOnLeft ? l.cx >= splitX : l.cx < splitX));
+  }
+
+  const offered = extractPositionedSlotsFromLines(offeredLines).map(
+    ({ droidId, variant, kyberColor }) => ({
+      droidId,
+      variant,
+      ...(kyberColor ? { kyberColor } : {}),
+    })
+  );
+  const received = extractPositionedSlotsFromLines(receivedLines).map(
+    ({ droidId, variant, kyberColor }) => ({
+      droidId,
+      variant,
+      ...(kyberColor ? { kyberColor } : {}),
+    })
+  );
+
+  return {
+    offered,
+    received,
+    completed,
+    ...(cancelled ? { cancelled: true } : {}),
+  };
 }
 
 /**
@@ -668,6 +945,7 @@ export function parseTextFirstFrame(
   // 4. REBIRTH MODAL ("REBIRTH" + "PATH N" / "RANK N" / "YOUR CREDITS WILL RESET" without owner card stack)
   const { keys: matchedControls, controlLines } = findMatchedControls(lines);
   const nonCloseControls = matchedControls.filter((k) => k !== 'CLOSE');
+  const hasTrueOwnerBtn = nonCloseControls.some((k) => k !== 'FUSION');
 
   if (
     /\bREBIRTH\b/.test(fullUpper) &&
@@ -703,10 +981,72 @@ export function parseTextFirstFrame(
     };
   }
 
+  // 4a. TRADE MODAL (Header-gated so trade spatial parsing only runs when trade cues match!)
+  const hasTradeOutcomeBanner =
+    /\b(?:TRAD[E3]\s*C[O0]MPLET[E3]D?|TRAD[E3]\s*SUCCE(?:SS|ED)[A-Z]*|TRAD[E3]\s*ACCE?PT[E3]D|TRAD[E3]\s*FIN[I1]SH[E3]D|TRAD[E3]\s*CANC[E3]LL?[E3]D|TRAD[E3]\s*DECL[I1]N[E3]D)\b/.test(
+      fullUpper
+    );
+  const hasTradeHeaderAndStructure =
+    !hasTrueOwnerBtn &&
+    /\bTRAD(?:E|ING)\b/.test(fullUpper) &&
+    /\b(?:YOUR\s*OFFER|THEIR\s*OFFER|YOU\s*GIVE|YOU\s*RECEIVE|OFFERING|RECEIVING|ACCEPT|CONFIRM\s*TRADE|DECLINE|LOCK\s*IN|READY)\b/.test(
+      fullUpper
+    );
+  if (hasTradeOutcomeBanner || hasTradeHeaderAndStructure) {
+    const trade = parseTradeModalFromLines(lines, fullUpper);
+    const scan: OcrScanOutput = {
+      ok: true,
+      elapsedMs: meta.elapsedMs ?? 0,
+      screenKind: 'trade_modal',
+      frameHash: meta.frameHash,
+      monitorLabel: meta.monitorLabel,
+      rois: {},
+      trade,
+    };
+    return {
+      screenKind: 'trade_modal',
+      scan,
+      parsed: parseScannerFrame(scan),
+      matchedControls: ['TRADE'],
+    };
+  }
+
+  // 4b. FUSION STATION MODAL (Header-gated; strictly excludes owned Droid Cards which have true owner buttons!)
+  const hasFusionCompleteBanner =
+    /\b(?:FUS[I1][O0]N\s*C[O0]MPLET[E3]D?|FUS[I1][O0]N\s*SUCCE(?:SS|ED)[A-Z]*|DR[O0][I1]D\s*FUS[E3]D|CRAFT[E3]D\s*FUS[I1][O0]N)\b/.test(
+      fullUpper
+    );
+  const hasFusionModalHeader =
+    !hasTrueOwnerBtn &&
+    (/\bFUS[I1][O0]N\s*(?:STAT[I1][O0]N|CHAMB[E3]R|MACH[I1]N[E3]|R[E3]C[I1]P[E3])\b|\bFUS[E3]\s*DR[O0][I1]D\b|\bCRAFT\s*FUS[I1][O0]N\b/.test(
+      fullUpper
+    ) ||
+      (lines.some((l) => l.cy < 0.25 && /\bFUS[I1][O0]N\b/i.test(l.cleanText)) &&
+        /\b(?:INGR[E3]D[I1][E3]NTS?|R[E3]QU[I1]R[E3]D|FUS[E3]|CRAFT|R[E3]SULT|[O0]UTPUT|SL[O0]TS?)\b/.test(
+          fullUpper
+        )));
+  if (hasFusionCompleteBanner || hasFusionModalHeader) {
+    const fusion = parseFusionModalFromLines(lines, fullUpper);
+    const scan: OcrScanOutput = {
+      ok: true,
+      elapsedMs: meta.elapsedMs ?? 0,
+      screenKind: 'fusion_modal',
+      frameHash: meta.frameHash,
+      monitorLabel: meta.monitorLabel,
+      rois: {},
+      fusion,
+    };
+    return {
+      screenKind: 'fusion_modal',
+      scan,
+      parsed: parseScannerFrame(scan),
+      matchedControls: ['FUSION_MODAL'],
+    };
+  }
+
   // 5. OWNED DROID CARD (100% Text-First — immune to HDR, colorblind mode, aspect ratio, HUD scale!)
   // Require at least 2 distinct controls INCLUDING at least 1 true owner-only button
   // (WORK, SWAP, LOUNGE, CUSTOMIZE, SELL, or RETURN — never just FUSION + CLOSE from a shop/menu!).
-  const hasTrueOwnerBtn = nonCloseControls.some((k) => k !== 'FUSION');
   const hasStrongCardAction =
     hasTrueOwnerBtn &&
     matchedControls.length >= 2 &&

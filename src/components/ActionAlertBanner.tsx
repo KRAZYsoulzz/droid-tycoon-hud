@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  ArrowLeftRight,
   ArrowUpCircle,
   CheckCircle2,
   Sparkles,
@@ -68,6 +69,22 @@ const KIND_THEMES: Record<
     defaultLabel: 'Rebirth Complete',
     Icon: Sparkles,
   },
+  fusion: {
+    surface: 'glass-tile-violet',
+    iconBox: 'bg-violet-400/20 text-violet-200 border-violet-300/35',
+    kicker: 'text-violet-200',
+    bar: 'bg-violet-300',
+    defaultLabel: 'Fusion Complete',
+    Icon: Sparkles,
+  },
+  trade: {
+    surface: 'glass-tile-ice',
+    iconBox: 'bg-sky-400/20 text-sky-200 border-sky-300/40',
+    kicker: 'text-sky-200',
+    bar: 'bg-sky-300',
+    defaultLabel: 'Trade Complete',
+    Icon: ArrowLeftRight,
+  },
 };
 
 export const ActionAlertBanner: React.FC<ActionAlertBannerProps> = ({
@@ -128,7 +145,9 @@ export const ActionAlertBanner: React.FC<ActionAlertBannerProps> = ({
                   compact ? 'text-[13px] leading-snug' : 'text-[15px] leading-snug'
                 }`}
               >
-                {notice.droidId && prevVariantStyle && variantStyle ? (
+                {notice.kind === 'fusion' || notice.kind === 'trade' ? (
+                  <span className="truncate">{notice.message}</span>
+                ) : notice.droidId && prevVariantStyle && variantStyle ? (
                   <>
                     <span className="truncate">{notice.droidId}</span>
                     <span className="text-white/40 font-normal" aria-hidden="true">·</span>

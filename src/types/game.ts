@@ -82,7 +82,7 @@ export interface OwnedDroid {
   location: DroidLocation;
   addedAt: number;
   updatedAt: number;
-  source: 'manual' | 'ocr-card' | 'ocr-upgrade' | 'ocr-rebirth' | 'demo';
+  source: 'manual' | 'ocr-card' | 'ocr-upgrade' | 'ocr-rebirth' | 'ocr-fusion' | 'ocr-trade' | 'demo';
 }
 
 export interface SuperRebirthGoal {
@@ -189,7 +189,17 @@ export interface UpcomingNeed {
 
 export interface DetectionEvent {
   id: string;
-  type: 'droid_card' | 'upgrade_modal' | 'hud' | 'sandcrawler' | 'sell_modal' | 'rebirth_modal' | 'super_rebirth_modal' | 'error';
+  type:
+    | 'droid_card'
+    | 'upgrade_modal'
+    | 'hud'
+    | 'sandcrawler'
+    | 'sell_modal'
+    | 'rebirth_modal'
+    | 'super_rebirth_modal'
+    | 'fusion_modal'
+    | 'trade_modal'
+    | 'error';
   summary: string;
   rawLines?: string[];
   timestamp: number;
@@ -197,7 +207,7 @@ export interface DetectionEvent {
 
 export interface UndoableNotice {
   id: string;
-  kind: 'added' | 'removed' | 'removed_bulk' | 'upgraded' | 'rebirth';
+  kind: 'added' | 'removed' | 'removed_bulk' | 'upgraded' | 'rebirth' | 'fusion' | 'trade';
   message: string;
   titleLabel?: string;
   source?: 'scan' | 'manual';
@@ -205,6 +215,7 @@ export interface UndoableNotice {
   variant?: VariantId;
   removedItem?: OwnedDroid;
   removedItems?: OwnedDroid[];
+  addedItems?: OwnedDroid[];
   prevVariant?: VariantId;
   prevRebirth?: number;
   timestamp: number;

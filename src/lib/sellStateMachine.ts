@@ -180,7 +180,9 @@ export function onInputSignal(
     if (
       effectiveScreenKind === 'upgrade_modal' ||
       effectiveScreenKind === 'rebirth_modal' ||
-      effectiveScreenKind === 'super_rebirth_modal'
+      effectiveScreenKind === 'super_rebirth_modal' ||
+      effectiveScreenKind === 'trade_modal' ||
+      effectiveScreenKind === 'fusion_modal'
     ) {
       return { next: { ...state, pendingSell: null }, action: { type: 'none' } };
     }
@@ -242,7 +244,9 @@ export function onInputSignal(
     if (
       effectiveScreenKind === 'upgrade_modal' ||
       effectiveScreenKind === 'rebirth_modal' ||
-      effectiveScreenKind === 'super_rebirth_modal'
+      effectiveScreenKind === 'super_rebirth_modal' ||
+      effectiveScreenKind === 'trade_modal' ||
+      effectiveScreenKind === 'fusion_modal'
     ) {
       return { next: { ...state, pendingSell: null }, action: { type: 'none' } };
     }
@@ -520,7 +524,13 @@ export function onModalTransition(
         action: { type: 'cancelled', droidId: state.pendingSell?.droidId ?? null, source: 'sell_modal_to_card' },
       };
     }
-  } else if (nextKind === 'upgrade_modal' || nextKind === 'rebirth_modal' || nextKind === 'super_rebirth_modal') {
+  } else if (
+    nextKind === 'upgrade_modal' ||
+    nextKind === 'rebirth_modal' ||
+    nextKind === 'super_rebirth_modal' ||
+    nextKind === 'trade_modal' ||
+    nextKind === 'fusion_modal'
+  ) {
     nextActiveCard = null;
     nextLeftAt = null;
     nextPending = null;

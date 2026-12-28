@@ -20,6 +20,7 @@ import {
   getNextVariant,
   getPreviousVariant,
   getVariantLabel,
+  normalizeKyberColor,
   parseCompactNumber,
 } from './data';
 import { parseScannerFrame, type OcrScanOutput } from './lib/ocrParser';
@@ -45,6 +46,13 @@ import {
   type SellMachineAction,
   type SellMachineState,
 } from './lib/sellStateMachine';
+import {
+  createInitialTradeFusionState,
+  onFusionModalFrame,
+  onTradeModalFrame,
+  pruneExpiredTradeFusion,
+  type TradeFusionMachineState,
+} from './lib/tradeFusionStateMachine';
 import { WgcLiveWatcher } from './lib/wgcWatcher';
 import {
   buildMyFriendSnapshot,
@@ -101,6 +109,9 @@ export function App() {
     setCurrentRebirth,
     addDroid,
     addDroidFromScan,
+    applyFusion,
+    applyTrade,
+    revertInventoryDelta,
     updateDroidVariant,
     stepUpgradeDroid,
     updateDroidLocation,
@@ -229,8 +240,10 @@ export function App() {
   }, []);
 
   const sellMachineRef = useRef<SellMachineState>(createInitialSellMachineState());
+  const tradeFusionMachineRef = useRef<TradeFusionMachineState>(createInitialTradeFusionState());
   const wgcWatcherRef = useRef<WgcLiveWatcher | null>(null);
   const lastCardKeyRef = useRef<string | null>(null);
+  const lastForceCopyHashRef = useRef<string | null>(null);
   const pendingCardAddRef = useRef<{ key: string; count: number; ts: number } | null>(null);
   const recentCardVariantRef = useRef<{ droidId: string; variant: VariantId; ts: number } | null>(null);
   const openCardLockedVariantRef = useRef<{ droidId: string; variant: VariantId } | null>(null);
@@ -322,10 +335,15 @@ export function App() {
     return () => clearTimeout(timer);
   }, [bugReportNotice]);
 
-  // Auto-dismiss undo notice (4.5s for normal actions, 8s for bulk clear)
+  // Auto-dismiss undo notice (4.5s for normal actions, 8s for bulk clear / trade / fusion)
   useEffect(() => {
     if (!undoNotice) return;
-    const ms = undoNotice.kind === 'removed_bulk' ? 8_000 : 4_500;
+    const ms =
+      undoNotice.kind === 'removed_bulk' ||
+      undoNotice.kind === 'fusion' ||
+      undoNotice.kind === 'trade'
+        ? 8_000
+        : 4_500;
     const timer = setTimeout(() => setUndoNotice(null), ms);
     return () => clearTimeout(timer);
   }, [undoNotice]);
@@ -503,11 +521,16 @@ export function App() {
         (i) => i.droidId === undoNotice.droidId && i.variant === undoNotice.variant
       );
       if (match) updateDroidVariant(match.uid, undoNotice.prevVariant, 'manual');
+    } else if (undoNotice.kind === 'fusion' || undoNotice.kind === 'trade') {
+      revertInventoryDelta(
+        (undoNotice.addedItems ?? []).map((i) => i.uid),
+        undoNotice.removedItems ?? []
+      );
     } else if (undoNotice.kind === 'rebirth' && typeof undoNotice.prevRebirth === 'number') {
       setCurrentRebirth(undoNotice.prevRebirth);
     }
     setUndoNotice(null);
-  }, [undoNotice, restoreDroid, restoreDroids, state.inventory, removeDroid, updateDroidVariant, setCurrentRebirth]);
+  }, [undoNotice, restoreDroid, restoreDroids, revertInventoryDelta, state.inventory, removeDroid, updateDroidVariant, setCurrentRebirth]);
 
   const handleRemoveWithUndo = useCallback(
     (uid: string) => {
@@ -689,7 +712,8 @@ export function App() {
       detectedLocation: DroidLocation = 'work',
       frameHash?: string,
       explicitIconic?: boolean,
-      isInactiveKyber = false
+      isInactiveKyber = false,
+      forceNewCopy = false
     ) => {
       const iconicCard = isIconicDroidId(droidId, explicitIconic);
 
@@ -747,7 +771,11 @@ export function App() {
         });
       }
 
-      const cardKey = `${droidId}:${variant}`;
+      const normScanKyber = variant === 'KYBER' ? (normalizeKyberColor(kyberColor) ?? undefined) : undefined;
+      const cardKey =
+        variant === 'KYBER'
+          ? `${droidId}:${variant}:${normScanKyber ?? (isInactiveKyber ? 'INACTIVE' : '')}`
+          : `${droidId}:${variant}`;
       const nowMs = Date.now();
 
       // If the player just closed an Upgrade Modal for this droid and opens the upgraded card
@@ -794,14 +822,22 @@ export function App() {
         }
       }
 
+      const isRepeatedForceCopyFrame = Boolean(
+        forceNewCopy && frameHash && frameHash === lastForceCopyHashRef.current
+      );
       if (
-        cardKey === lastCardKeyRef.current &&
-        !isManual &&
-        pendingCardAddRef.current?.key !== cardKey
+        (isRepeatedForceCopyFrame ||
+          (!forceNewCopy &&
+            cardKey === lastCardKeyRef.current &&
+            !isManual &&
+            pendingCardAddRef.current?.key !== cardKey))
       ) {
         return;
       }
       lastCardKeyRef.current = cardKey;
+      if (forceNewCopy && frameHash) {
+        lastForceCopyHashRef.current = frameHash;
+      }
 
       if (state.visitingMode) {
         if (isManual) {
@@ -814,9 +850,22 @@ export function App() {
         return;
       }
 
-      const alreadyInBase = state.inventory.some(
-        (i) => i.droidId === droidId && i.variant === variant
-      );
+      const alreadyInBase = forceNewCopy
+        ? false
+        : variant === 'KYBER'
+        ? normScanKyber
+          ? state.inventory.some(
+              (i) =>
+                i.droidId === droidId &&
+                i.variant === 'KYBER' &&
+                (normalizeKyberColor(i.kyberColor) === normScanKyber || i.kyberColor === undefined)
+            )
+          : isInactiveKyber
+          ? state.inventory.some(
+              (i) => i.droidId === droidId && i.variant === 'KYBER' && i.kyberColor === undefined
+            )
+          : state.inventory.some((i) => i.droidId === droidId && i.variant === 'KYBER')
+        : state.inventory.some((i) => i.droidId === droidId && i.variant === variant);
       const ownsSameDroidDifferentVariant =
         !alreadyInBase && state.inventory.some((i) => i.droidId === droidId);
 
@@ -837,17 +886,19 @@ export function App() {
         if (!lockedOpenVariant) {
           openCardLockedVariantRef.current = { droidId, variant };
         }
-        if (variant === 'KYBER' && kyberColor) {
-          addDroidFromScan(droidId, variant, detectedLocation, 'ocr-card', kyberColor);
+        if (variant === 'KYBER' && normScanKyber) {
+          addDroidFromScan(droidId, variant, detectedLocation, 'ocr-card', normScanKyber, {
+            isInactiveKyber,
+          });
         }
       } else if (state.autoApplyCardAdds && hasOwnerControls) {
         let shouldAdd = true;
-        if (!isManual && lockedOpenVariant && lockedOpenVariant !== variant) {
+        if (!isManual && !forceNewCopy && lockedOpenVariant && lockedOpenVariant !== variant) {
           // Hard lock: never auto-log a second tier while the exact same droid card is still open!
           shouldAdd = false;
           pendingCardAddRef.current = null;
           recordDiag('info', 'parser', `Blocked mid-card tier flicker: ${droidId} ${lockedOpenVariant} -> ${variant}`);
-        } else if (!isManual && ownsSameDroidDifferentVariant) {
+        } else if (!isManual && !forceNewCopy && ownsSameDroidDifferentVariant) {
           if (recentlySawDifferentVariantOfSameCard) {
             shouldAdd = false;
             pendingCardAddRef.current = null;
@@ -869,21 +920,24 @@ export function App() {
           pendingCardAddRef.current = null;
           recentCardVariantRef.current = { droidId, variant, ts: nowMs };
           openCardLockedVariantRef.current = { droidId, variant };
-          addDroidFromScan(droidId, variant, detectedLocation, 'ocr-card', kyberColor);
-          recordDiag('info', 'parser', `Logged ${droidId} [${formatKyberStatusLabel(variant, kyberColor)}] (${sourceLabel})`);
+          addDroidFromScan(droidId, variant, detectedLocation, 'ocr-card', normScanKyber, {
+            forceNewCopy,
+            isInactiveKyber,
+          });
+          recordDiag('info', 'parser', `Logged ${droidId} [${formatKyberStatusLabel(variant, normScanKyber)}] (${sourceLabel})`);
           setUndoNotice({
             id: `${nowMs}`,
             kind: 'added',
-            titleLabel: 'Logged to Base',
+            titleLabel: forceNewCopy ? 'Logged Extra Copy' : 'Logged to Base',
             source: 'scan',
-            message: `Logged ${droidId} (${formatKyberStatusLabel(variant, kyberColor)})`,
+            message: `Logged ${droidId} (${formatKyberStatusLabel(variant, normScanKyber)})`,
             droidId,
             variant,
             timestamp: nowMs,
           });
           pushDetection({
             type: 'droid_card',
-            summary: `${sourceLabel}: ${droidId} [${formatKyberStatusLabel(variant, kyberColor)}]`,
+            summary: `${sourceLabel}: ${droidId} [${formatKyberStatusLabel(variant, normScanKyber)}]${forceNewCopy ? ' (+copy)' : ''}`,
             rawLines: rawSummary,
           });
         }
@@ -1442,6 +1496,130 @@ export function App() {
         }
       } else if (parsed.modal?.kind === 'select_droid_modal' || parsed.modal?.kind === 'hand_in_modal') {
         lastCardKeyRef.current = null;
+      } else if (parsed.modal?.kind === 'fusion_modal') {
+        lastCardKeyRef.current = null;
+        if (state.visitingMode) {
+          if (isManual) {
+            pushDetection({
+              type: 'fusion_modal',
+              summary: 'Visiting Mode active — ignored Fusion Station modal',
+              rawLines: parsed.rawSummary,
+            });
+          }
+        } else {
+          const nowMs = Date.now();
+          const { next, action } = onFusionModalFrame(
+            tradeFusionMachineRef.current,
+            parsed.modal,
+            nowMs
+          );
+          tradeFusionMachineRef.current = next;
+          if (action.type === 'fusion_armed') {
+            pushDetection({
+              type: 'fusion_modal',
+              summary: `Fusion Station: ${action.targetDroidId ?? 'Unknown'} (${action.ingredientCount} ingredients staged)`,
+              rawLines: parsed.rawSummary,
+            });
+          } else if (action.type === 'commit_fusion') {
+            const { removedItems, addedItems } = applyFusion(action.target, action.ingredients);
+            const targetLabel = `${action.target.droidId} (${formatKyberStatusLabel(
+              action.target.variant,
+              action.target.kyberColor
+            )})`;
+            const removedLabel =
+              removedItems.length > 0
+                ? removedItems.map((i) => i.droidId).join(', ')
+                : action.ingredients.map((i) => i.droidId).join(', ');
+            recordDiag(
+              'info',
+              'parser',
+              `Fusion committed (${action.source}): +${targetLabel} / -${removedLabel}`
+            );
+            setUndoNotice({
+              id: `${nowMs}-fusion`,
+              kind: 'fusion',
+              titleLabel: 'Fusion Complete',
+              source: 'scan',
+              message: `Fused ${targetLabel} (used ${removedLabel})`,
+              droidId: action.target.droidId,
+              variant: action.target.variant,
+              removedItems,
+              addedItems,
+              timestamp: nowMs,
+            });
+            pushDetection({
+              type: 'fusion_modal',
+              summary: `Fusion Complete: +${targetLabel} · removed ${removedLabel}`,
+              rawLines: parsed.rawSummary,
+            });
+          }
+        }
+      } else if (parsed.modal?.kind === 'trade_modal') {
+        lastCardKeyRef.current = null;
+        if (state.visitingMode) {
+          if (isManual) {
+            pushDetection({
+              type: 'trade_modal',
+              summary: 'Visiting Mode active — ignored Trade modal',
+              rawLines: parsed.rawSummary,
+            });
+          }
+        } else {
+          const nowMs = Date.now();
+          const { next, action } = onTradeModalFrame(
+            tradeFusionMachineRef.current,
+            parsed.modal,
+            nowMs
+          );
+          tradeFusionMachineRef.current = next;
+          if (action.type === 'trade_armed') {
+            pushDetection({
+              type: 'trade_modal',
+              summary: `Trade staged: ${action.offeredCount} offered · ${action.receivedCount} received`,
+              rawLines: parsed.rawSummary,
+            });
+          } else if (action.type === 'trade_cancelled') {
+            pushDetection({
+              type: 'trade_modal',
+              summary: 'Trade cancelled — inventory unchanged',
+              rawLines: parsed.rawSummary,
+            });
+          } else if (action.type === 'commit_trade') {
+            const { removedItems, addedItems } = applyTrade(action.offered, action.received);
+            const outLabel =
+              action.offered.length > 0
+                ? action.offered
+                    .map((d) => `${d.droidId} (${formatKyberStatusLabel(d.variant, d.kyberColor)})`)
+                    .join(', ')
+                : 'none';
+            const inLabel =
+              action.received.length > 0
+                ? action.received
+                    .map((d) => `${d.droidId} (${formatKyberStatusLabel(d.variant, d.kyberColor)})`)
+                    .join(', ')
+                : 'none';
+            recordDiag(
+              'info',
+              'parser',
+              `Trade committed (${action.source}): -${outLabel} / +${inLabel}`
+            );
+            setUndoNotice({
+              id: `${nowMs}-trade`,
+              kind: 'trade',
+              titleLabel: 'Trade Complete',
+              source: 'scan',
+              message: `Traded ${outLabel} → ${inLabel}`,
+              removedItems,
+              addedItems,
+              timestamp: nowMs,
+            });
+            pushDetection({
+              type: 'trade_modal',
+              summary: `Trade Complete: -${outLabel} · +${inLabel}`,
+              rawLines: parsed.rawSummary,
+            });
+          }
+        }
       } else if (parsed.modal?.kind === 'super_rebirth_modal') {
         lastCardKeyRef.current = null;
         lastRebirthKeyRef.current = null;
@@ -1690,7 +1868,8 @@ export function App() {
           card.detectedLocation ?? 'work',
           res.frameHash,
           card.isIconic,
-          Boolean(card.isInactiveKyber)
+          Boolean(card.isInactiveKyber),
+          Boolean(res.forceNewCopy)
         );
         return {
           needsDecisionFallback: false,
@@ -1699,6 +1878,10 @@ export function App() {
         };
       } else {
         lastCardKeyRef.current = null;
+        tradeFusionMachineRef.current = pruneExpiredTradeFusion(
+          tradeFusionMachineRef.current,
+          Date.now()
+        );
         if (res.screenKind === 'droid_card') {
           if (isManual && parsed.cardDiagnostic) {
             pushDetection({
@@ -1735,6 +1918,8 @@ export function App() {
     },
     [
       addDroidFromScan,
+      applyFusion,
+      applyTrade,
       commitDetectedCard,
       executeSellAction,
       promoteDroidByNameAndVariant,
@@ -2761,6 +2946,13 @@ export function App() {
         kind: 'upgraded',
         title: `Upgraded ${undoNotice.droidId ?? 'Droid'}`,
         subtitle: fromLabel && variantLabel ? `${fromLabel} → ${variantLabel}` : variantLabel || undefined,
+      });
+    } else if (undoNotice.kind === 'fusion' || undoNotice.kind === 'trade') {
+      setFlashToast({
+        id: undoNotice.timestamp,
+        kind: 'added',
+        title: undoNotice.titleLabel || (undoNotice.kind === 'fusion' ? 'Fusion Complete' : 'Trade Complete'),
+        subtitle: undoNotice.message,
       });
     }
   }, [isElectron, undoNotice]);

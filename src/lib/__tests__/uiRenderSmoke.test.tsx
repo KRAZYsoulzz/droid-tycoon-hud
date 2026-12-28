@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { ActionAlertBanner } from '../../components/ActionAlertBanner';
 import { VariantBadge } from '../../components/Badges';
 import { CURRENT_CHANGELOG_VERSION, ChangelogModal } from '../../components/ChangelogModal';
 import { CommandDeck } from '../../components/CommandDeck';
@@ -337,5 +338,43 @@ describe('UI Modes & LiveCardToast Render Smoke Suite', () => {
     expect(changelogHtml).toContain(`v${CURRENT_CHANGELOG_VERSION}`);
     expect(changelogHtml).toContain('Scourgedex');
     expect(changelogHtml).toContain('Syndicate');
+
+    const fusionBannerHtml = renderToStaticMarkup(
+      <ActionAlertBanner
+        notice={{
+          id: 'f-1',
+          kind: 'fusion',
+          titleLabel: 'Fusion Complete',
+          source: 'scan',
+          message: 'Fused ION PROBE (Default) (used MOUSE, MOUSE, ID10)',
+          droidId: 'ION PROBE',
+          variant: 'BASE',
+          timestamp: Date.now(),
+        }}
+        onUndo={noop}
+        onDismiss={noop}
+      />
+    );
+    expect(fusionBannerHtml).toContain('Fusion Complete');
+    expect(fusionBannerHtml).toContain('Fused ION PROBE');
+    expect(fusionBannerHtml).toContain('Undo');
+
+    const tradeBannerHtml = renderToStaticMarkup(
+      <ActionAlertBanner
+        notice={{
+          id: 't-1',
+          kind: 'trade',
+          titleLabel: 'Trade Complete',
+          source: 'scan',
+          message: 'Traded GONK (Green Kyber) → R2 (Purple Kyber)',
+          timestamp: Date.now(),
+        }}
+        onUndo={noop}
+        onDismiss={noop}
+      />
+    );
+    expect(tradeBannerHtml).toContain('Trade Complete');
+    expect(tradeBannerHtml).toContain('Traded GONK');
+    expect(tradeBannerHtml).toContain('Undo');
   });
 });

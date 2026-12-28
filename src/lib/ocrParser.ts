@@ -27,6 +27,9 @@ export interface OcrScanOutput {
   scourgedex?: Omit<ParsedScourgedexModal, 'kind'>;
   droidex?: Omit<ParsedDroidexModal, 'kind'>;
   selectDroid?: Omit<ParsedSelectDroidModal, 'kind'>;
+  fusion?: Omit<ParsedFusionModal, 'kind'>;
+  trade?: Omit<ParsedTradeModal, 'kind'>;
+  forceNewCopy?: boolean;
 }
 
 export interface ParsedUpgradeModal {
@@ -144,6 +147,31 @@ export interface ParsedHandInModal {
   kind: 'hand_in_modal';
 }
 
+export interface ParsedDroidSlot {
+  droidId: string;
+  variant: VariantId;
+  kyberColor?: KyberColor;
+}
+
+export interface ParsedFusionModal {
+  kind: 'fusion_modal';
+  targetDroidId: string | null;
+  targetVariant: VariantId | null;
+  targetKyberColor?: KyberColor;
+  ingredients: ParsedDroidSlot[];
+  recipeVerified: boolean;
+  completed: boolean;
+}
+
+export interface ParsedTradeModal {
+  kind: 'trade_modal';
+  offered: ParsedDroidSlot[];
+  received: ParsedDroidSlot[];
+  partnerName?: string | null;
+  completed: boolean;
+  cancelled?: boolean;
+}
+
 export interface ParsedFrameResult {
   modal:
     | ParsedUpgradeModal
@@ -155,6 +183,8 @@ export interface ParsedFrameResult {
     | ParsedDroidexModal
     | ParsedSelectDroidModal
     | ParsedHandInModal
+    | ParsedFusionModal
+    | ParsedTradeModal
     | null;
   hud: ParsedHudUpdate;
   sandcrawlerSpawns: ParsedSandcrawlerSpawn[];
@@ -1198,6 +1228,108 @@ export function parseScannerFrame(scan: OcrScanOutput): ParsedFrameResult {
   } else if (scan.screenKind === 'hand_in_modal') {
     modal = { kind: 'hand_in_modal' };
     rawSummary.push('Hand In Droid confirmation');
+  } else if (scan.fusion) {
+    modal = {
+      kind: 'fusion_modal',
+      ...scan.fusion,
+    };
+    const ingList = scan.fusion.ingredients.map((i) => i.droidId).join(', ');
+    rawSummary.push(
+      `Fusion${scan.fusion.completed ? ' Complete' : ' Modal'}: ${scan.fusion.targetDroidId ?? '?'}${
+        scan.fusion.targetVariant ? ` [${scan.fusion.targetVariant}]` : ''
+      }${ingList ? ` (${ingList})` : ''}`
+    );
+  } else if (scan.trade) {
+    modal = {
+      kind: 'trade_modal',
+      ...scan.trade,
+    };
+    rawSummary.push(
+      `Trade${scan.trade.completed ? ' Complete' : scan.trade.cancelled ? ' Cancelled' : ' Modal'}: ${scan.trade.offered.length} out -> ${scan.trade.received.length} in`
+    );
+  } else if (scan.screenKind === 'fusion_modal') {
+    const fHeader = rois.fusion_header ?? [];
+    const fTarget = rois.fusion_target ?? [];
+    const fIngs = rois.fusion_ingredients ?? [];
+    const allFusionUpper = [...fHeader, ...fTarget, ...fIngs].join(' ').toUpperCase();
+    const completed = /\b(?:FUS[I1][O0]N\s*C[O0]MPLET[E3]D?|FUS[I1][O0]N\s*SUCCE(?:SS|ED)[A-Z]*|DR[O0][I1]D\s*FUS[E3]D|CRAFT[E3]D\s*FUS[I1][O0]N)\b/.test(
+      allFusionUpper
+    );
+    const targetDroidId = matchDroidName(fTarget);
+    const targetKyberColor = extractKyberColorFromLines(fTarget);
+    const targetVariant =
+      extractVariantFromLines(fTarget, true) ?? (targetKyberColor ? 'KYBER' : null);
+    const ingredients: ParsedDroidSlot[] = [];
+    for (const line of fIngs) {
+      const id = matchDroidName(line);
+      if (!id) continue;
+      const kc = extractKyberColorFromLines([line]);
+      const v = extractVariantFromLines([line], true) ?? (kc ? 'KYBER' : 'BASE');
+      const qtyMatch = line.match(/(?:\b(\d)\s*[x×]\b|\b[x×]\s*(\d)\b)/i);
+      const qty = qtyMatch ? Math.min(4, Math.max(1, Number(qtyMatch[1] ?? qtyMatch[2]))) : 1;
+      for (let q = 0; q < qty; q++) {
+        ingredients.push({ droidId: id, variant: v, ...(kc ? { kyberColor: kc } : {}) });
+      }
+    }
+    const recipe = targetDroidId ? GAME_DATA.fusionRecipes[targetDroidId] : undefined;
+    const recipeVerified = Boolean(
+      recipe &&
+        (ingredients.length === 0 ||
+          (ingredients.length === recipe.length &&
+            [...ingredients.map((i) => i.droidId)].sort().join('|') === [...recipe].sort().join('|')))
+    );
+    modal = {
+      kind: 'fusion_modal',
+      targetDroidId,
+      targetVariant,
+      ...(targetKyberColor ? { targetKyberColor } : {}),
+      ingredients,
+      recipeVerified,
+      completed,
+    };
+    rawSummary.push(
+      `Fusion${completed ? ' Complete' : ' Modal'}: ${targetDroidId ?? '?'} (${ingredients.length} ingredients)`
+    );
+  } else if (scan.screenKind === 'trade_modal') {
+    const tHeader = rois.trade_header ?? [];
+    const tOffered = rois.trade_offered ?? [];
+    const tReceived = rois.trade_received ?? [];
+    const allTradeUpper = [...tHeader, ...tOffered, ...tReceived].join(' ').toUpperCase();
+    const cancelled = /\b(?:TRAD[E3]\s*CANC[E3]LL?[E3]D|TRAD[E3]\s*DECL[I1]N[E3]D|TRAD[E3]\s*FA[I1]L[E3]D|TRAD[E3]\s*AB[O0]RT[E3]D)\b/.test(
+      allTradeUpper
+    );
+    const completed =
+      !cancelled &&
+      /\b(?:TRAD[E3]\s*C[O0]MPLET[E3]D?|TRAD[E3]\s*SUCCE(?:SS|ED)[A-Z]*|TRAD[E3]\s*ACCE?PT[E3]D|TRAD[E3]\s*FIN[I1]SH[E3]D)\b/.test(
+        allTradeUpper
+      );
+    const parseSlotLines = (slotLines: string[]): ParsedDroidSlot[] => {
+      const out: ParsedDroidSlot[] = [];
+      for (const line of slotLines) {
+        const id = matchDroidName(line);
+        if (!id) continue;
+        const kc = extractKyberColorFromLines([line]);
+        const v = extractVariantFromLines([line], true) ?? (kc ? 'KYBER' : 'BASE');
+        const qtyMatch = line.match(/(?:\b(\d)\s*[x×]\b|\b[x×]\s*(\d)\b)/i);
+        const qty = qtyMatch ? Math.min(8, Math.max(1, Number(qtyMatch[1] ?? qtyMatch[2]))) : 1;
+        for (let q = 0; q < qty; q++) {
+          out.push({ droidId: id, variant: v, ...(kc ? { kyberColor: kc } : {}) });
+        }
+      }
+      return out;
+    };
+    const offered = parseSlotLines(tOffered);
+    const received = parseSlotLines(tReceived);
+    modal = {
+      kind: 'trade_modal',
+      offered,
+      received,
+      completed,
+      ...(cancelled ? { cancelled: true } : {}),
+    };
+    rawSummary.push(
+      `Trade${completed ? ' Complete' : cancelled ? ' Cancelled' : ' Modal'}: ${offered.length} out -> ${received.length} in`
+    );
   }
 
   // 0a. Check Super Rebirth Modal

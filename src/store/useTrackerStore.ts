@@ -200,6 +200,232 @@ function mergeDroidex(
   };
 }
 
+export interface ScanAddOptions {
+  forceNewCopy?: boolean;
+  isInactiveKyber?: boolean;
+}
+
+export interface InventorySlotDelta {
+  droidId: string;
+  variant: VariantId;
+  kyberColor?: KyberColor;
+}
+
+/**
+ * Pure helper for `addDroidFromScan`:
+ * - Includes `kyberColor` in deduplication checks for `KYBER` droids.
+ * - Only backfills `kyberColor` when `existing.kyberColor` is undefined (never overwrites a distinct color).
+ * - Supports `forceNewCopy` to insert distinct physical duplicates of the same `droidId` + `variant`.
+ */
+export function applyScannedDroidToInventory(
+  s: TrackerState,
+  droidId: string,
+  variant: VariantId,
+  location: DroidLocation = 'work',
+  source: 'ocr-card' | 'ocr-rebirth' = 'ocr-card',
+  kyberColor?: KyberColor,
+  options?: ScanAddOptions,
+  now = Date.now()
+): TrackerState {
+  const nextDroidex = mergeDroidex(s.droidex, droidId, variant);
+  const normColor = variant === 'KYBER' ? (normalizeKyberColor(kyberColor) ?? undefined) : undefined;
+  const forceNewCopy = Boolean(options?.forceNewCopy);
+  const isInactiveKyber = Boolean(options?.isInactiveKyber);
+
+  if (!forceNewCopy) {
+    if (variant === 'KYBER') {
+      // 1. Exact match on (droidId, KYBER, kyberColor) -> suppress duplicate
+      const exactIdx = s.inventory.findIndex(
+        (i) =>
+          i.droidId === droidId &&
+          i.variant === 'KYBER' &&
+          (normalizeKyberColor(i.kyberColor) ?? undefined) === normColor
+      );
+      if (exactIdx !== -1) {
+        return nextDroidex === s.droidex ? s : { ...s, droidex: nextDroidex };
+      }
+
+      // 2. If incoming has a concrete color, backfill an existing uncolored KYBER copy (never overwrite another color!)
+      if (normColor) {
+        const uncoloredIdx = s.inventory.findIndex(
+          (i) => i.droidId === droidId && i.variant === 'KYBER' && i.kyberColor === undefined
+        );
+        if (uncoloredIdx !== -1) {
+          const nextInventory = s.inventory.map((item, idx) =>
+            idx === uncoloredIdx ? { ...item, kyberColor: normColor, updatedAt: now } : item
+          );
+          return {
+            ...s,
+            inventory: nextInventory,
+            droidex: nextDroidex,
+          };
+        }
+      } else if (!isInactiveKyber) {
+        // Incoming color was not read (glare/partial OCR, not explicitly INACTIVE):
+        // avoid creating a spurious uncolored duplicate if any KYBER copy already exists.
+        const anyKyberIdx = s.inventory.findIndex(
+          (i) => i.droidId === droidId && i.variant === 'KYBER'
+        );
+        if (anyKyberIdx !== -1) {
+          return nextDroidex === s.droidex ? s : { ...s, droidex: nextDroidex };
+        }
+      }
+    } else {
+      const existingIdx = s.inventory.findIndex(
+        (i) => i.droidId === droidId && i.variant === variant
+      );
+      if (existingIdx !== -1) {
+        return nextDroidex === s.droidex ? s : { ...s, droidex: nextDroidex };
+      }
+    }
+  }
+
+  const nextItem: OwnedDroid = {
+    uid: uid(),
+    droidId,
+    variant,
+    ...(normColor ? { kyberColor: normColor } : {}),
+    location,
+    addedAt: now,
+    updatedAt: now,
+    source,
+  };
+  return {
+    ...s,
+    inventory: [nextItem, ...s.inventory],
+    droidex: nextDroidex,
+  };
+}
+
+function selectMatchingCopiesForRemoval(
+  inventory: OwnedDroid[],
+  slots: InventorySlotDelta[]
+): OwnedDroid[] {
+  const takenUids = new Set<string>();
+  const removed: OwnedDroid[] = [];
+
+  for (const slot of slots) {
+    const normSlotColor =
+      slot.variant === 'KYBER' ? (normalizeKyberColor(slot.kyberColor) ?? undefined) : undefined;
+
+    // 1. Exact match on droidId + variant (+ kyberColor if specified)
+    let match = inventory.find((item) => {
+      if (takenUids.has(item.uid)) return false;
+      if (item.droidId !== slot.droidId || item.variant !== slot.variant) return false;
+      if (slot.variant === 'KYBER' && normSlotColor) {
+        return normalizeKyberColor(item.kyberColor) === normSlotColor;
+      }
+      return true;
+    });
+
+    // 2. Fallback: match by droidId preferring lowest strength rank so higher-tier copies are preserved
+    if (!match) {
+      const candidates = inventory
+        .filter((item) => !takenUids.has(item.uid) && item.droidId === slot.droidId)
+        .sort(
+          (a, b) =>
+            copyStrengthRank(a.variant, a.kyberColor) - copyStrengthRank(b.variant, b.kyberColor)
+        );
+      match = candidates[0];
+    }
+
+    if (match) {
+      takenUids.add(match.uid);
+      removed.push(match);
+    }
+  }
+
+  return removed;
+}
+
+export function applyFusionToState(
+  s: TrackerState,
+  target: InventorySlotDelta,
+  ingredients: InventorySlotDelta[],
+  now = Date.now()
+): { nextState: TrackerState; removedItems: OwnedDroid[]; addedItems: OwnedDroid[] } {
+  const removedItems = selectMatchingCopiesForRemoval(s.inventory, ingredients);
+  const removedUidSet = new Set(removedItems.map((i) => i.uid));
+  const targetColor =
+    target.variant === 'KYBER' ? (normalizeKyberColor(target.kyberColor) ?? undefined) : undefined;
+  const addedItem: OwnedDroid = {
+    uid: uid(),
+    droidId: target.droidId,
+    variant: target.variant,
+    ...(targetColor ? { kyberColor: targetColor } : {}),
+    location: 'work',
+    addedAt: now,
+    updatedAt: now,
+    source: 'ocr-fusion',
+  };
+
+  const remaining = s.inventory.filter((i) => !removedUidSet.has(i.uid));
+  const nextDroidex = mergeDroidex(s.droidex, target.droidId, target.variant);
+
+  return {
+    nextState: {
+      ...s,
+      inventory: [addedItem, ...remaining],
+      droidex: nextDroidex,
+    },
+    removedItems,
+    addedItems: [addedItem],
+  };
+}
+
+export function applyTradeToState(
+  s: TrackerState,
+  offered: InventorySlotDelta[],
+  received: InventorySlotDelta[],
+  now = Date.now()
+): { nextState: TrackerState; removedItems: OwnedDroid[]; addedItems: OwnedDroid[] } {
+  const removedItems = selectMatchingCopiesForRemoval(s.inventory, offered);
+  const removedUidSet = new Set(removedItems.map((i) => i.uid));
+
+  let nextDroidex = s.droidex;
+  const addedItems: OwnedDroid[] = received.map((slot) => {
+    const kc =
+      slot.variant === 'KYBER' ? (normalizeKyberColor(slot.kyberColor) ?? undefined) : undefined;
+    nextDroidex = mergeDroidex(nextDroidex, slot.droidId, slot.variant);
+    return {
+      uid: uid(),
+      droidId: slot.droidId,
+      variant: slot.variant,
+      ...(kc ? { kyberColor: kc } : {}),
+      location: 'work',
+      addedAt: now,
+      updatedAt: now,
+      source: 'ocr-trade',
+    };
+  });
+
+  const remaining = s.inventory.filter((i) => !removedUidSet.has(i.uid));
+  return {
+    nextState: {
+      ...s,
+      inventory: [...addedItems, ...remaining],
+      droidex: nextDroidex,
+    },
+    removedItems,
+    addedItems,
+  };
+}
+
+export function revertInventoryDeltaInState(
+  s: TrackerState,
+  addedUids: string[],
+  removedItems: OwnedDroid[]
+): TrackerState {
+  const addedSet = new Set(addedUids);
+  const withoutAdded = s.inventory.filter((i) => !addedSet.has(i.uid));
+  const existingUids = new Set(withoutAdded.map((i) => i.uid));
+  const toRestore = removedItems.filter((i) => !existingUids.has(i.uid));
+  return {
+    ...s,
+    inventory: [...toRestore, ...withoutAdded],
+  };
+}
+
 export function useTrackerStore() {
   const [state, setState] = useState<TrackerState>(() => {
     const initial = createInitialState();
@@ -395,51 +621,68 @@ export function useTrackerStore() {
       variant: VariantId,
       location: DroidLocation = 'work',
       source: 'ocr-card' | 'ocr-rebirth' = 'ocr-card',
-      kyberColor?: KyberColor
+      kyberColor?: KyberColor,
+      options?: ScanAddOptions
     ): void => {
       const now = Date.now();
-      setState((s) => {
-        const nextDroidex = mergeDroidex(s.droidex, droidId, variant);
-        const existingIdx = s.inventory.findIndex(
-          (i) => i.droidId === droidId && i.variant === variant
-        );
-        if (existingIdx !== -1) {
-          const existing = s.inventory[existingIdx];
-          const shouldBackfillKyber =
-            variant === 'KYBER' && Boolean(kyberColor) && existing.kyberColor !== kyberColor;
-          if (!shouldBackfillKyber && nextDroidex === s.droidex) {
-            return s;
-          }
-          const nextInventory = shouldBackfillKyber
-            ? s.inventory.map((item, idx) =>
-                idx === existingIdx ? { ...item, kyberColor, updatedAt: now } : item
-              )
-            : s.inventory;
-          return {
-            ...s,
-            inventory: nextInventory,
-            droidex: nextDroidex,
-          };
-        }
-        const nextItem: OwnedDroid = {
-          uid: uid(),
-          droidId,
-          variant,
-          kyberColor,
-          location,
-          addedAt: now,
-          updatedAt: now,
-          source,
-        };
-        return {
-          ...s,
-          inventory: [nextItem, ...s.inventory],
-          droidex: nextDroidex,
-        };
-      });
+      setState((s) =>
+        applyScannedDroidToInventory(s, droidId, variant, location, source, kyberColor, options, now)
+      );
     },
     []
   );
+
+  const applyFusion = useCallback(
+    (
+      target: InventorySlotDelta,
+      ingredients: InventorySlotDelta[]
+    ): { removedItems: OwnedDroid[]; addedItems: OwnedDroid[] } => {
+      const now = Date.now();
+      const { removedItems, addedItems } = applyFusionToState(state, target, ingredients, now);
+      const removedUidSet = new Set(removedItems.map((i) => i.uid));
+      setState((s) => {
+        const existingUids = new Set(s.inventory.map((i) => i.uid));
+        const toInsert = addedItems.filter((i) => !existingUids.has(i.uid));
+        return {
+          ...s,
+          inventory: [...toInsert, ...s.inventory.filter((i) => !removedUidSet.has(i.uid))],
+          droidex: mergeDroidex(s.droidex, target.droidId, target.variant),
+        };
+      });
+      return { removedItems, addedItems };
+    },
+    [state]
+  );
+
+  const applyTrade = useCallback(
+    (
+      offered: InventorySlotDelta[],
+      received: InventorySlotDelta[]
+    ): { removedItems: OwnedDroid[]; addedItems: OwnedDroid[] } => {
+      const now = Date.now();
+      const { removedItems, addedItems } = applyTradeToState(state, offered, received, now);
+      const removedUidSet = new Set(removedItems.map((i) => i.uid));
+      setState((s) => {
+        const existingUids = new Set(s.inventory.map((i) => i.uid));
+        const toInsert = addedItems.filter((i) => !existingUids.has(i.uid));
+        let nextDroidex = s.droidex;
+        for (const item of toInsert) {
+          nextDroidex = mergeDroidex(nextDroidex, item.droidId, item.variant);
+        }
+        return {
+          ...s,
+          inventory: [...toInsert, ...s.inventory.filter((i) => !removedUidSet.has(i.uid))],
+          droidex: nextDroidex,
+        };
+      });
+      return { removedItems, addedItems };
+    },
+    [state]
+  );
+
+  const revertInventoryDelta = useCallback((addedUids: string[], removedItems: OwnedDroid[]) => {
+    setState((s) => revertInventoryDeltaInState(s, addedUids, removedItems));
+  }, []);
 
   const updateDroidVariant = useCallback(
     (targetUid: string, variant: VariantId, source: OwnedDroid['source'] = 'manual') => {
@@ -918,6 +1161,9 @@ export function useTrackerStore() {
     setCurrentRebirth,
     addDroid,
     addDroidFromScan,
+    applyFusion,
+    applyTrade,
+    revertInventoryDelta,
     updateDroidVariant,
     stepUpgradeDroid,
     updateDroidLocation,
