@@ -131,7 +131,6 @@ describe('UI Modes & LiveCardToast Render Smoke Suite', () => {
         activeTab="scanner"
         isScanning={false}
         monitors={[{ index: 0, label: 'Display 1 (1920x1080) · Primary' }]}
-        hasGeminiKey={false}
         lastScanInfo={null}
         streamMetrics={{
           push: true,
@@ -145,8 +144,6 @@ describe('UI Modes & LiveCardToast Render Smoke Suite', () => {
           monitorLabel: 'Display 1',
           engine: 'Rust Native',
         }}
-        calibrationSummary={{}}
-        calibratingAnchor={null}
         undoNotice={null}
         onUndoNotice={noop}
         onDismissUndo={noop}
@@ -170,8 +167,6 @@ describe('UI Modes & LiveCardToast Render Smoke Suite', () => {
         onUpdateAdvisorOptions={noop}
         onScanNow={noop}
         onTestScreenshot={noop}
-        onCalibrateAnchor={noop}
-        onResetCalibration={noop}
         onToggleAutoScan={noop}
         onToggleVisitingMode={noop}
         onSetScannerConfig={noop}
@@ -284,11 +279,8 @@ describe('UI Modes & LiveCardToast Render Smoke Suite', () => {
         activeTab="inventory"
         isScanning={false}
         monitors={[{ index: 0, label: 'Display 1 (2560x1440) · Primary' }]}
-        hasGeminiKey={false}
         lastScanInfo={null}
         streamMetrics={null}
-        calibrationSummary={{}}
-        calibratingAnchor={null}
         undoNotice={null}
         onUndoNotice={noop}
         onDismissUndo={noop}
@@ -312,8 +304,6 @@ describe('UI Modes & LiveCardToast Render Smoke Suite', () => {
         onUpdateAdvisorOptions={noop}
         onScanNow={noop}
         onTestScreenshot={noop}
-        onCalibrateAnchor={noop}
-        onResetCalibration={noop}
         onToggleAutoScan={noop}
         onToggleVisitingMode={noop}
         onSetScannerConfig={noop}

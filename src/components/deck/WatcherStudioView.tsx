@@ -4,7 +4,6 @@ import type { LastScanInfo } from '../../App';
 import { diagLogger, type DiagEntry, type LastOcrDebugSnapshot } from '../../lib/diagnostics';
 import type { TrackerState } from '../../store/useTrackerStore';
 import type {
-  CalibrationSummary,
   MonitorOption,
   PaddleStatusResult,
   StreamMetricsEvent,
@@ -17,12 +16,8 @@ interface WatcherStudioViewProps {
   state: TrackerState;
   appVersion?: string;
   monitors: MonitorOption[];
-  hasGeminiKey: boolean;
   lastScanInfo: LastScanInfo | null;
   streamMetrics: StreamMetricsEvent | null;
-  calibrationSummary: CalibrationSummary;
-  calibratingAnchor: string | null;
-  syncingHudLayout?: boolean;
   updateStatus?: UpdateStatusEvent | null;
   lastCardOcrDebug?: LastOcrDebugSnapshot | null;
   lastHudOcrDebug?: LastOcrDebugSnapshot | null;
@@ -34,10 +29,6 @@ interface WatcherStudioViewProps {
   bugReportNotice?: string | null;
   onScanNow: () => void;
   onTestScreenshot: () => void;
-  onCalibrateAnchor: (anchor: 'droid_card' | 'sell_modal' | 'droid_sold') => void;
-  onResetCalibration: () => void;
-  onAutoSyncHudLayout?: () => void;
-  onResetHudLayout?: () => void;
   onCheckUpdates?: () => void;
   onInstallUpdate?: () => void;
   onExportBugReport?: () => void;
@@ -48,7 +39,6 @@ interface WatcherStudioViewProps {
       Pick<
         TrackerState,
         | 'overlayOpacity'
-        | 'scanIntervalMs'
         | 'streamFps'
         | 'inputTriggersEnabled'
         | 'autoApplyCardAdds'
@@ -57,7 +47,6 @@ interface WatcherStudioViewProps {
         | 'autoSyncRebirthScreen'
         | 'visitingMode'
         | 'selectedMonitor'
-        | 'geminiDecisionEnabled'
         | 'hideFromCapture'
         | 'floatingCardToast'
         | 'sandcrawlerAlerts'

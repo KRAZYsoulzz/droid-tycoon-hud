@@ -85,7 +85,6 @@ function makeBaseState(overrides?: Partial<TrackerState>): TrackerState {
     detectionLog: [],
     overlayOpacity: 0.9,
     autoScanEnabled: false,
-    scanIntervalMs: 300,
     streamFps: 30,
     captureEngine: 'wgc',
     inputTriggersEnabled: true,
@@ -95,7 +94,6 @@ function makeBaseState(overrides?: Partial<TrackerState>): TrackerState {
     autoSyncRebirthScreen: true,
     visitingMode: false,
     selectedMonitor: 0,
-    geminiDecisionEnabled: false,
     friendSync: {
       enabled: true,
       shareCode: 'DT-GAGE11',

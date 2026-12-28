@@ -41,7 +41,6 @@ export interface TrackerState {
   detectionLog: DetectionEvent[];
   overlayOpacity: number;
   autoScanEnabled: boolean;
-  scanIntervalMs: number;
   streamFps: 60 | 30 | 15 | 0;
   captureEngine: 'wgc' | 'native';
   inputTriggersEnabled: boolean;
@@ -52,7 +51,6 @@ export interface TrackerState {
   visitingMode: boolean;
   selectedMonitor: number;
   scannerPresetVersion?: number;
-  geminiDecisionEnabled: boolean;
   hideFromCapture?: boolean;
   floatingCardToast?: boolean;
   sandcrawlerAlerts?: boolean;
@@ -123,7 +121,6 @@ export function createInitialState(isElectronOverride?: boolean): TrackerState {
     detectionLog: [],
     overlayOpacity: 0.92,
     autoScanEnabled: isElectronEnv,
-    scanIntervalMs: 70,
     streamFps: 30,
     captureEngine: 'wgc',
     inputTriggersEnabled: true,
@@ -134,7 +131,6 @@ export function createInitialState(isElectronOverride?: boolean): TrackerState {
     visitingMode: false,
     selectedMonitor: -1,
     scannerPresetVersion: 10,
-    geminiDecisionEnabled: false,
     hideFromCapture: false,
     floatingCardToast: true,
     sandcrawlerAlerts: true,
@@ -240,10 +236,6 @@ export function useTrackerStore() {
               : 30,
           captureEngine: parsed.captureEngine === 'native' ? 'native' : 'wgc',
           inputTriggersEnabled: parsed.inputTriggersEnabled ?? true,
-          scanIntervalMs:
-            needsPresetMigrate && (!parsed.scanIntervalMs || parsed.scanIntervalMs >= 100)
-              ? 70
-              : (parsed.scanIntervalMs ?? initial.scanIntervalMs),
           selectedMonitor:
             needsPresetMigrate && parsed.selectedMonitor === 0
               ? -1
@@ -306,10 +298,6 @@ export function useTrackerStore() {
               : 30,
           captureEngine: parsed.captureEngine === 'native' ? 'native' : 'wgc',
           inputTriggersEnabled: parsed.inputTriggersEnabled ?? true,
-          scanIntervalMs:
-            needsPresetMigrate && (!parsed.scanIntervalMs || parsed.scanIntervalMs >= 100)
-              ? 70
-              : (parsed.scanIntervalMs ?? prev.scanIntervalMs),
           selectedMonitor:
             needsPresetMigrate && parsed.selectedMonitor === 0
               ? -1
@@ -777,7 +765,6 @@ export function useTrackerStore() {
           TrackerState,
           | 'overlayOpacity'
           | 'autoScanEnabled'
-          | 'scanIntervalMs'
           | 'streamFps'
           | 'captureEngine'
           | 'inputTriggersEnabled'
@@ -787,7 +774,6 @@ export function useTrackerStore() {
           | 'autoSyncRebirthScreen'
           | 'visitingMode'
           | 'selectedMonitor'
-          | 'geminiDecisionEnabled'
           | 'hideFromCapture'
           | 'floatingCardToast'
           | 'sandcrawlerAlerts'
@@ -897,20 +883,6 @@ export function useTrackerStore() {
     }));
   }, []);
 
-  const updateFriendNickname = useCallback((rawCode: string, nickname: string) => {
-    const code = normalizeShareCode(rawCode);
-    const cleanNick = nickname.trim().slice(0, 24) || undefined;
-    setState((s) => ({
-      ...s,
-      friendSync: {
-        ...s.friendSync,
-        friends: s.friendSync.friends.map((f) =>
-          f.code === code ? { ...f, nickname: cleanNick } : f
-        ),
-      },
-    }));
-  }, []);
-
   return {
     state,
     hydratedFromElectron,
@@ -942,6 +914,5 @@ export function useTrackerStore() {
     updateFriendSync,
     addFriendLink,
     removeFriendLink,
-    updateFriendNickname,
   };
 }
