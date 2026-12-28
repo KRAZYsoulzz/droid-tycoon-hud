@@ -664,7 +664,7 @@ pub fn resize_rgba_bilinear(src: &[u8], sw: usize, sh: usize, dw: usize, dh: usi
     dst
 }
 
-/// Smooth white + neon-green HUD text isolator matching textFirstParser.ts `isolateHudTextRgba`.
+/// Smooth white + neon-green HUD text isolator.
 /// Turns low-contrast tan sand / orange walls to black while preserving crisp white and green HUD digits.
 pub fn isolate_hud_text_rgba(rgba: &[u8]) -> Vec<u8> {
     let mut out = vec![0u8; rgba.len()];

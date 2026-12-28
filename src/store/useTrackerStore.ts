@@ -13,7 +13,6 @@ import {
   isValidShareCode,
   normalizeShareCode,
 } from '../lib/friendSync';
-import type { HudLayoutCalibration } from '../lib/frameDetector';
 import type {
   AdvisorOptions,
   CycleId,
@@ -42,7 +41,6 @@ export interface TrackerState {
   overlayOpacity: number;
   autoScanEnabled: boolean;
   streamFps: 60 | 30 | 15 | 0;
-  captureEngine: 'wgc' | 'native';
   inputTriggersEnabled: boolean;
   autoApplyCardAdds: boolean;
   autoApplyUpgrades: boolean;
@@ -54,7 +52,6 @@ export interface TrackerState {
   hideFromCapture?: boolean;
   floatingCardToast?: boolean;
   sandcrawlerAlerts?: boolean;
-  hudLayout?: HudLayoutCalibration | null;
   friendSync: FriendSyncConfig;
 }
 
@@ -122,7 +119,6 @@ export function createInitialState(isElectronOverride?: boolean): TrackerState {
     overlayOpacity: 0.92,
     autoScanEnabled: isElectronEnv,
     streamFps: 30,
-    captureEngine: 'wgc',
     inputTriggersEnabled: true,
     autoApplyCardAdds: true,
     autoApplyUpgrades: true,
@@ -218,9 +214,12 @@ export function useTrackerStore() {
                 : item
             )
           : baseInventory;
+        const cleanParsed = { ...(parsed as Record<string, unknown>) };
+        delete cleanParsed['captureEngine'];
+        delete cleanParsed['hudLayout'];
         return {
           ...initial,
-          ...parsed,
+          ...(cleanParsed as Partial<TrackerState>),
           inventory: migratedInventory,
           advisorOptions: {
             ...DEFAULT_ADVISOR_OPTIONS,
@@ -234,7 +233,6 @@ export function useTrackerStore() {
             parsed.streamFps === 60 || parsed.streamFps === 15 || parsed.streamFps === 0
               ? parsed.streamFps
               : 30,
-          captureEngine: parsed.captureEngine === 'native' ? 'native' : 'wgc',
           inputTriggersEnabled: parsed.inputTriggersEnabled ?? true,
           selectedMonitor:
             needsPresetMigrate && parsed.selectedMonitor === 0
@@ -279,9 +277,12 @@ export function useTrackerStore() {
                   : item
               )
             : baseInv;
+          const cleanParsed = { ...(parsed as Record<string, unknown>) };
+          delete cleanParsed['captureEngine'];
+          delete cleanParsed['hudLayout'];
           return {
             ...prev,
-            ...parsed,
+            ...(cleanParsed as Partial<TrackerState>),
             inventory: migratedInv,
             advisorOptions: {
               ...DEFAULT_ADVISOR_OPTIONS,
@@ -296,7 +297,6 @@ export function useTrackerStore() {
             parsed.streamFps === 60 || parsed.streamFps === 15 || parsed.streamFps === 0
               ? parsed.streamFps
               : 30,
-          captureEngine: parsed.captureEngine === 'native' ? 'native' : 'wgc',
           inputTriggersEnabled: parsed.inputTriggersEnabled ?? true,
           selectedMonitor:
             needsPresetMigrate && parsed.selectedMonitor === 0
@@ -766,7 +766,6 @@ export function useTrackerStore() {
           | 'overlayOpacity'
           | 'autoScanEnabled'
           | 'streamFps'
-          | 'captureEngine'
           | 'inputTriggersEnabled'
           | 'autoApplyCardAdds'
           | 'autoApplyUpgrades'
@@ -777,7 +776,6 @@ export function useTrackerStore() {
           | 'hideFromCapture'
           | 'floatingCardToast'
           | 'sandcrawlerAlerts'
-          | 'hudLayout'
         >
       >
     ) => {

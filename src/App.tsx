@@ -48,7 +48,6 @@ import {
   type SellMachineAction,
   type SellMachineState,
 } from './lib/sellStateMachine';
-import { WgcLiveWatcher } from './lib/wgcWatcher';
 import {
   buildMyFriendSnapshot,
   fetchFriendProfiles,
@@ -230,7 +229,6 @@ export function App() {
   }, []);
 
   const sellMachineRef = useRef<SellMachineState>(createInitialSellMachineState());
-  const wgcWatcherRef = useRef<WgcLiveWatcher | null>(null);
   const lastCardKeyRef = useRef<string | null>(null);
   const pendingCardAddRef = useRef<{ key: string; count: number; ts: number } | null>(null);
   const recentCardVariantRef = useRef<{ droidId: string; variant: VariantId; ts: number } | null>(null);
@@ -294,19 +292,6 @@ export function App() {
     return () => {
       window.removeEventListener('error', onErr);
       window.removeEventListener('unhandledrejection', onRej);
-    };
-  }, []);
-
-  // Ensure Windows Graphics Capture tracks always release cleanly before Chromium unloads
-  useEffect(() => {
-    const stopWatcher = () => {
-      wgcWatcherRef.current?.stop();
-    };
-    window.addEventListener('beforeunload', stopWatcher);
-    window.addEventListener('pagehide', stopWatcher);
-    return () => {
-      window.removeEventListener('beforeunload', stopWatcher);
-      window.removeEventListener('pagehide', stopWatcher);
     };
   }, []);
 
@@ -1235,13 +1220,9 @@ export function App() {
             pending.preChips != null &&
             pending.chipCost != null &&
             pending.chipCost >= Math.max(20, pending.preChips * 0.015) &&
-            Boolean(
-              (wgcWatcherRef.current?.isRunning() && wgcWatcherRef.current?.isPaddleReady()) ||
-                (state.autoScanEnabled && window.droidHud?.triggerHudRefresh && paddleStatus?.ready)
-            );
+            Boolean(state.autoScanEnabled && window.droidHud?.triggerHudRefresh && paddleStatus?.ready);
           pending.closedAt = Date.now();
           if (canVerifyChips) {
-            wgcWatcherRef.current?.triggerImmediateHudRefresh();
             void window.droidHud?.triggerHudRefresh?.();
           }
           // Wait 650ms even when chips aren't verifiable so a 180–400ms upgrade animation
@@ -1820,11 +1801,6 @@ export function App() {
         return;
       }
 
-      if (ev.event === 'raw_input') {
-        wgcWatcherRef.current?.handleRawInput(ev);
-        return;
-      }
-
       if (ev.event === 'input_signal') {
         recordDiag('info', 'sell', `Input trigger: ${ev.action} (${ev.source})`, {
           screenKind: ev.screenKind,
@@ -1954,13 +1930,9 @@ export function App() {
             pending.preChips != null &&
             pending.chipCost != null &&
             pending.chipCost >= Math.max(20, pending.preChips * 0.015) &&
-            Boolean(
-              (wgcWatcherRef.current?.isRunning() && wgcWatcherRef.current?.isPaddleReady()) ||
-                (state.autoScanEnabled && window.droidHud?.triggerHudRefresh && paddleStatus?.ready)
-            );
+            Boolean(state.autoScanEnabled && window.droidHud?.triggerHudRefresh && paddleStatus?.ready);
           pending.closedAt = Date.now();
           if (canVerifyChips) {
-            wgcWatcherRef.current?.triggerImmediateHudRefresh();
             void window.droidHud?.triggerHudRefresh?.();
           }
           const waitMs = canVerifyChips ? 900 : 450;
@@ -2020,7 +1992,6 @@ export function App() {
           : { frameHash: ev.frameHash };
 
         if (isExitingSellModal) {
-          wgcWatcherRef.current?.triggerImmediateHudRefresh();
           void window.droidHud?.triggerHudRefresh?.();
         }
 
@@ -2041,9 +2012,7 @@ export function App() {
           stage: ev.ocrStage,
         });
         if (ev.screenKind === 'droid_card') {
-          if (wgcWatcherRef.current?.isRunning()) {
-            wgcWatcherRef.current.markCardOcrOutcome(ev.frameHash, cardResolved);
-          } else if (!cardResolved && ev.frameHash && ev.frameHash !== lastNativeDeepHashRef.current) {
+          if (!cardResolved && ev.frameHash && ev.frameHash !== lastNativeDeepHashRef.current) {
             lastNativeDeepHashRef.current = ev.frameHash;
             void window.droidHud?.retryCardDeep?.();
           }
@@ -2100,15 +2069,6 @@ export function App() {
       scanInFlightRef.current = true;
       setIsScanning(true);
       try {
-        // When live WGC + PaddleOCR ONNX is active, run an immediate color-independent Text-First pass!
-        if (
-          isManual &&
-          wgcWatcherRef.current?.isRunning() &&
-          wgcWatcherRef.current?.isPaddleReady()
-        ) {
-          const handled = await wgcWatcherRef.current.scanNowTextFirst();
-          if (handled) return;
-        }
         const res = await window.droidHud.scanScreen(
           state.selectedMonitor,
           isManual,
@@ -2169,7 +2129,6 @@ export function App() {
   }, []);
 
   const handleInstallUpdate = useCallback(async () => {
-    wgcWatcherRef.current?.stop();
     await new Promise((r) => window.setTimeout(r, 150));
     await window.droidHud?.installUpdate?.();
   }, []);
@@ -2191,37 +2150,20 @@ export function App() {
       }
       return;
     }
-    const watcher = wgcWatcherRef.current;
-    if (!watcher?.isRunning()) {
-      setVisionInspection({
-        ok: false,
-        error: 'Turn Live Watcher ON (with the game visible on Target Monitor) to inspect live bounding boxes.',
-        ts: Date.now(),
-        width: 0,
-        height: 0,
-        elapsedMs: 0,
-        screenKind: 'hud',
-        fullBoxCount: 0,
-        hudBoxCount: 0,
-        modalSummary: null,
-        hudSummary: null,
-        detectedWords: [],
-      });
-      return;
-    }
-    setInspectingVision(true);
-    try {
-      const res = await watcher.inspectLiveVision();
-      setVisionInspection(res);
-      if (res.ok) {
-        pushDetection({
-          type: 'hud',
-          summary: `Vision Check (${res.elapsedMs}ms): ${res.screenKind} · ${res.fullBoxCount} frame / ${res.hudBoxCount} HUD boxes`,
-        });
-      }
-    } finally {
-      setInspectingVision(false);
-    }
+    setVisionInspection({
+      ok: false,
+      error: 'Turn Live Watcher ON (with the game visible on Target Monitor) to inspect live bounding boxes.',
+      ts: Date.now(),
+      width: 0,
+      height: 0,
+      elapsedMs: 0,
+      screenKind: 'hud',
+      fullBoxCount: 0,
+      hudBoxCount: 0,
+      modalSummary: null,
+      hudSummary: null,
+      detectedWords: [],
+    });
   }, [pushDetection, state.selectedMonitor]);
 
   const buildBugReportBundle = useCallback(async (): Promise<BugReportBundle> => {
@@ -2240,24 +2182,7 @@ export function App() {
     }
 
     let lastProbe: LiveProbeSnapshot | null = null;
-    if (wgcWatcherRef.current?.isRunning()) {
-      lastProbe = wgcWatcherRef.current.captureDebugSnapshot();
-      // Attach crisp PaddleOCR bounding-box highlight overlay to the exported Bug Report when active!
-      if (lastProbe && wgcWatcherRef.current.isPaddleReady()) {
-        try {
-          const vision = await wgcWatcherRef.current.inspectLiveVision();
-          if (vision.ok && vision.annotatedPngDataUrl) {
-            lastProbe = {
-              ...lastProbe,
-              screenKind: vision.screenKind,
-              annotatedProbePngDataUrl: vision.annotatedPngDataUrl,
-            };
-          }
-        } catch {
-          // keep baseline probe snapshot
-        }
-      }
-    } else if (window.droidHud?.captureNativeDebugSnapshot) {
+    if (window.droidHud?.captureNativeDebugSnapshot) {
       try {
         const snap = await window.droidHud.captureNativeDebugSnapshot(state.selectedMonitor);
         if (snap?.ok) {
@@ -2309,7 +2234,6 @@ export function App() {
       generatedAt: new Date().toISOString(),
       appInfo,
       settings: {
-        captureEngine: state.captureEngine,
         selectedMonitor: state.selectedMonitor,
         streamFps: state.streamFps,
         autoScanEnabled: state.autoScanEnabled,
@@ -2319,7 +2243,6 @@ export function App() {
         autoRemoveSold: state.autoRemoveSold,
         visitingMode: state.visitingMode,
         hideFromCapture: Boolean(state.hideFromCapture),
-        hudLayout: state.hudLayout ?? null,
         calibration: calibrationSummary,
       },
       streamMetrics,
@@ -2338,10 +2261,8 @@ export function App() {
     state.autoApplyUpgrades,
     state.autoRemoveSold,
     state.autoScanEnabled,
-    state.captureEngine,
     state.detectionLog,
     state.hideFromCapture,
-    state.hudLayout,
     state.inputTriggersEnabled,
     state.selectedMonitor,
     state.streamFps,
@@ -2493,10 +2414,6 @@ export function App() {
 
     const effectiveFps = state.autoScanEnabled ? state.streamFps : 0;
     const stopAll = () => {
-      if (wgcWatcherRef.current) {
-        wgcWatcherRef.current.stop();
-        wgcWatcherRef.current = null;
-      }
       void bridge.stopStream?.();
       void bridge.stopInputHooks?.();
     };
@@ -2511,7 +2428,7 @@ export function App() {
     streamDesiredRef.current = true;
     let cancelled = false;
 
-    const startNativeFallback = async () => {
+    const boot = async () => {
       if (cancelled || !bridge.startStream) return;
       const res = await bridge.startStream({
         monitorIndex: state.selectedMonitor,
@@ -2522,46 +2439,6 @@ export function App() {
       if (!cancelled && res?.calibration) {
         setCalibrationSummary(res.calibration);
       }
-    };
-
-    const boot = async () => {
-      if (state.captureEngine === 'wgc' && bridge.getDesktopSource && bridge.ocrBandSheet) {
-        const watcher = new WgcLiveWatcher({
-          monitorIndex: state.selectedMonitor,
-          fps: effectiveFps,
-          inputTriggers: state.inputTriggersEnabled,
-          includeCardImage: false,
-          hudLayout: state.hudLayout ?? null,
-          onHudLayoutSynced: (layout) => {
-            setScannerConfig({ hudLayout: layout });
-            pushDetection({
-              type: 'hud',
-              summary: `Auto-Synced HUD Layout: ${layout.summary}`,
-            });
-          },
-          onEvent: (ev) => handleScannerPushEventRef.current(ev),
-          onFatalError: (err) => {
-            if (cancelled) return;
-            pushDetection({ type: 'error', summary: err });
-            watcher.stop();
-            if (wgcWatcherRef.current === watcher) {
-              wgcWatcherRef.current = null;
-            }
-            void startNativeFallback();
-          },
-        });
-        const wgcStart = await watcher.start();
-        if (cancelled) {
-          watcher.stop();
-          return;
-        }
-        if (wgcStart.ok) {
-          wgcWatcherRef.current = watcher;
-          return;
-        }
-        watcher.stop();
-      }
-      await startNativeFallback();
     };
 
     void boot();
@@ -2579,7 +2456,6 @@ export function App() {
     };
   }, [
     state.autoScanEnabled,
-    state.captureEngine,
     state.inputTriggersEnabled,
     state.selectedMonitor,
     state.streamFps,

@@ -8,8 +8,6 @@ import {
   HUD_METRIC_SUFFIX_RE,
   getHudRebirthRequiredFrames,
   hudUpdateToRois,
-  isolateHudTextRgba,
-  isolatePurpleTierRgba,
   mergeHudUpdates,
   parseHudCropFromTextBoxes,
   parseHudRebirthToken,
@@ -18,15 +16,6 @@ import {
   type OcrTextBox,
 } from '../textFirstParser';
 import { scoreHudCompleteness } from '../nativeBridge';
-import {
-  CENTER_GRID_LEN,
-  HUD_GRID_LEN,
-  computeGridHash,
-  computeGridMeanAbsDiff,
-  sampleCenterLumaGrid,
-  sampleHudLumaGrid,
-} from '../wgcWatcher';
-import { PROBE_H, PROBE_W } from '../frameDetector';
 import {
   createDemoBaseInventory,
   createInitialState,
@@ -54,7 +43,7 @@ describe('Text-First PaddleOCR ONNX Parser & PS5 Controller Triggers', () => {
     );
     expect(fs.existsSync(imgPath)).toBe(true);
 
-    // Downsample to 640px RGBA exactly as WgcLiveWatcher does in production
+    // Downsample to 640px RGBA matching the live native watcher input scale
     const { data, info } = await sharp(imgPath)
       .resize({ width: 640, withoutEnlargement: true })
       .ensureAlpha()
@@ -479,30 +468,7 @@ describe('Text-First PaddleOCR ONNX Parser & PS5 Controller Triggers', () => {
     });
   });
 
-  it('isolates white and neon-green HUD pixels from low-contrast sand/walls and merges partial HUD passes', () => {
-    const rgba = new Uint8Array([
-      220, 180, 110, 255, // tan sand -> 0
-      240, 110, 30, 255,  // orange wall -> 0
-      250, 250, 250, 255, // white HUD text -> >= 240
-      60, 235, 80, 255,   // neon green RB text -> >= 240
-    ]);
-    const iso = isolateHudTextRgba(rgba);
-    expect(iso[0]).toBe(0);
-    expect(iso[4]).toBe(0);
-    expect(iso[8]).toBeGreaterThanOrEqual(240);
-    expect(iso[12]).toBeGreaterThanOrEqual(240);
-
-    // Purple-channel isolator pulls dark-purple SCOURGE text out of bright-pink Mythic / orange Legendary headers
-    const purpleSample = new Uint8Array([
-      250, 40, 140, 255, // hot-pink Mythic background -> low
-      250, 140, 20, 255, // bright-orange Legendary background -> low
-      110, 40, 220, 255, // purple SCOURGE text -> high (255)
-    ]);
-    const purpleIso = isolatePurpleTierRgba(purpleSample);
-    expect(purpleIso[0]).toBeLessThan(30);
-    expect(purpleIso[4]).toBeLessThan(30);
-    expect(purpleIso[8]).toBeGreaterThanOrEqual(240);
-
+  it('merges partial HUD passes and parses noisy bottom HUD rows cleanly', () => {
     const merged = mergeHudUpdates(
       {
         creditsText: '543.25T',
@@ -564,39 +530,6 @@ describe('Text-First PaddleOCR ONNX Parser & PS5 Controller Triggers', () => {
     );
     expect(syndicateSepHud.rebirthLevel).toBe(25);
     expect(syndicateSepHud.kyberCrystalsText).toBe('48');
-  });
-
-  it('detects center-screen modal luma jump and stabilizes perceptual hash when static', () => {
-    const frameA = new Uint8ClampedArray(PROBE_W * PROBE_H * 4);
-    const frameB = new Uint8ClampedArray(PROBE_W * PROBE_H * 4);
-    for (let i = 0; i < frameA.length; i += 4) {
-      frameA[i] = 30;
-      frameA[i + 1] = 30;
-      frameA[i + 2] = 30;
-      frameA[i + 3] = 255;
-      frameB[i] = 180;
-      frameB[i + 1] = 180;
-      frameB[i + 2] = 180;
-      frameB[i + 3] = 255;
-    }
-
-    const gA = new Uint8Array(CENTER_GRID_LEN);
-    const gB = new Uint8Array(CENTER_GRID_LEN);
-    const gB2 = new Uint8Array(CENTER_GRID_LEN);
-    sampleCenterLumaGrid(frameA, gA);
-    sampleCenterLumaGrid(frameB, gB);
-    sampleCenterLumaGrid(frameB, gB2);
-
-    expect(computeGridMeanAbsDiff(gA, gB)).toBeGreaterThan(100);
-    expect(computeGridMeanAbsDiff(gB, gB2)).toBe(0);
-    expect(computeGridHash(gA)).not.toBe(computeGridHash(gB));
-    expect(computeGridHash(gB)).toBe(computeGridHash(gB2));
-
-    const hA = new Uint8Array(HUD_GRID_LEN);
-    const hB = new Uint8Array(HUD_GRID_LEN);
-    sampleHudLumaGrid(frameA, hA);
-    sampleHudLumaGrid(frameB, hB);
-    expect(computeGridHash(hA)).not.toBe(computeGridHash(hB));
   });
 
   it('starts fresh Electron desktop empty and strips legacy auto-seeded demo droids while keeping real OCR droids', () => {
@@ -1019,19 +952,5 @@ describe('Text-First PaddleOCR ONNX Parser & PS5 Controller Triggers', () => {
     );
     expect(qiCard.screenKind).toBe('droid_card');
     expect(qiCard.scan.rois?.droid_card_income).toContain('1.25Qi/s');
-  });
-
-  it('matches Rust isolate_hud_text_rgba byte-for-byte on green-channel and white-channel parity vectors', () => {
-    const sample = new Uint8Array([
-      220, 180, 110, 255, // tan sand -> 0
-      240, 110, 30, 255,  // orange wall -> 0
-      250, 250, 250, 255, // white HUD text -> 255
-      60, 235, 80, 255,   // neon green RB text -> 255
-      120, 175, 130, 255, // mid-tone green -> 139
-      130, 165, 145, 255, // muted olive green -> 11
-    ]);
-    const iso = isolateHudTextRgba(sample);
-    const vals = [0, 1, 2, 3, 4, 5].map((p) => iso[p * 4]);
-    expect(vals).toEqual([0, 0, 255, 255, 139, 11]);
   });
 });

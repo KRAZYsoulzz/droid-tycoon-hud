@@ -113,8 +113,6 @@ interface CommandDeckProps {
         | 'hideFromCapture'
         | 'floatingCardToast'
         | 'sandcrawlerAlerts'
-        | 'hudLayout'
-        | 'captureEngine'
       >
     >
   ) => void;

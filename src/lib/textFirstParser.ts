@@ -905,67 +905,6 @@ export function getHudRebirthRequiredFrames(
   return 3;
 }
 
-export function isolateHudTextRgba(rgba: Uint8Array): Uint8Array {
-  const out = new Uint8Array(rgba.length);
-  const clamp01 = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : x);
-  for (let i = 0; i < rgba.length; i += 4) {
-    const r = rgba[i];
-    const g = rgba[i + 1];
-    const b = rgba[i + 2];
-    const maxC = r > g ? (r > b ? r : b) : g > b ? g : b;
-    const minC = r < g ? (r < b ? r : b) : g < b ? g : b;
-
-    const wLum = clamp01((minC - 172) / 50);
-    const wSat = clamp01((65 - (maxC - minC)) / 38);
-    const whiteScore = wLum * wSat;
-
-    const gLum = clamp01((g - 145) / 55);
-    const gDomR = clamp01((g - r - 18) / 32);
-    const gDomB = clamp01((g - b - 14) / 28);
-    const greenScore = gLum * gDomR * gDomB;
-
-    const score = whiteScore > greenScore ? whiteScore : greenScore;
-    const v = Math.round(255 * score);
-    out[i] = v;
-    out[i + 1] = v;
-    out[i + 2] = v;
-    out[i + 3] = 255;
-  }
-  return out;
-}
-
-/**
- * Auto-stretched purple-channel isolator for low-contrast SCOURGE / GALACTIC tier text
- * sitting on hot-pink Mythic or bright-orange Legendary card headers.
- */
-export function isolatePurpleTierRgba(rgba: Uint8Array): Uint8Array {
-  const pxCount = Math.floor(rgba.length / 4);
-  if (pxCount === 0) return new Uint8Array(0);
-  const scores = new Float32Array(pxCount);
-  let minS = Infinity;
-  let maxS = -Infinity;
-  for (let p = 0; p < pxCount; p++) {
-    const i = p * 4;
-    const val = rgba[i + 2] - 0.55 * rgba[i] - 0.45 * rgba[i + 1];
-    scores[p] = val;
-    if (val < minS) minS = val;
-    if (val > maxS) maxS = val;
-  }
-  const span = Math.max(1, maxS - minS);
-  const out = new Uint8Array(rgba.length);
-  for (let p = 0; p < pxCount; p++) {
-    const norm = (scores[p] - minS) / span;
-    const clamped = Math.max(0, Math.min(1, (norm - 0.45) / 0.55));
-    const v = Math.round(clamped * 255);
-    const i = p * 4;
-    out[i] = v;
-    out[i + 1] = v;
-    out[i + 2] = v;
-    out[i + 3] = 255;
-  }
-  return out;
-}
-
 export function mergeHudUpdates(
   primary: ParsedHudUpdate,
   fallback: ParsedHudUpdate

@@ -50,8 +50,6 @@ interface WatcherStudioViewProps {
         | 'hideFromCapture'
         | 'floatingCardToast'
         | 'sandcrawlerAlerts'
-        | 'hudLayout'
-        | 'captureEngine'
       >
     >
   ) => void;

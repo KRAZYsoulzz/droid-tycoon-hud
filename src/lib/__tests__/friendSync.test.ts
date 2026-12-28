@@ -86,7 +86,6 @@ function makeBaseState(overrides?: Partial<TrackerState>): TrackerState {
     overlayOpacity: 0.9,
     autoScanEnabled: false,
     streamFps: 30,
-    captureEngine: 'wgc',
     inputTriggersEnabled: true,
     autoApplyCardAdds: true,
     autoApplyUpgrades: true,
