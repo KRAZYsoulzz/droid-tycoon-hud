@@ -55,6 +55,25 @@ export interface TrackerState {
   friendSync: FriendSyncConfig;
 }
 
+export type ScannerConfigPatch = Partial<
+  Pick<
+    TrackerState,
+    | 'overlayOpacity'
+    | 'autoScanEnabled'
+    | 'streamFps'
+    | 'inputTriggersEnabled'
+    | 'autoApplyCardAdds'
+    | 'autoApplyUpgrades'
+    | 'autoRemoveSold'
+    | 'autoSyncRebirthScreen'
+    | 'visitingMode'
+    | 'selectedMonitor'
+    | 'hideFromCapture'
+    | 'floatingCardToast'
+    | 'sandcrawlerAlerts'
+  >
+>;
+
 const STORAGE_KEY = 'droid-tycoon-hud-state-v1';
 
 function uid(): string {
@@ -758,31 +777,9 @@ export function useTrackerStore() {
     []
   );
 
-  const setScannerConfig = useCallback(
-    (
-      patch: Partial<
-        Pick<
-          TrackerState,
-          | 'overlayOpacity'
-          | 'autoScanEnabled'
-          | 'streamFps'
-          | 'inputTriggersEnabled'
-          | 'autoApplyCardAdds'
-          | 'autoApplyUpgrades'
-          | 'autoRemoveSold'
-          | 'autoSyncRebirthScreen'
-          | 'visitingMode'
-          | 'selectedMonitor'
-          | 'hideFromCapture'
-          | 'floatingCardToast'
-          | 'sandcrawlerAlerts'
-        >
-      >
-    ) => {
-      setState((s) => ({ ...s, ...patch }));
-    },
-    []
-  );
+  const setScannerConfig = useCallback((patch: ScannerConfigPatch) => {
+    setState((s) => ({ ...s, ...patch }));
+  }, []);
 
   const updateSuperRebirth = useCallback((patch: Partial<SuperRebirthGoal>) => {
     setState((s) => ({

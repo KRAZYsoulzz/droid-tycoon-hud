@@ -14,7 +14,7 @@ import {
   type NextRebirthProgress,
 } from '../lib/sellAdvisor';
 import { useStreamMetrics } from '../store/telemetryStore';
-import type { TrackerState } from '../store/useTrackerStore';
+import type { ScannerConfigPatch, TrackerState } from '../store/useTrackerStore';
 import type {
   AdvisorOptions,
   CycleId,
@@ -98,25 +98,7 @@ interface CommandDeckProps {
   onOpenLogsFolder?: () => void;
   onToggleAutoScan: () => void;
   onToggleVisitingMode: () => void;
-  onSetScannerConfig: (
-    patch: Partial<
-      Pick<
-        TrackerState,
-        | 'overlayOpacity'
-        | 'streamFps'
-        | 'inputTriggersEnabled'
-        | 'autoApplyCardAdds'
-        | 'autoApplyUpgrades'
-        | 'autoRemoveSold'
-        | 'autoSyncRebirthScreen'
-        | 'visitingMode'
-        | 'selectedMonitor'
-        | 'hideFromCapture'
-        | 'floatingCardToast'
-        | 'sandcrawlerAlerts'
-      >
-    >
-  ) => void;
+  onSetScannerConfig: (patch: ScannerConfigPatch) => void;
   onLoadDemo: () => void;
   onClearInventory: () => void;
   onOpenTutorial: () => void;

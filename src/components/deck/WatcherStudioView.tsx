@@ -3,7 +3,7 @@ import { Bug, Copy, Crosshair, Download, FileImage, FolderOpen, RefreshCw, ScanS
 import type { LastScanInfo } from '../../App';
 import { diagLogger, type DiagEntry, type LastOcrDebugSnapshot } from '../../lib/diagnostics';
 import { useStreamMetrics } from '../../store/telemetryStore';
-import type { TrackerState } from '../../store/useTrackerStore';
+import type { ScannerConfigPatch, TrackerState } from '../../store/useTrackerStore';
 import type {
   MonitorOption,
   PaddleStatusResult,
@@ -35,25 +35,7 @@ interface WatcherStudioViewProps {
   onExportBugReport?: () => void;
   onCopyDebugLog?: () => void;
   onOpenLogsFolder?: () => void;
-  onSetScannerConfig: (
-    patch: Partial<
-      Pick<
-        TrackerState,
-        | 'overlayOpacity'
-        | 'streamFps'
-        | 'inputTriggersEnabled'
-        | 'autoApplyCardAdds'
-        | 'autoApplyUpgrades'
-        | 'autoRemoveSold'
-        | 'autoSyncRebirthScreen'
-        | 'visitingMode'
-        | 'selectedMonitor'
-        | 'hideFromCapture'
-        | 'floatingCardToast'
-        | 'sandcrawlerAlerts'
-      >
-    >
-  ) => void;
+  onSetScannerConfig: (patch: ScannerConfigPatch) => void;
 }
 
 const WatcherStreamReadout: React.FC<{

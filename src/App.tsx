@@ -893,6 +893,55 @@ export function App() {
     ]
   );
 
+  const schedulePendingUpgradeCommit = useCallback(
+    (pending: NonNullable<typeof pendingUpgradeRef.current>) => {
+      const canVerifyChips =
+        pending.preChips != null &&
+        pending.chipCost != null &&
+        pending.chipCost >= Math.max(20, pending.preChips * 0.015) &&
+        Boolean(state.autoScanEnabled && window.droidHud?.triggerHudRefresh && paddleStatus?.ready);
+      pending.closedAt = Date.now();
+      if (canVerifyChips) {
+        void window.droidHud?.triggerHudRefresh?.();
+      }
+      // Wait 650ms even when chips aren't verifiable so a 180–400ms upgrade animation
+      // flicker (upgrade_modal -> hud -> upgrade_modal) cancels cleanly without double-promoting!
+      const waitMs = canVerifyChips ? 900 : 450;
+      if (pending.fallbackTimerId) window.clearTimeout(pending.fallbackTimerId);
+      pending.fallbackTimerId = window.setTimeout(() => {
+        const cur = pendingUpgradeRef.current;
+        if (!cur || cur !== pending) return;
+        pendingUpgradeRef.current = null;
+        lastUpgradeLogKeyRef.current = null;
+        if (state.autoApplyUpgrades) {
+          promoteDroidByNameAndVariant(cur.droidId, cur.fromVariant, cur.toVariant);
+          recordDiag('info', 'parser', `Auto-Promoted: ${cur.droidId} (${cur.fromVariant} -> ${cur.toVariant})`);
+          setUndoNotice({
+            id: `${Date.now()}`,
+            kind: 'upgraded',
+            titleLabel: 'Tier Upgraded',
+            source: 'scan',
+            message: `Upgraded ${cur.droidId} to ${VARIANT_STYLES[cur.toVariant].label}`,
+            droidId: cur.droidId,
+            variant: cur.toVariant,
+            prevVariant: cur.fromVariant,
+            timestamp: Date.now(),
+          });
+          pushDetection({
+            type: 'upgrade_modal',
+            summary: `Auto-Promoted: ${cur.droidId} (${cur.fromVariant} -> ${cur.toVariant})`,
+          });
+        }
+      }, waitMs);
+    },
+    [
+      paddleStatus?.ready,
+      promoteDroidByNameAndVariant,
+      pushDetection,
+      state.autoApplyUpgrades,
+      state.autoScanEnabled,
+    ]
+  );
   const processScanResult = useCallback(
     (
       res: OcrScanOutput,
@@ -1215,44 +1264,7 @@ export function App() {
           if (pending.fallbackTimerId) window.clearTimeout(pending.fallbackTimerId);
           pendingUpgradeRef.current = null;
         } else if (!pending.closedAt) {
-          const canVerifyChips =
-            pending.preChips != null &&
-            pending.chipCost != null &&
-            pending.chipCost >= Math.max(20, pending.preChips * 0.015) &&
-            Boolean(state.autoScanEnabled && window.droidHud?.triggerHudRefresh && paddleStatus?.ready);
-          pending.closedAt = Date.now();
-          if (canVerifyChips) {
-            void window.droidHud?.triggerHudRefresh?.();
-          }
-          // Wait 650ms even when chips aren't verifiable so a 180–400ms upgrade animation
-          // flicker (upgrade_modal -> hud -> upgrade_modal) cancels cleanly without double-promoting!
-          const waitMs = canVerifyChips ? 900 : 450;
-          if (pending.fallbackTimerId) window.clearTimeout(pending.fallbackTimerId);
-          pending.fallbackTimerId = window.setTimeout(() => {
-            const cur = pendingUpgradeRef.current;
-            if (!cur || cur !== pending) return;
-            pendingUpgradeRef.current = null;
-            lastUpgradeLogKeyRef.current = null;
-            if (state.autoApplyUpgrades) {
-              promoteDroidByNameAndVariant(cur.droidId, cur.fromVariant, cur.toVariant);
-              recordDiag('info', 'parser', `Auto-Promoted: ${cur.droidId} (${cur.fromVariant} -> ${cur.toVariant})`);
-              setUndoNotice({
-                id: `${Date.now()}`,
-                kind: 'upgraded',
-                titleLabel: 'Tier Upgraded',
-                source: 'scan',
-                message: `Upgraded ${cur.droidId} to ${VARIANT_STYLES[cur.toVariant].label}`,
-                droidId: cur.droidId,
-                variant: cur.toVariant,
-                prevVariant: cur.fromVariant,
-                timestamp: Date.now(),
-              });
-              pushDetection({
-                type: 'upgrade_modal',
-                summary: `Auto-Promoted: ${cur.droidId} (${cur.fromVariant} -> ${cur.toVariant})`,
-              });
-            }
-          }, waitMs);
+          schedulePendingUpgradeCommit(pending);
         }
       }
 
@@ -1726,6 +1738,7 @@ export function App() {
       pushAlert,
       pushDetection,
       removeDroid,
+      schedulePendingUpgradeCommit,
       setCurrentRebirth,
       setCycleId,
       state.autoApplyUpgrades,
@@ -1924,43 +1937,7 @@ export function App() {
           ev.screenKind !== 'upgrade_modal' &&
           ev.screenKind !== 'droid_card'
         ) {
-          const pending = pendingUpgradeRef.current;
-          const canVerifyChips =
-            pending.preChips != null &&
-            pending.chipCost != null &&
-            pending.chipCost >= Math.max(20, pending.preChips * 0.015) &&
-            Boolean(state.autoScanEnabled && window.droidHud?.triggerHudRefresh && paddleStatus?.ready);
-          pending.closedAt = Date.now();
-          if (canVerifyChips) {
-            void window.droidHud?.triggerHudRefresh?.();
-          }
-          const waitMs = canVerifyChips ? 900 : 450;
-          if (pending.fallbackTimerId) window.clearTimeout(pending.fallbackTimerId);
-          pending.fallbackTimerId = window.setTimeout(() => {
-            const cur = pendingUpgradeRef.current;
-            if (!cur || cur !== pending) return;
-            pendingUpgradeRef.current = null;
-            lastUpgradeLogKeyRef.current = null;
-            if (state.autoApplyUpgrades) {
-              promoteDroidByNameAndVariant(cur.droidId, cur.fromVariant, cur.toVariant);
-              recordDiag('info', 'parser', `Auto-Promoted: ${cur.droidId} (${cur.fromVariant} -> ${cur.toVariant})`);
-              setUndoNotice({
-                id: `${Date.now()}`,
-                kind: 'upgraded',
-                titleLabel: 'Tier Upgraded',
-                source: 'scan',
-                message: `Upgraded ${cur.droidId} to ${VARIANT_STYLES[cur.toVariant].label}`,
-                droidId: cur.droidId,
-                variant: cur.toVariant,
-                prevVariant: cur.fromVariant,
-                timestamp: Date.now(),
-              });
-              pushDetection({
-                type: 'upgrade_modal',
-                summary: `Auto-Promoted: ${cur.droidId} (${cur.fromVariant} -> ${cur.toVariant})`,
-              });
-            }
-          }, waitMs);
+          schedulePendingUpgradeCommit(pendingUpgradeRef.current);
         }
 
         const pendingSellBeforeExit = sellMachineRef.current.pendingSell;
@@ -2033,15 +2010,12 @@ export function App() {
       clearHideCardToastTimer,
       executeSellAction,
       findBestSellMatch,
-      paddleStatus?.ready,
       processScanResult,
-      promoteDroidByNameAndVariant,
       pushDetection,
       removeDroid,
+      schedulePendingUpgradeCommit,
       setCurrentRebirth,
-      state.autoApplyUpgrades,
       state.autoRemoveSold,
-      state.autoScanEnabled,
       state.currentRebirth,
       state.inventory,
       state.telemetry.creditsText,
@@ -2867,15 +2841,64 @@ export function App() {
     friendProfiles,
   ]);
 
-  if (mode === 'deck') {
-    return (
-      <div
-        className={`h-screen w-screen ${
-          isElectron
-            ? ''
-            : 'bg-[radial-gradient(ellipse_at_top,#1B2332_0%,#0B0D13_55%,#07080C_100%)] p-2.5'
-        }`}
-      >
+  const webBackdropClass =
+    'bg-[radial-gradient(ellipse_at_top,#1B2332_0%,#0B0D13_55%,#07080C_100%)]';
+
+  const rebirthSellModal = rebirthSellNotice && (
+    <RebirthSellModal
+      notice={rebirthSellNotice}
+      onSellAll={handleSellAllSafe}
+      onDismiss={() => setRebirthSellNotice(null)}
+    />
+  );
+
+  const globalModals = (
+    <>
+      {showTutorialModal && (
+        <TutorialModal
+          onClose={handleCloseTutorial}
+          onOpenTip={() => setShowTipModal(true)}
+        />
+      )}
+      {!showTutorialModal && showChangelogModal && (
+        <ChangelogModal onClose={handleCloseChangelog} />
+      )}
+      {showTipModal && <TipCreatorModal onClose={() => setShowTipModal(false)} />}
+      {showFeedbackModal && (
+        <FeedbackModal
+          appVersion={appVersion}
+          onClose={() => setShowFeedbackModal(false)}
+          onExportLogs={handleExportBugReport}
+        />
+      )}
+      {rebirthSellModal}
+    </>
+  );
+
+  const modeLayout =
+    mode === 'deck'
+      ? {
+          outerWebClass: `${webBackdropClass} p-2.5`,
+          innerWebClass: null,
+        }
+      : mode === 'bar'
+        ? {
+            outerWebClass: `flex items-start justify-center ${webBackdropClass} p-3`,
+            innerWebClass: 'h-[68px] w-full max-w-[1400px]',
+          }
+        : mode === 'mini'
+          ? {
+              outerWebClass: `flex items-center justify-center ${webBackdropClass} p-3`,
+              innerWebClass: 'h-[360px] w-[236px]',
+            }
+          : {
+              outerWebClass: `flex items-center justify-center ${webBackdropClass} p-3`,
+              innerWebClass: 'h-full w-full max-w-[420px]',
+            };
+
+  const viewContent =
+    mode === 'deck' ? (
+      <>
         <CommandDeck
           state={state}
           appVersion={appVersion}
@@ -2949,180 +2972,103 @@ export function App() {
           onOpenBuddyWindow={handleOpenBuddyWindow}
           onCloseBuddyWindow={handleCloseBuddyWindow}
         />
-        {showTutorialModal && (
-          <TutorialModal
-            onClose={handleCloseTutorial}
-            onOpenTip={() => setShowTipModal(true)}
-          />
-        )}
-        {!showTutorialModal && showChangelogModal && (
-          <ChangelogModal onClose={handleCloseChangelog} />
-        )}
-        {showTipModal && <TipCreatorModal onClose={() => setShowTipModal(false)} />}
-        {showFeedbackModal && (
-          <FeedbackModal
-            appVersion={appVersion}
-            onClose={() => setShowFeedbackModal(false)}
-            onExportLogs={handleExportBugReport}
-          />
-        )}
-        {rebirthSellNotice && (
-          <RebirthSellModal
-            notice={rebirthSellNotice}
-            onSellAll={handleSellAllSafe}
-            onDismiss={() => setRebirthSellNotice(null)}
-          />
-        )}
-      </div>
+        {globalModals}
+      </>
+    ) : mode === 'bar' ? (
+      <>
+        <TopBarHud
+          state={state}
+          nextRbProgress={nextRbProgress}
+          upcomingNeeds={upcomingNeeds}
+          isClickThrough={isClickThrough}
+          onToggleMode={handleToggleMode}
+          onToggleClickThrough={handleToggleClickThrough}
+          onChangeRebirth={setCurrentRebirth}
+          onFulfillRebirthReq={handleFulfillRebirthReq}
+          onMinimize={() => window.droidHud?.minimize()}
+          onClose={() => window.droidHud?.close()}
+        />
+        {rebirthSellModal}
+      </>
+    ) : mode === 'mini' ? (
+      <>
+        <MiniHud
+          state={state}
+          nextRbProgress={nextRbProgress}
+          upcomingNeeds={upcomingNeeds}
+          isClickThrough={isClickThrough}
+          onToggleMode={handleToggleMode}
+          onToggleClickThrough={handleToggleClickThrough}
+          onFulfillRebirthReq={handleFulfillRebirthReq}
+          onMinimize={() => window.droidHud?.minimize()}
+          onClose={() => window.droidHud?.close()}
+        />
+        {rebirthSellModal}
+      </>
+    ) : (
+      <>
+        <CompactHud
+          state={state}
+          verdicts={verdicts}
+          nextRbProgress={nextRbProgress}
+          upcomingNeeds={upcomingNeeds}
+          isClickThrough={isClickThrough}
+          isScanning={isScanning}
+          lastScanInfo={lastScanInfo}
+          updateStatus={updateStatus}
+          onInstallUpdate={handleInstallUpdate}
+          undoNotice={undoNotice}
+          activeCardToast={useFloatingToast ? null : activeCardToast}
+          onUndoNotice={handleUndoNotice}
+          onDismissUndo={() => setUndoNotice(null)}
+          onDismissAlert={dismissAlert}
+          onToggleMode={handleToggleMode}
+          onToggleClickThrough={handleToggleClickThrough}
+          onScanNow={() => runLiveScan(true)}
+          onToggleAutoScan={() =>
+            setScannerConfig({ autoScanEnabled: !state.autoScanEnabled })
+          }
+          onToggleVisitingMode={() =>
+            setScannerConfig({ visitingMode: !state.visitingMode })
+          }
+          onChangeCycle={setCycleId}
+          onChangeRebirth={setCurrentRebirth}
+          onCompleteRebirth={handleCompleteRebirth}
+          onUpdateAdvisorOptions={updateAdvisorOptions}
+          onAddDroid={(d, v) => handleAddDroidWithNotice(d, v, 'work')}
+          onFulfillRebirthReq={handleFulfillRebirthReq}
+          onUpgradeDroid={handleUpgradeDroidWithNotice}
+          onRemoveDroid={handleRemoveWithUndo}
+          onSellAllSafe={handleSellAllSafe}
+          onMinimize={() => window.droidHud?.minimize()}
+          onClose={() => window.droidHud?.close()}
+          onOpenTutorial={() => setShowTutorialModal(true)}
+          onOpenTip={() => setShowTipModal(true)}
+          onOpenFeedback={() => setShowFeedbackModal(true)}
+          friendProfiles={friendProfiles}
+          onAddFriend={addFriendLink}
+          onRemoveFriend={removeFriendLink}
+          buddyWindowOpen={buddyWindowOpen}
+          onOpenBuddyWindow={handleOpenBuddyWindow}
+          onCloseBuddyWindow={handleCloseBuddyWindow}
+        />
+        {globalModals}
+      </>
     );
-  }
-
-  if (mode === 'bar') {
-    return (
-      <div
-        className={`h-screen w-screen ${
-          isElectron
-            ? ''
-            : 'flex items-start justify-center bg-[radial-gradient(ellipse_at_top,#1B2332_0%,#0B0D13_55%,#07080C_100%)] p-3'
-        }`}
-      >
-        <div className={isElectron ? 'h-full w-full' : 'h-[68px] w-full max-w-[1400px]'}>
-          <TopBarHud
-            state={state}
-            nextRbProgress={nextRbProgress}
-            upcomingNeeds={upcomingNeeds}
-            isClickThrough={isClickThrough}
-            onToggleMode={handleToggleMode}
-            onToggleClickThrough={handleToggleClickThrough}
-            onChangeRebirth={setCurrentRebirth}
-            onFulfillRebirthReq={handleFulfillRebirthReq}
-            onMinimize={() => window.droidHud?.minimize()}
-            onClose={() => window.droidHud?.close()}
-          />
-          {rebirthSellNotice && (
-            <RebirthSellModal
-              notice={rebirthSellNotice}
-              onSellAll={handleSellAllSafe}
-              onDismiss={() => setRebirthSellNotice(null)}
-            />
-          )}
-        </div>
-      </div>
-    );
-  }
-
-  if (mode === 'mini') {
-    return (
-      <div
-        className={`h-screen w-screen ${
-          isElectron
-            ? ''
-            : 'flex items-center justify-center bg-[radial-gradient(ellipse_at_top,#1B2332_0%,#0B0D13_55%,#07080C_100%)] p-3'
-        }`}
-      >
-        <div className={isElectron ? 'h-full w-full' : 'h-[360px] w-[236px]'}>
-          <MiniHud
-            state={state}
-            nextRbProgress={nextRbProgress}
-            upcomingNeeds={upcomingNeeds}
-            isClickThrough={isClickThrough}
-            onToggleMode={handleToggleMode}
-            onToggleClickThrough={handleToggleClickThrough}
-            onFulfillRebirthReq={handleFulfillRebirthReq}
-            onMinimize={() => window.droidHud?.minimize()}
-            onClose={() => window.droidHud?.close()}
-          />
-          {rebirthSellNotice && (
-            <RebirthSellModal
-              notice={rebirthSellNotice}
-              onSellAll={handleSellAllSafe}
-              onDismiss={() => setRebirthSellNotice(null)}
-            />
-          )}
-        </div>
-      </div>
-    );
-  }
 
   return (
     <div
       className={`h-screen w-screen ${
-        isElectron
-          ? ''
-          : 'flex items-center justify-center bg-[radial-gradient(ellipse_at_top,#1B2332_0%,#0B0D13_55%,#07080C_100%)] p-3'
+        isElectron ? '' : modeLayout.outerWebClass
       }`}
     >
-      <div className={isElectron ? 'h-full w-full' : 'h-full w-full max-w-[420px]'}>
-      <CompactHud
-        state={state}
-        verdicts={verdicts}
-        nextRbProgress={nextRbProgress}
-        upcomingNeeds={upcomingNeeds}
-        isClickThrough={isClickThrough}
-        isScanning={isScanning}
-        lastScanInfo={lastScanInfo}
-        updateStatus={updateStatus}
-        onInstallUpdate={handleInstallUpdate}
-        undoNotice={undoNotice}
-        activeCardToast={useFloatingToast ? null : activeCardToast}
-        onUndoNotice={handleUndoNotice}
-        onDismissUndo={() => setUndoNotice(null)}
-        onDismissAlert={dismissAlert}
-        onToggleMode={handleToggleMode}
-        onToggleClickThrough={handleToggleClickThrough}
-        onScanNow={() => runLiveScan(true)}
-        onToggleAutoScan={() =>
-          setScannerConfig({ autoScanEnabled: !state.autoScanEnabled })
-        }
-        onToggleVisitingMode={() =>
-          setScannerConfig({ visitingMode: !state.visitingMode })
-        }
-        onChangeCycle={setCycleId}
-        onChangeRebirth={setCurrentRebirth}
-        onCompleteRebirth={handleCompleteRebirth}
-        onUpdateAdvisorOptions={updateAdvisorOptions}
-        onAddDroid={(d, v) => handleAddDroidWithNotice(d, v, 'work')}
-        onFulfillRebirthReq={handleFulfillRebirthReq}
-        onUpgradeDroid={handleUpgradeDroidWithNotice}
-        onRemoveDroid={handleRemoveWithUndo}
-        onSellAllSafe={handleSellAllSafe}
-        onMinimize={() => window.droidHud?.minimize()}
-        onClose={() => window.droidHud?.close()}
-        onOpenTutorial={() => setShowTutorialModal(true)}
-        onOpenTip={() => setShowTipModal(true)}
-        onOpenFeedback={() => setShowFeedbackModal(true)}
-        friendProfiles={friendProfiles}
-        onAddFriend={addFriendLink}
-        onRemoveFriend={removeFriendLink}
-        buddyWindowOpen={buddyWindowOpen}
-        onOpenBuddyWindow={handleOpenBuddyWindow}
-        onCloseBuddyWindow={handleCloseBuddyWindow}
-      />
-      {showTutorialModal && (
-        <TutorialModal
-          onClose={handleCloseTutorial}
-          onOpenTip={() => setShowTipModal(true)}
-        />
+      {modeLayout.innerWebClass ? (
+        <div className={isElectron ? 'h-full w-full' : modeLayout.innerWebClass}>
+          {viewContent}
+        </div>
+      ) : (
+        viewContent
       )}
-      {!showTutorialModal && showChangelogModal && (
-        <ChangelogModal onClose={handleCloseChangelog} />
-      )}
-      {showTipModal && <TipCreatorModal onClose={() => setShowTipModal(false)} />}
-      {showFeedbackModal && (
-        <FeedbackModal
-          appVersion={appVersion}
-          onClose={() => setShowFeedbackModal(false)}
-          onExportLogs={handleExportBugReport}
-        />
-      )}
-      {rebirthSellNotice && (
-        <RebirthSellModal
-          notice={rebirthSellNotice}
-          onSellAll={handleSellAllSafe}
-          onDismiss={() => setRebirthSellNotice(null)}
-        />
-      )}
-      </div>
     </div>
   );
 }
