@@ -38,6 +38,7 @@ import {
   getDroidNeedTimeline,
   getNextRebirthProgress,
   getUpcomingNeeds,
+  type NextRebirthProgress,
 } from '../lib/sellAdvisor';
 import type { TrackerState } from '../store/useTrackerStore';
 import type {
@@ -48,6 +49,7 @@ import type {
   OwnedDroid,
   SellVerdict,
   UndoableNotice,
+  UpcomingNeed,
   VariantId,
 } from '../types/game';
 import type { StreamMetricsEvent, UpdateStatusEvent } from '../types/global';
@@ -59,6 +61,8 @@ import { WindowResizeHandles } from './WindowResizeHandles';
 interface CompactHudProps {
   state: TrackerState;
   verdicts: Record<string, SellVerdict>;
+  nextRbProgress?: NextRebirthProgress;
+  upcomingNeeds?: UpcomingNeed[];
   isClickThrough: boolean;
   isScanning: boolean;
   lastScanInfo: LastScanInfo | null;
@@ -109,6 +113,8 @@ const ALL_DROIDS = Object.values(GAME_DATA.droids).sort((a, b) => a.name.localeC
 export const CompactHud: React.FC<CompactHudProps> = ({
   state,
   verdicts,
+  nextRbProgress,
+  upcomingNeeds: upcomingNeedsProp,
   isClickThrough,
   isScanning,
   lastScanInfo,
@@ -164,28 +170,18 @@ export const CompactHud: React.FC<CompactHudProps> = ({
     }, 1800);
   };
 
-  const nextRb = useMemo(
-    () => getNextRebirthProgress(state.inventory, state.cycleId, state.currentRebirth),
-    [state.inventory, state.cycleId, state.currentRebirth]
-  );
+  const nextRb =
+    nextRbProgress ?? getNextRebirthProgress(state.inventory, state.cycleId, state.currentRebirth);
 
-  const upcomingNeeds = useMemo(
-    () =>
-      getUpcomingNeeds(
-        state.inventory,
-        state.cycleId,
-        state.currentRebirth,
-        state.advisorOptions.lookaheadScope,
-        state.advisorOptions.targetRebirth
-      ),
-    [
+  const upcomingNeeds =
+    upcomingNeedsProp ??
+    getUpcomingNeeds(
       state.inventory,
       state.cycleId,
       state.currentRebirth,
       state.advisorOptions.lookaheadScope,
-      state.advisorOptions.targetRebirth,
-    ]
-  );
+      state.advisorOptions.targetRebirth
+    );
 
   const safeToSellItems = useMemo(
     () => state.inventory.filter((item) => verdicts[item.uid]?.kind === 'SAFE_TO_SELL'),

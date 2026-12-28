@@ -3106,6 +3106,8 @@ export function App() {
           state={state}
           appVersion={appVersion}
           verdicts={verdicts}
+          nextRbProgress={nextRbProgress}
+          upcomingNeeds={upcomingNeeds}
           activeTab={deckTab}
           isScanning={isScanning}
           monitors={monitors}
@@ -3222,6 +3224,8 @@ export function App() {
         <div className={isElectron ? 'h-full w-full' : 'h-[68px] w-full max-w-[1400px]'}>
           <TopBarHud
             state={state}
+            nextRbProgress={nextRbProgress}
+            upcomingNeeds={upcomingNeeds}
             isClickThrough={isClickThrough}
             onToggleMode={handleToggleMode}
             onToggleClickThrough={handleToggleClickThrough}
@@ -3254,6 +3258,8 @@ export function App() {
         <div className={isElectron ? 'h-full w-full' : 'h-[360px] w-[236px]'}>
           <MiniHud
             state={state}
+            nextRbProgress={nextRbProgress}
+            upcomingNeeds={upcomingNeeds}
             isClickThrough={isClickThrough}
             onToggleMode={handleToggleMode}
             onToggleClickThrough={handleToggleClickThrough}
@@ -3285,6 +3291,8 @@ export function App() {
       <CompactHud
         state={state}
         verdicts={verdicts}
+        nextRbProgress={nextRbProgress}
+        upcomingNeeds={upcomingNeeds}
         isClickThrough={isClickThrough}
         isScanning={isScanning}
         lastScanInfo={lastScanInfo}

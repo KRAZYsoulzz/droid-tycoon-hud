@@ -1,13 +1,19 @@
 import React, { useMemo } from 'react';
 import { Check, Lock, Maximize2, Minus, Plus, Unlock, X } from 'lucide-react';
 import { formatChipCost, getVariantLabel, getVariantTextClass } from '../data';
-import { getNextRebirthProgress, getUpcomingNeeds } from '../lib/sellAdvisor';
+import {
+  getNextRebirthProgress,
+  getUpcomingNeeds,
+  type NextRebirthProgress,
+} from '../lib/sellAdvisor';
 import type { TrackerState } from '../store/useTrackerStore';
-import type { VariantId } from '../types/game';
+import type { UpcomingNeed, VariantId } from '../types/game';
 import { WindowResizeHandles } from './WindowResizeHandles';
 
 interface MiniHudProps {
   state: TrackerState;
+  nextRbProgress?: NextRebirthProgress;
+  upcomingNeeds?: UpcomingNeed[];
   isClickThrough: boolean;
   onToggleMode: () => void;
   onToggleClickThrough: () => void;
@@ -18,6 +24,8 @@ interface MiniHudProps {
 
 export const MiniHud: React.FC<MiniHudProps> = ({
   state,
+  nextRbProgress,
+  upcomingNeeds: upcomingNeedsProp,
   isClickThrough,
   onToggleMode,
   onToggleClickThrough,
@@ -27,21 +35,23 @@ export const MiniHud: React.FC<MiniHudProps> = ({
 }) => {
   const isElectron = typeof window !== 'undefined' && Boolean(window.droidHud?.isElectron);
 
-  const nextRb = useMemo(
-    () => getNextRebirthProgress(state.inventory, state.cycleId, state.currentRebirth),
-    [state.inventory, state.cycleId, state.currentRebirth]
-  );
+  const nextRb =
+    nextRbProgress ?? getNextRebirthProgress(state.inventory, state.cycleId, state.currentRebirth);
 
   const upcomingNeeds = useMemo(
     () =>
-      getUpcomingNeeds(
-        state.inventory,
-        state.cycleId,
-        state.currentRebirth,
-        state.advisorOptions.lookaheadScope,
-        state.advisorOptions.targetRebirth
+      (
+        upcomingNeedsProp ??
+        getUpcomingNeeds(
+          state.inventory,
+          state.cycleId,
+          state.currentRebirth,
+          state.advisorOptions.lookaheadScope,
+          state.advisorOptions.targetRebirth
+        )
       ).filter((n) => n.status !== 'READY'),
     [
+      upcomingNeedsProp,
       state.inventory,
       state.cycleId,
       state.currentRebirth,

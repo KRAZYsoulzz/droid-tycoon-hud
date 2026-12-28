@@ -134,6 +134,28 @@ const FUSION_COVERAGE: Map<string, string[]> = (() => {
   return map;
 })();
 
+const FUSION_COVERAGE_BY_DROID: Map<string, string[]> = (() => {
+  const reverse = new Map<string, string[]>();
+  for (const [fusionId, covers] of FUSION_COVERAGE.entries()) {
+    for (const coveredId of covers) {
+      const list = reverse.get(coveredId);
+      if (list) list.push(fusionId);
+      else reverse.set(coveredId, [fusionId]);
+    }
+  }
+  return reverse;
+})();
+
+export function indexInventoryByDroid(inventory: OwnedDroid[]): Map<string, OwnedDroid[]> {
+  const byDroid = new Map<string, OwnedDroid[]>();
+  for (const item of inventory) {
+    const list = byDroid.get(item.droidId);
+    if (list) list.push(item);
+    else byDroid.set(item.droidId, [item]);
+  }
+  return byDroid;
+}
+
 export function getFusionCoveredBaseIds(droidId: string): string[] {
   return FUSION_COVERAGE.get(droidId) ?? [];
 }
@@ -294,7 +316,8 @@ export function findBestMatchForReq(
   inventory: OwnedDroid[],
   droidId: string,
   requiredTier: VariantId,
-  requiredColour?: string | null
+  requiredColour?: string | null,
+  byDroid?: Map<string, OwnedDroid[]>
 ): {
   metBy?: OwnedDroid;
   upgradeCandidate?: OwnedDroid;
@@ -306,10 +329,10 @@ export function findBestMatchForReq(
   const reqObj: NormalizedReq = { rb: 0, tier: requiredTier, colour: minColor };
 
   // Direct matches sorted by reachability + strength descending
-  const direct = sortCopiesForReqs(
-    inventory.filter((item) => item.droidId === droidId),
-    [reqObj]
-  );
+  const directOwned = byDroid
+    ? (byDroid.get(droidId) ?? [])
+    : inventory.filter((item) => item.droidId === droidId);
+  const direct = sortCopiesForReqs(directOwned, [reqObj]);
 
   const directMet = direct.find((item) =>
     copyMeetsRequirement(item.variant, item.kyberColor, requiredTier, minColor)
@@ -318,12 +341,12 @@ export function findBestMatchForReq(
 
   // Fusion coverage matches across all fusion recipes (e.g. LOW-MO -> A-LT / LOADLIFTER, RIV-3T -> RIC / IG / KX)
   let bestFusionMet: OwnedDroid | undefined;
-  const coveringFusionIds: string[] = [];
-  for (const [fusionId, covers] of FUSION_COVERAGE.entries()) {
-    if (!covers.includes(droidId)) continue;
-    coveringFusionIds.push(fusionId);
-    for (const item of inventory) {
-      if (item.droidId !== fusionId) continue;
+  const coveringFusionIds = FUSION_COVERAGE_BY_DROID.get(droidId) ?? [];
+  for (const fusionId of coveringFusionIds) {
+    const ownedFusions = byDroid
+      ? (byDroid.get(fusionId) ?? [])
+      : inventory.filter((item) => item.droidId === fusionId);
+    for (const item of ownedFusions) {
       if (!copyMeetsRequirement(item.variant, item.kyberColor, requiredTier, minColor)) continue;
       if (
         !bestFusionMet ||
@@ -337,7 +360,7 @@ export function findBestMatchForReq(
   if (bestFusionMet) return { metBy: bestFusionMet, shortcutBy: bestFusionMet.droidId };
 
   // Collect all reachable upgrade/color-reroll options (best reachable direct copy + best reachable copy per covering fusion)
-  const upgradeOptions: Array<UpgradeOption & { _sortableChips: number }> = [];
+  const upgradeOptions: Array<UpgradeOption & { _sortableChips: number; _owned: OwnedDroid }> = [];
   const reachableDirect = direct.find((item) =>
     canReachRequirement(item.variant, item.kyberColor, requiredTier, minColor)
   );
@@ -360,16 +383,18 @@ export function findBestMatchForReq(
         upgradeChipsNeeded: cost.chips,
         isFusion: false,
         _sortableChips: cost.sortableChips,
+        _owned: reachableDirect,
       });
     }
   }
 
   for (const fusionId of coveringFusionIds) {
+    const ownedFusions = byDroid
+      ? (byDroid.get(fusionId) ?? [])
+      : inventory.filter((item) => item.droidId === fusionId);
     const fusionOwned = sortCopiesForReqs(
-      inventory.filter(
-        (item) =>
-          item.droidId === fusionId &&
-          canReachRequirement(item.variant, item.kyberColor, requiredTier, minColor)
+      ownedFusions.filter((item) =>
+        canReachRequirement(item.variant, item.kyberColor, requiredTier, minColor)
       ),
       [reqObj]
     )[0];
@@ -392,6 +417,7 @@ export function findBestMatchForReq(
         upgradeChipsNeeded: cost.chips,
         isFusion: true,
         _sortableChips: cost.sortableChips,
+        _owned: fusionOwned,
       });
     }
   }
@@ -407,20 +433,21 @@ export function findBestMatchForReq(
       return a.droidId.localeCompare(b.droidId);
     });
     const best = upgradeOptions[0];
-    const bestOwned = inventory.find((item) => item.uid === best.ownedUid);
-    if (bestOwned) {
-      const cleanedOptions: UpgradeOption[] = upgradeOptions.map(({ _sortableChips: _, ...rest }) => rest);
-      return {
-        upgradeCandidate: bestOwned,
-        shortcutBy: best.isFusion ? best.droidId : undefined,
-        upgradeChipsNeeded: best.upgradeChipsNeeded,
-        upgradeOptions: cleanedOptions,
-      };
-    }
+    const cleanedOptions: UpgradeOption[] = upgradeOptions.map(
+      ({ _sortableChips: _, _owned: __, ...rest }) => rest
+    );
+    return {
+      upgradeCandidate: best._owned,
+      shortcutBy: best.isFusion ? best.droidId : undefined,
+      upgradeChipsNeeded: best.upgradeChipsNeeded,
+      upgradeOptions: cleanedOptions,
+    };
   }
 
   return {};
 }
+
+export type NextRebirthProgress = ReturnType<typeof getNextRebirthProgress>;
 
 export function getNextRebirthProgress(
   inventory: OwnedDroid[],
@@ -437,9 +464,11 @@ export function getNextRebirthProgress(
     return { step: null, slots: [], metCount: 0 };
   }
 
+  const byDroid = indexInventoryByDroid(inventory);
+
   const slots: RebirthSlotStatus[] = step.reqs.map((req) => {
     const minColor = normalizeKyberColor(req.colour);
-    const match = findBestMatchForReq(inventory, req.droid, req.tier, minColor);
+    const match = findBestMatchForReq(inventory, req.droid, req.tier, minColor, byDroid);
     if (match.metBy) {
       return {
         droid: req.droid,
@@ -572,7 +601,10 @@ export function evaluateInventory(
     }
   }
 
-  // 2. Collect fusion ingredient slots across ALL distinct unowned (or non-reachable Scourge-only) fusions on the path.
+  // 2. Group owned inventory by droidId before fusion ingredient & coverage passes
+  const byDroid = indexInventoryByDroid(inventory);
+
+  // 3. Collect fusion ingredient slots across ALL distinct unowned (or non-reachable Scourge-only) fusions on the path.
   // Each slot represents one physical copy permanently consumed when fusing that target.
   interface FusionIngredientSlot {
     fusionTarget: string;
@@ -591,8 +623,9 @@ export function evaluateInventory(
     // If player already owns a copy of the fusion droid that meets or can upgrade/reroll to all its reqs,
     // they'll upgrade/reroll that copy directly instead of re-fusing from scratch.
     // (If they ONLY own a SCOURGE copy and RB 43-50 needs a colored Kyber, SCOURGE cannot reach it so we still reserve ingredients!)
-    const alreadyHasUsableFusion = inventory.some(
-      (item) => item.droidId === targetDroidId && copyCanReachAllReqs(item, need.reqs)
+    const ownedTarget = byDroid.get(targetDroidId);
+    const alreadyHasUsableFusion = Boolean(
+      ownedTarget?.some((item) => copyCanReachAllReqs(item, need.reqs))
     );
     if (alreadyHasUsableFusion) continue;
 
@@ -611,14 +644,6 @@ export function evaluateInventory(
 
   for (const slots of fusionIngredientSlots.values()) {
     slots.sort((a, b) => a.rb - b.rb || a.fusionTarget.localeCompare(b.fusionTarget));
-  }
-
-  // 3. Group owned inventory by droidId
-  const byDroid = new Map<string, OwnedDroid[]>();
-  for (const item of inventory) {
-    const list = byDroid.get(item.droidId) ?? [];
-    list.push(item);
-    byDroid.set(item.droidId, list);
   }
 
   // Pass A: Identify uncovered or cheaper-to-upgrade requirements and assign EACH to the single best covering fusion.
@@ -669,8 +694,7 @@ export function evaluateInventory(
         strength: number;
       } | null = null;
 
-      for (const [fusionId, covers] of FUSION_COVERAGE.entries()) {
-        if (!covers.includes(covered)) continue;
+      for (const fusionId of FUSION_COVERAGE_BY_DROID.get(covered) ?? []) {
         const ownedFusions = byDroid.get(fusionId);
         if (!ownedFusions || ownedFusions.length === 0) continue;
 
@@ -1209,18 +1233,23 @@ export function getUpcomingNeeds(
     }
   }
 
+  const byDroid = indexInventoryByDroid(inventory);
   const out: UpcomingNeed[] = [];
   for (const [droidId, info] of map.entries()) {
     const sortedReqs = [...info.stepReqs].sort((a, b) => a.rb - b.rb);
+    if (sortedReqs.length === 0) continue;
     // Find the earliest remaining RB step that is NOT yet satisfied by owned inventory
     let targetReq = sortedReqs[0];
-    let targetMatch = findBestMatchForReq(inventory, droidId, targetReq.tier, targetReq.colour);
-    for (const req of sortedReqs) {
-      const m = findBestMatchForReq(inventory, droidId, req.tier, req.colour);
-      if (!m.metBy) {
-        targetReq = req;
-        targetMatch = m;
-        break;
+    let targetMatch = findBestMatchForReq(inventory, droidId, targetReq.tier, targetReq.colour, byDroid);
+    if (targetMatch.metBy) {
+      for (let i = 1; i < sortedReqs.length; i++) {
+        const req = sortedReqs[i];
+        const m = findBestMatchForReq(inventory, droidId, req.tier, req.colour, byDroid);
+        if (!m.metBy) {
+          targetReq = req;
+          targetMatch = m;
+          break;
+        }
       }
     }
 
