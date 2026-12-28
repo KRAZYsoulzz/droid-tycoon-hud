@@ -1,13 +1,11 @@
-import React, { useMemo } from 'react';
-import { Check, Lock, Maximize2, Minus, Plus, Unlock, X } from 'lucide-react';
+import React from 'react';
+import { Check, Plus } from 'lucide-react';
 import { formatChipCost, getVariantLabel, getVariantTextClass } from '../data';
-import {
-  getNextRebirthProgress,
-  getUpcomingNeeds,
-  type NextRebirthProgress,
-} from '../lib/sellAdvisor';
+import { deriveRebirthSlotView, useRebirthDerivedState } from '../lib/hudRebirth';
+import type { NextRebirthProgress } from '../lib/sellAdvisor';
 import type { TrackerState } from '../store/useTrackerStore';
 import type { UpcomingNeed, VariantId } from '../types/game';
+import { HudWindowControls } from './HudWindowControls';
 import { WindowResizeHandles } from './WindowResizeHandles';
 
 interface TopBarHudProps {
@@ -37,42 +35,10 @@ export const TopBarHud: React.FC<TopBarHudProps> = ({
 }) => {
   const isDesktop = typeof window !== 'undefined' && Boolean(window.droidHud?.isDesktop);
 
-  const nextRb =
-    nextRbProgress ?? getNextRebirthProgress(state.inventory, state.cycleId, state.currentRebirth);
-
-  const upcomingNeeds = useMemo(
-    () =>
-      (
-        upcomingNeedsProp ??
-        getUpcomingNeeds(
-          state.inventory,
-          state.cycleId,
-          state.currentRebirth,
-          state.advisorOptions.lookaheadScope,
-          state.advisorOptions.targetRebirth
-        )
-      ).filter((n) => n.status !== 'READY'),
-    [
-      upcomingNeedsProp,
-      state.inventory,
-      state.cycleId,
-      state.currentRebirth,
-      state.advisorOptions.lookaheadScope,
-      state.advisorOptions.targetRebirth,
-    ]
-  );
-
-  const goalRbLabel = useMemo(() => {
-    const scope = state.advisorOptions.lookaheadScope;
-    if (scope === 'all') return 'RB 50';
-    if (scope === 'next5') return `RB ${Math.min(50, state.currentRebirth + 5)}`;
-    if (scope === 'next10') return `RB ${Math.min(50, state.currentRebirth + 10)}`;
-    return `RB ${Math.max(state.currentRebirth + 1, Math.min(50, state.advisorOptions.targetRebirth))}`;
-  }, [
-    state.advisorOptions.lookaheadScope,
-    state.advisorOptions.targetRebirth,
-    state.currentRebirth,
-  ]);
+  const { nextRb, pendingNeeds: upcomingNeeds, goalRbLabel } = useRebirthDerivedState(state, {
+    nextRbProgress,
+    upcomingNeeds: upcomingNeedsProp,
+  });
 
   const handleWheelHorizontal = (e: React.WheelEvent<HTMLDivElement>) => {
     if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
@@ -130,12 +96,8 @@ export const TopBarHud: React.FC<TopBarHudProps> = ({
       {nextRb.step && (
         <div className="app-no-drag flex shrink-0 items-stretch gap-1.5 pr-2 border-r border-white/[0.1]">
           {nextRb.slots.map((slot) => {
-            const needLabel = getVariantLabel(slot.requiredTier, slot.requiredColour);
-            const needText = getVariantTextClass(slot.requiredTier, slot.requiredColour);
-            const isReady = slot.status === 'MET';
-            const isUpgrade = slot.status === 'UPGRADE_OWNED';
-            const fulfillTargetId =
-              isUpgrade && slot.fulfilledViaShortcut ? slot.fulfilledViaShortcut : slot.droid;
+            const { needLabel, needText, isReady, isUpgrade, fulfillTargetId } =
+              deriveRebirthSlotView(slot);
             return (
               <button
                 key={slot.droid}
@@ -233,42 +195,17 @@ export const TopBarHud: React.FC<TopBarHudProps> = ({
       </div>
 
       {/* Right: Window Controls */}
-      <div className="app-no-drag flex shrink-0 items-center gap-1 pl-2 border-l border-white/[0.1]">
-        <button
-          type="button"
-          onClick={onToggleClickThrough}
-          title="Click-through lock (F8)"
-          className={`rounded-lg p-1 transition-colors ${
-            isClickThrough ? 'bg-sky-400/20 text-sky-200' : 'text-slate-400 hover:bg-white/[0.09] hover:text-white'
-          }`}
-        >
-          {isClickThrough ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
-        </button>
-        <button
-          type="button"
-          onClick={onToggleMode}
-          title="Cycle Mode: HUD → Mini → Bar → Deck (F10)"
-          className="rounded-lg p-1 text-slate-400 transition-colors hover:bg-white/[0.09] hover:text-sky-200"
-        >
-          <Maximize2 className="h-3.5 w-3.5" />
-        </button>
-        <button
-          type="button"
-          onClick={onMinimize}
-          title="Minimize"
-          className="rounded-lg p-1 text-slate-400 transition-colors hover:bg-white/[0.09] hover:text-white"
-        >
-          <Minus className="h-3.5 w-3.5" />
-        </button>
-        <button
-          type="button"
-          onClick={onClose}
-          title="Close"
-          className="rounded-lg p-1 text-slate-400 transition-colors hover:bg-rose-500/20 hover:text-rose-200"
-        >
-          <X className="h-3.5 w-3.5" />
-        </button>
-      </div>
+      <HudWindowControls
+        isClickThrough={isClickThrough}
+        onToggleClickThrough={onToggleClickThrough}
+        onToggleMode={onToggleMode}
+        onMinimize={onMinimize}
+        onClose={onClose}
+        size="md"
+        unlockedVariant="subtle"
+        modeHoverTone="sky"
+        className="gap-1 pl-2 border-l border-white/[0.1]"
+      />
       {isDesktop && (
         <WindowResizeHandles
           minWidth={560}

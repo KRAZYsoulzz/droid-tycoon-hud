@@ -6,15 +6,11 @@ import {
   ExternalLink,
   Heart,
   HelpCircle,
-  Lock,
-  Maximize2,
-  Minus,
   Plus,
   Radar,
   ScanSearch,
   Search,
   Trash2,
-  Unlock,
   UserPlus,
   Users,
   X,
@@ -31,11 +27,10 @@ import {
   getVariantTextClass,
 } from '../data';
 import { findFriendsNeedingDroid, isValidShareCode, normalizeShareCode } from '../lib/friendSync';
+import { useRebirthDerivedState } from '../lib/hudRebirth';
 import {
   evaluateScannedCardVerdict,
   getDroidNeedTimeline,
-  getNextRebirthProgress,
-  getUpcomingNeeds,
   type NextRebirthProgress,
 } from '../lib/sellAdvisor';
 import { useStreamMetrics } from '../store/telemetryStore';
@@ -54,6 +49,7 @@ import type {
 import type { StreamMetricsEvent, UpdateStatusEvent } from '../types/global';
 import { ActionAlertBanner } from './ActionAlertBanner';
 import { BrandMark, RarityBadge, VariantBadge, VerdictBadge } from './Badges';
+import { HudWindowControls } from './HudWindowControls';
 import { LiveCardToast } from './LiveCardToast';
 import { UpcomingNeedRow } from './UpcomingNeedRow';
 import { UpgradeDiffLine } from './UpgradeDiffLine';
@@ -216,18 +212,10 @@ export const CompactHud: React.FC<CompactHudProps> = ({
     }, 1800);
   };
 
-  const nextRb =
-    nextRbProgress ?? getNextRebirthProgress(state.inventory, state.cycleId, state.currentRebirth);
-
-  const upcomingNeeds =
-    upcomingNeedsProp ??
-    getUpcomingNeeds(
-      state.inventory,
-      state.cycleId,
-      state.currentRebirth,
-      state.advisorOptions.lookaheadScope,
-      state.advisorOptions.targetRebirth
-    );
+  const { nextRb, upcomingNeeds, pendingNeeds } = useRebirthDerivedState(state, {
+    nextRbProgress,
+    upcomingNeeds: upcomingNeedsProp,
+  });
 
   const safeToSellItems = useMemo(
     () => state.inventory.filter((item) => verdicts[item.uid]?.kind === 'SAFE_TO_SELL'),
@@ -250,10 +238,7 @@ export const CompactHud: React.FC<CompactHudProps> = ({
 
   const latestAlert = state.alerts[0];
 
-  const missingNeedCount = useMemo(
-    () => upcomingNeeds.filter((n) => n.status !== 'READY').length,
-    [upcomingNeeds]
-  );
+  const missingNeedCount = pendingNeeds.length;
 
   const handleQuickAddSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -410,63 +395,36 @@ export const CompactHud: React.FC<CompactHudProps> = ({
             </div>
           </div>
 
-          <div className="app-no-drag flex items-center gap-0 shrink-0">
-            <CompactHudLivePill
-              autoScanEnabled={state.autoScanEnabled}
-              lastScanInfo={lastScanInfo}
-              onToggleAutoScan={onToggleAutoScan}
-              streamMetricsOverride={streamMetrics}
-            />
+          <HudWindowControls
+            isClickThrough={isClickThrough}
+            onToggleClickThrough={onToggleClickThrough}
+            onToggleMode={onToggleMode}
+            onMinimize={onMinimize}
+            onClose={onClose}
+            size="md"
+            unlockedVariant="amber"
+            modeHoverTone="white"
+            className="gap-0"
+            leadingActions={
+              <>
+                <CompactHudLivePill
+                  autoScanEnabled={state.autoScanEnabled}
+                  lastScanInfo={lastScanInfo}
+                  onToggleAutoScan={onToggleAutoScan}
+                  streamMetricsOverride={streamMetrics}
+                />
 
-            <button
-              type="button"
-              onClick={onScanNow}
-              title="Scan screen now (F9)"
-              className="rounded-lg p-1 text-sky-300 transition-colors hover:bg-sky-400/15 hover:text-sky-200"
-            >
-              <ScanSearch className={`h-3.5 w-3.5 ${isScanning ? 'animate-spin' : ''}`} />
-            </button>
-
-            <button
-              type="button"
-              onClick={onToggleClickThrough}
-              title={isClickThrough ? 'Locked (click-through) · F8 to Unlock' : 'Unlocked — press F8 to lock click-through'}
-              className={`rounded-lg p-1 transition-colors ${
-                isClickThrough
-                  ? 'bg-sky-400/20 text-sky-200'
-                  : 'border border-amber-400/30 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20'
-              }`}
-            >
-              {isClickThrough ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
-            </button>
-
-            <button
-              type="button"
-              onClick={onToggleMode}
-              title="Cycle Mode: HUD → Mini → Bar → Deck (F10)"
-              className="rounded-lg p-1 text-slate-400 transition-colors hover:bg-white/[0.09] hover:text-white"
-            >
-              <Maximize2 className="h-3.5 w-3.5" />
-            </button>
-
-            <button
-              type="button"
-              onClick={onMinimize}
-              title="Minimize"
-              className="rounded-lg p-1 text-slate-400 transition-colors hover:bg-white/[0.09] hover:text-white"
-            >
-              <Minus className="h-3.5 w-3.5" />
-            </button>
-
-            <button
-              type="button"
-              onClick={onClose}
-              title="Close"
-              className="rounded-lg p-1 text-slate-400 transition-colors hover:bg-rose-500/20 hover:text-rose-200"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
+                <button
+                  type="button"
+                  onClick={onScanNow}
+                  title="Scan screen now (F9)"
+                  className="rounded-lg p-1 text-sky-300 transition-colors hover:bg-sky-400/15 hover:text-sky-200"
+                >
+                  <ScanSearch className={`h-3.5 w-3.5 ${isScanning ? 'animate-spin' : ''}`} />
+                </button>
+              </>
+            }
+          />
         </header>
 
         {/* 4-Tile Liquid Glass Telemetry Bar (Chips highlighted in signature Glacial Ice Glass) */}

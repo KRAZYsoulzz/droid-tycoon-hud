@@ -32,6 +32,7 @@ import {
   getVariantLabel,
   parseCompactNumber,
 } from './data';
+import { useRebirthDerivedState } from './lib/hudRebirth';
 import { parseScannerFrame, type OcrScanOutput } from './lib/ocrParser';
 import {
   canReachRequirement,
@@ -42,8 +43,6 @@ import {
   getDroidNeedTimeline,
   getFusionCoveredBaseIds,
   getNewlySafeToSellAfterRebirth,
-  getNextRebirthProgress,
-  getUpcomingNeeds,
   isIconicDroidId,
 } from './lib/sellAdvisor';
 import {
@@ -341,23 +340,7 @@ export function App() {
     [state.inventory, state.cycleId, state.currentRebirth, state.advisorOptions, state.superRebirth]
   );
 
-  const upcomingNeeds = useMemo(
-    () =>
-      getUpcomingNeeds(
-        state.inventory,
-        state.cycleId,
-        state.currentRebirth,
-        state.advisorOptions.lookaheadScope,
-        state.advisorOptions.targetRebirth
-      ),
-    [
-      state.inventory,
-      state.cycleId,
-      state.currentRebirth,
-      state.advisorOptions.lookaheadScope,
-      state.advisorOptions.targetRebirth,
-    ]
-  );
+  const { nextRb: nextRbProgress, upcomingNeeds } = useRebirthDerivedState(state);
 
   const handleToggleMode = useCallback(() => {
     const prev = modeRef.current;
@@ -2571,12 +2554,6 @@ export function App() {
       });
     }
   }, [isDesktop, undoNotice]);
-
-  // Trigger Rebirth Ready pill on false -> true transition when all 3/3 droids and Credits are met
-  const nextRbProgress = useMemo(
-    () => getNextRebirthProgress(state.inventory, state.cycleId, state.currentRebirth),
-    [state.inventory, state.cycleId, state.currentRebirth]
-  );
 
   // Detect forward rebirths (manual OR auto-synced) and pop up newly Safe-to-Sell droids!
   useEffect(() => {
