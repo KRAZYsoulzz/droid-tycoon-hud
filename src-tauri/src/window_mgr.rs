@@ -565,6 +565,64 @@ pub fn set_mode(app: &AppHandle, state: &Mutex<WindowManagerState>, mode_str: &s
     );
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ClampedPhysicalBounds {
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FinalizedDipBounds {
+    dip_x: i32,
+    dip_y: i32,
+    dip_w: i32,
+    dip_h: i32,
+}
+
+fn clamp_dip_bounds_to_monitor(
+    mon: &MonitorInfo,
+    scale: f64,
+    cur_pos: (i32, i32),
+    width_dip: f64,
+    height_dip: f64,
+    x_dip: Option<f64>,
+    y_dip: Option<f64>,
+    size_limits: (i32, i32, i32, i32),
+) -> ClampedPhysicalBounds {
+    let (min_w, max_w, min_h, max_h) = size_limits;
+    let w = ((width_dip * scale).round() as i32).clamp(min_w, max_w.max(min_w));
+    let h = ((height_dip * scale).round() as i32).clamp(min_h, max_h.max(min_h));
+    let target_x = x_dip.map(|v| (v * scale).round() as i32).unwrap_or(cur_pos.0);
+    let target_y = y_dip.map(|v| (v * scale).round() as i32).unwrap_or(cur_pos.1);
+    let x = target_x.clamp(mon.work_x, (mon.work_x + mon.work_width - w).max(mon.work_x));
+    let y = target_y.clamp(mon.work_y, (mon.work_y + mon.work_height - h).max(mon.work_y));
+    ClampedPhysicalBounds { x, y, w, h }
+}
+
+fn physical_bounds_to_dip(bounds: ClampedPhysicalBounds, scale_factor: f64) -> FinalizedDipBounds {
+    let save_scale = scale_factor.max(0.5);
+    FinalizedDipBounds {
+        dip_x: (bounds.x as f64 / save_scale).round() as i32,
+        dip_y: (bounds.y as f64 / save_scale).round() as i32,
+        dip_w: (bounds.w as f64 / save_scale).round() as i32,
+        dip_h: (bounds.h as f64 / save_scale).round() as i32,
+    }
+}
+
+fn apply_clamped_resize(win: &WebviewWindow, bounds: ClampedPhysicalBounds) {
+    let _ = win.set_size(PhysicalSize::new(bounds.w as u32, bounds.h as u32));
+    let _ = win.set_position(PhysicalPosition::new(bounds.x, bounds.y));
+    apply_rounded_corners_for_size(win, bounds.w, bounds.h, 18);
+}
+
+fn finalize_resized_bounds(bounds: ClampedPhysicalBounds) -> (MonitorInfo, FinalizedDipBounds) {
+    let save_mon = find_monitor_for_point(bounds.x + 20, bounds.y + 20);
+    let dip = physical_bounds_to_dip(bounds, save_mon.scale_factor);
+    (save_mon, dip)
+}
+
 pub fn resize_hud(
     app: &AppHandle,
     state: &Mutex<WindowManagerState>,
@@ -582,7 +640,7 @@ pub fn resize_hud(
     let cur_pos = win.outer_position().unwrap_or(PhysicalPosition::new(0, 0));
     let mon = find_monitor_for_point(cur_pos.x + 20, cur_pos.y + 20);
     let pad16 = (16.0 * scale).round() as i32;
-    let (min_w, max_w, min_h, max_h) = match mode {
+    let size_limits = match mode {
         HudMode::Deck => {
             let min_w = (780.0 * scale).round() as i32;
             let min_h = (520.0 * scale).round() as i32;
@@ -603,49 +661,46 @@ pub fn resize_hud(
             (min_w, ((720.0 * scale).round() as i32).min((mon.work_width - pad16).max(min_w)), min_h, (mon.work_height - pad16).max(min_h))
         }
     };
-    let w = ((width_dip * scale).round() as i32).clamp(min_w, max_w.max(min_w));
-    let h = ((height_dip * scale).round() as i32).clamp(min_h, max_h.max(min_h));
-    let target_x = x_dip.map(|v| (v * scale).round() as i32).unwrap_or(cur_pos.x);
-    let target_y = y_dip.map(|v| (v * scale).round() as i32).unwrap_or(cur_pos.y);
-    let x = target_x.clamp(mon.work_x, (mon.work_x + mon.work_width - w).max(mon.work_x));
-    let y = target_y.clamp(mon.work_y, (mon.work_y + mon.work_height - h).max(mon.work_y));
+    let bounds = clamp_dip_bounds_to_monitor(
+        &mon,
+        scale,
+        (cur_pos.x, cur_pos.y),
+        width_dip,
+        height_dip,
+        x_dip,
+        y_dip,
+        size_limits,
+    );
 
-    let _ = win.set_size(PhysicalSize::new(w as u32, h as u32));
-    let _ = win.set_position(PhysicalPosition::new(x, y));
-    apply_rounded_corners_for_size(&win, w, h, 18);
+    apply_clamped_resize(&win, bounds);
     if matches!(mode, HudMode::Hud | HudMode::Mini) {
-        state.lock().unwrap().last_hud_pos = Some((x, y));
+        state.lock().unwrap().last_hud_pos = Some((bounds.x, bounds.y));
     }
     if finalize {
-        let save_mon = find_monitor_for_point(x + 20, y + 20);
-        let save_scale = save_mon.scale_factor.max(0.5);
-        let dip_w = (w as f64 / save_scale).round() as i32;
-        let dip_h = (h as f64 / save_scale).round() as i32;
-        let dip_x = (x as f64 / save_scale).round() as i32;
-        let dip_y = (y as f64 / save_scale).round() as i32;
+        let (save_mon, dip) = finalize_resized_bounds(bounds);
         match mode {
             HudMode::Deck => patch_bounds(json!({
-                "deckWidth": dip_w, "deckHeight": dip_h,
-                "deckX": dip_x, "deckY": dip_y,
-                "deckPhysX": x, "deckPhysY": y,
+                "deckWidth": dip.dip_w, "deckHeight": dip.dip_h,
+                "deckX": dip.dip_x, "deckY": dip.dip_y,
+                "deckPhysX": bounds.x, "deckPhysY": bounds.y,
                 "deckMonitorId": save_mon.id, "deckMonitorIndex": save_mon.index,
             })),
             HudMode::Bar => patch_bounds(json!({
-                "barWidth": dip_w, "barHeight": dip_h,
-                "barX": dip_x, "barY": dip_y,
-                "barPhysX": x, "barPhysY": y,
+                "barWidth": dip.dip_w, "barHeight": dip.dip_h,
+                "barX": dip.dip_x, "barY": dip.dip_y,
+                "barPhysX": bounds.x, "barPhysY": bounds.y,
                 "barMonitorId": save_mon.id, "barMonitorIndex": save_mon.index,
             })),
             HudMode::Mini => patch_bounds(json!({
-                "miniWidth": dip_w, "miniHeight": dip_h,
-                "x": dip_x, "y": dip_y,
-                "physX": x, "physY": y,
+                "miniWidth": dip.dip_w, "miniHeight": dip.dip_h,
+                "x": dip.dip_x, "y": dip.dip_y,
+                "physX": bounds.x, "physY": bounds.y,
                 "monitorId": save_mon.id, "monitorIndex": save_mon.index,
             })),
             HudMode::Hud => patch_bounds(json!({
-                "hudWidth": dip_w, "hudHeight": dip_h,
-                "x": dip_x, "y": dip_y,
-                "physX": x, "physY": y,
+                "hudWidth": dip.dip_w, "hudHeight": dip.dip_h,
+                "x": dip.dip_x, "y": dip.dip_y,
+                "physX": bounds.x, "physY": bounds.y,
                 "monitorId": save_mon.id, "monitorIndex": save_mon.index,
             })),
         }
@@ -1039,32 +1094,29 @@ pub fn resize_buddy_window(
     let min_h = (220.0 * scale).round() as i32;
     let max_w = ((720.0 * scale).round() as i32).min((mon.work_width - pad16).max(min_w));
     let max_h = (mon.work_height - pad16).max(min_h);
-    let w = ((width_dip * scale).round() as i32).clamp(min_w, max_w.max(min_w));
-    let h = ((height_dip * scale).round() as i32).clamp(min_h, max_h.max(min_h));
-    let target_x = x_dip.map(|v| (v * scale).round() as i32).unwrap_or(cur_pos.x);
-    let target_y = y_dip.map(|v| (v * scale).round() as i32).unwrap_or(cur_pos.y);
-    let x = target_x.clamp(mon.work_x, (mon.work_x + mon.work_width - w).max(mon.work_x));
-    let y = target_y.clamp(mon.work_y, (mon.work_y + mon.work_height - h).max(mon.work_y));
+    let bounds = clamp_dip_bounds_to_monitor(
+        &mon,
+        scale,
+        (cur_pos.x, cur_pos.y),
+        width_dip,
+        height_dip,
+        x_dip,
+        y_dip,
+        (min_w, max_w, min_h, max_h),
+    );
 
-    let _ = win.set_size(PhysicalSize::new(w as u32, h as u32));
-    let _ = win.set_position(PhysicalPosition::new(x, y));
-    apply_rounded_corners_for_size(&win, w, h, 18);
+    apply_clamped_resize(&win, bounds);
     if finalize {
-        let save_mon = find_monitor_for_point(x + 20, y + 20);
-        let save_scale = save_mon.scale_factor.max(0.5);
-        let dip_x = (x as f64 / save_scale).round() as i32;
-        let dip_y = (y as f64 / save_scale).round() as i32;
-        let dip_w = (w as f64 / save_scale).round() as i32;
-        let dip_h = (h as f64 / save_scale).round() as i32;
+        let (save_mon, dip) = finalize_resized_bounds(bounds);
         patch_bounds(json!({
-            "buddyX": dip_x,
-            "buddyY": dip_y,
-            "buddyPhysX": x,
-            "buddyPhysY": y,
+            "buddyX": dip.dip_x,
+            "buddyY": dip.dip_y,
+            "buddyPhysX": bounds.x,
+            "buddyPhysY": bounds.y,
             "buddyMonitorId": save_mon.id,
             "buddyMonitorIndex": save_mon.index,
-            "buddyWidth": dip_w,
-            "buddyHeight": dip_h,
+            "buddyWidth": dip.dip_w,
+            "buddyHeight": dip.dip_h,
         }));
     }
     true
@@ -1117,5 +1169,82 @@ mod tests {
         assert_eq!(resolve_monitor_for_phys_in(&mons, -5000, 0, Some(202), Some(0)).index, 1);
         assert_eq!(resolve_monitor_for_phys_in(&mons, -5000, 0, Some(999), Some(1)).index, 1);
         assert_eq!(resolve_monitor_for_phys_in(&mons, -5000, 0, None, None).index, 0);
+    }
+
+    #[test]
+    fn clamp_dip_bounds_to_monitor_clamps_size_and_position_to_work_area() {
+        let mon = mk_mon(0, 101, 100, 50, 1920, 1080, 1.5, true);
+        let limits = (300, 900, 240, 1000);
+
+        // Below-min DIP size clamps up to min, and out-of-bounds target clamps into work area.
+        let clamped = clamp_dip_bounds_to_monitor(
+            &mon,
+            1.5,
+            (200, 200),
+            100.0,
+            100.0,
+            Some(2000.0),
+            Some(-100.0),
+            limits,
+        );
+        assert_eq!(
+            clamped,
+            ClampedPhysicalBounds {
+                x: 100 + 1920 - 300,
+                y: 50,
+                w: 300,
+                h: 240,
+            }
+        );
+
+        // Missing x_dip/y_dip falls back to cur_pos, and oversized DIP clamps to max.
+        let fallback = clamp_dip_bounds_to_monitor(
+            &mon,
+            1.5,
+            (400, 300),
+            800.0,
+            900.0,
+            None,
+            None,
+            limits,
+        );
+        assert_eq!(
+            fallback,
+            ClampedPhysicalBounds {
+                x: 400,
+                y: 130,
+                w: 900,
+                h: 1000,
+            }
+        );
+    }
+
+    #[test]
+    fn physical_bounds_to_dip_converts_with_minimum_scale_floor() {
+        let bounds = ClampedPhysicalBounds {
+            x: 300,
+            y: 150,
+            w: 600,
+            h: 450,
+        };
+        assert_eq!(
+            physical_bounds_to_dip(bounds, 1.5),
+            FinalizedDipBounds {
+                dip_x: 200,
+                dip_y: 100,
+                dip_w: 400,
+                dip_h: 300,
+            }
+        );
+        // Scale factors below 0.5 clamp to 0.5.
+        assert_eq!(
+            physical_bounds_to_dip(bounds, 0.25),
+            FinalizedDipBounds {
+                dip_x: 600,
+                dip_y: 300,
+                dip_w: 1200,
+                dip_h: 900,
+            }
+        );
     }
 }
