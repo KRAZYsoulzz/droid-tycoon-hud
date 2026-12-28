@@ -1213,30 +1213,39 @@ fn parse_rank_number(joined: &str) -> Option<u32> {
         let mut i = 0usize;
         while i + needle.len() <= bytes.len() {
             if &bytes[i..i + needle.len()] == needle {
-                let mut j = i + needle.len();
-                while j < bytes.len() && !bytes[j].is_ascii_alphanumeric() {
-                    j += 1;
-                }
-                let start = j;
-                while j < bytes.len() && j < start + 2 && bytes[j].is_ascii_alphanumeric() {
-                    j += 1;
-                }
-                if j > start {
-                    if let Ok(raw) = std::str::from_utf8(&bytes[start..j]) {
-                        let normalized: String = raw
-                            .chars()
-                            .map(|c| match c {
-                                'O' | 'Q' => '0',
-                                'I' | 'L' => '1',
-                                'Z' => '2',
-                                'S' => '5',
-                                'B' => '8',
-                                _ => c,
-                            })
-                            .collect();
-                        if let Ok(n) = normalized.parse::<u32>() {
-                            if (1..=55).contains(&n) {
-                                return Some(n);
+                // Require left word boundary so substrings inside words (e.g. "MO-TRAK 2") never match.
+                let left_ok = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
+                let after = i + needle.len();
+                // Require right boundary: either whitespace/punctuation or a directly glued digit (e.g. "RANK30", "RAK31").
+                let right_ok = after < bytes.len()
+                    && (!bytes[after].is_ascii_alphanumeric() || bytes[after].is_ascii_digit());
+                if left_ok && right_ok {
+                    let mut j = after;
+                    while j < bytes.len() && !bytes[j].is_ascii_alphanumeric() {
+                        j += 1;
+                    }
+                    let start = j;
+                    while j < bytes.len() && j < start + 2 && bytes[j].is_ascii_alphanumeric() {
+                        j += 1;
+                    }
+                    let end_ok = j == bytes.len() || !bytes[j].is_ascii_alphanumeric();
+                    if j > start && end_ok {
+                        if let Ok(raw) = std::str::from_utf8(&bytes[start..j]) {
+                            let normalized: String = raw
+                                .chars()
+                                .map(|c| match c {
+                                    'O' | 'Q' => '0',
+                                    'I' | 'L' => '1',
+                                    'Z' => '2',
+                                    'S' => '5',
+                                    'B' => '8',
+                                    _ => c,
+                                })
+                                .collect();
+                            if let Ok(n) = normalized.parse::<u32>() {
+                                if (1..=55).contains(&n) {
+                                    return Some(n);
+                                }
                             }
                         }
                     }
@@ -1248,20 +1257,44 @@ fn parse_rank_number(joined: &str) -> Option<u32> {
     None
 }
 
-/// Detects either:
-/// 1. The centered green "REBIRTH ACTIVATED" banner (RB 1–10; bumps RB +1), OR
-/// 2. The full "REBIRTH / Rank X / LET'S GO!" completion screen (RB 11–50; exact Rank X).
-/// Emits a debounced (10s) `rebirth_activated` scanner event.
-fn maybe_emit_rebirth_activated(app: &AppHandle, texts: &[OcrTextBox], source: &'static str) {
-    let joined: String = texts
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RebirthDetection {
+    Banner,
+    CompleteScreen(u32),
+}
+
+struct RebirthEvaluation {
+    detection: Option<RebirthDetection>,
+    saw_cues_without_rank: bool,
+    joined: String,
+}
+
+fn normalize_rebirth_words(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut prev_space = true;
+    for c in line.chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c.to_ascii_uppercase());
+            prev_space = false;
+        } else if c.is_whitespace() || matches!(c, '-' | '/' | ':') {
+            if !prev_space {
+                out.push(' ');
+                prev_space = true;
+            }
+        }
+    }
+    out.trim().to_string()
+}
+
+fn has_standalone_word(haystack: &str, word: &str) -> bool {
+    haystack.split_whitespace().any(|tok| tok == word)
+}
+
+fn evaluate_rebirth_activated_lines<S: AsRef<str>>(lines: &[S]) -> RebirthEvaluation {
+    let joined: String = lines
         .iter()
-        .map(|t| {
-            t.text
-                .chars()
-                .filter(|c| c.is_ascii_alphanumeric())
-                .map(|c| c.to_ascii_uppercase())
-                .collect::<String>()
-        })
+        .map(|s| normalize_rebirth_words(s.as_ref()))
+        .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
         .join(" ");
     let compact: String = joined.chars().filter(|c| !c.is_whitespace()).collect();
@@ -1270,13 +1303,30 @@ fn maybe_emit_rebirth_activated(app: &AppHandle, texts: &[OcrTextBox], source: &
         || compact.contains("RE8IRTH")
         || compact.contains("REBIRT");
     if !has_rebirth {
-        return;
+        return RebirthEvaluation {
+            detection: None,
+            saw_cues_without_rank: false,
+            joined,
+        };
     }
 
-    let is_banner = compact.contains("REBIRTHACTIVATED")
-        || compact.contains("REB1RTHACTIVATED")
-        || compact.contains("REBIRTHACT1VATED")
-        || (has_rebirth && joined.contains("ACTIVATED"));
+    let is_negated_activated = compact.contains("NOTACTIVATED")
+        || compact.contains("NOTACT1VATED")
+        || compact.contains("DEACTIVATED")
+        || compact.contains("DEACT1VATED")
+        || compact.contains("UNACTIVATED")
+        || compact.contains("UNACT1VATED")
+        || compact.contains("INACTIVATED")
+        || compact.contains("INACT1VATED");
+
+    let has_activated_word = has_standalone_word(&joined, "ACTIVATED")
+        || has_standalone_word(&joined, "ACT1VATED");
+
+    let is_banner = !is_negated_activated
+        && (compact.contains("REBIRTHACTIVATED")
+            || compact.contains("REB1RTHACTIVATED")
+            || compact.contains("REBIRTHACT1VATED")
+            || (has_rebirth && has_activated_word));
 
     let has_lets_go = compact.contains("LETSGO")
         || compact.contains("LET5GO")
@@ -1300,19 +1350,46 @@ fn maybe_emit_rebirth_activated(app: &AppHandle, texts: &[OcrTextBox], source: &
     } else {
         None
     };
-    let is_complete_screen = parsed_rank.is_some();
 
-    if !is_banner && !is_complete_screen {
-        if has_lets_go && !is_pre_rebirth_modal {
+    let detection = if let Some(rank) = parsed_rank {
+        Some(RebirthDetection::CompleteScreen(rank))
+    } else if is_banner {
+        Some(RebirthDetection::Banner)
+    } else {
+        None
+    };
+
+    RebirthEvaluation {
+        detection,
+        saw_cues_without_rank: detection.is_none() && has_lets_go && !is_pre_rebirth_modal,
+        joined,
+    }
+}
+
+/// Detects either:
+/// 1. The centered green "REBIRTH ACTIVATED" banner (RB 1–10; bumps RB +1), OR
+/// 2. The full "REBIRTH / Rank X / LET'S GO!" completion screen (RB 11–50; exact Rank X).
+/// Emits a debounced (10s) `rebirth_activated` scanner event.
+fn maybe_emit_rebirth_activated(app: &AppHandle, texts: &[OcrTextBox], source: &'static str) {
+    let lines: Vec<&str> = texts.iter().map(|t| t.text.as_str()).collect();
+    let eval = evaluate_rebirth_activated_lines(&lines);
+
+    let Some(detection) = eval.detection else {
+        if eval.saw_cues_without_rank {
             crate::storage::append_diag_log(
                 "info",
                 "rebirth",
                 "Saw REBIRTH completion cues without Rank number",
-                Some(&json!({ "text": joined.chars().take(180).collect::<String>() })),
+                Some(&json!({ "text": eval.joined.chars().take(180).collect::<String>() })),
             );
         }
         return;
-    }
+    };
+
+    let parsed_rank = match detection {
+        RebirthDetection::CompleteScreen(rank) => Some(rank),
+        RebirthDetection::Banner => None,
+    };
 
     let now = now_ms();
     let prev = LAST_REBIRTH_ACTIVATED_MS.load(Ordering::Relaxed);
@@ -2435,6 +2512,54 @@ mod tests {
         assert_eq!(parse_rank_number("CREBIRTH RARNK31 HFFLANE LETSGOY"), Some(31));
         assert_eq!(parse_rank_number("CREBIRTH RAK31 OIT8VLN LETSGOY"), Some(31));
         assert_eq!(parse_rank_number("CREBIRTH RNK 26"), Some(26));
+        assert_eq!(parse_rank_number("REBIRTH RANX 12 LETSGO"), Some(12));
+        // Reject unanchored substrings inside words and trailing letters/extra digits
+        assert_eq!(parse_rank_number("MO-TRAK 2"), None);
+        assert_eq!(parse_rank_number("MOTRAK 2"), None);
+        assert_eq!(parse_rank_number("DRINK 5"), None);
+        assert_eq!(parse_rank_number("RANKS 2"), None);
+        assert_eq!(parse_rank_number("RANK 123"), None);
+    }
+
+    #[test]
+    fn evaluate_rebirth_activated_rejects_negated_banners_and_preserves_real_screens() {
+        // Real banner & completion screens must still match
+        assert_eq!(
+            evaluate_rebirth_activated_lines(&["REBIRTH ACTIVATED"]).detection,
+            Some(RebirthDetection::Banner)
+        );
+        assert_eq!(
+            evaluate_rebirth_activated_lines(&["REBIRTH", "ACTIVATED"]).detection,
+            Some(RebirthDetection::Banner)
+        );
+        assert_eq!(
+            evaluate_rebirth_activated_lines(&["REBIRTH", "RANX 12", "LET'S GO!"]).detection,
+            Some(RebirthDetection::CompleteScreen(12))
+        );
+
+        // Negated banners must never match
+        assert_eq!(
+            evaluate_rebirth_activated_lines(&["REBIRTH NOT ACTIVATED"]).detection,
+            None
+        );
+        assert_eq!(
+            evaluate_rebirth_activated_lines(&["REBIRTH", "NOT", "ACTIVATED"]).detection,
+            None
+        );
+        assert_eq!(
+            evaluate_rebirth_activated_lines(&["REBIRTH DEACTIVATED"]).detection,
+            None
+        );
+        assert_eq!(
+            evaluate_rebirth_activated_lines(&["REBIRTH", "UNACTIVATED"]).detection,
+            None
+        );
+
+        // Droid name substring MO-TRAK 2 must not trigger completion screen
+        let motrak_eval = evaluate_rebirth_activated_lines(&["REBIRTH", "MO-TRAK 2", "LET'S GO!"]);
+        assert_eq!(motrak_eval.detection, None);
+        assert!(motrak_eval.saw_cues_without_rank);
+        assert!(motrak_eval.joined.contains("MOTRAK") || motrak_eval.joined.contains("MO TRAK"));
     }
 
     #[test]
