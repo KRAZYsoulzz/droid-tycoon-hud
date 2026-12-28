@@ -8,11 +8,14 @@ import {
 import { DiagnosticRingBuffer, formatDiagnosticSummaryText, type BugReportBundle } from '../diagnostics';
 
 describe('frameDetector — modal safe rect, input resolution & diagnostics', () => {
-  it('computes centered 16:9 modal safe rect on ultrawide monitors and passes through standard 16:9', () => {
+  it('computes centered 16:9 modal safe rect on ultrawide, 16:10, 4:3, and standard 16:9 monitors', () => {
     expect(getModalSafeRect(2560, 1440)).toEqual({ x: 0, y: 0, w: 2560, h: 1440 });
     expect(getModalSafeRect(1920, 1080)).toEqual({ x: 0, y: 0, w: 1920, h: 1080 });
     expect(getModalSafeRect(3440, 1440)).toEqual({ x: 440, y: 0, w: 2560, h: 1440 });
     expect(getModalSafeRect(5120, 1440)).toEqual({ x: 1280, y: 0, w: 2560, h: 1440 });
+    expect(getModalSafeRect(1920, 1200)).toEqual({ x: 0, y: 60, w: 1920, h: 1080 });
+    expect(getModalSafeRect(2560, 1600)).toEqual({ x: 0, y: 80, w: 2560, h: 1440 });
+    expect(getModalSafeRect(1600, 1200)).toEqual({ x: 0, y: 150, w: 1600, h: 900 });
   });
 
   it('resolves hardware WH_MOUSE_LL / WH_KEYBOARD_LL events cleanly including paused 2.5s confirm clicks', () => {

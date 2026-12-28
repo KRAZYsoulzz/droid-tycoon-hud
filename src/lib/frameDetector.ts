@@ -51,13 +51,22 @@ export interface ResolvedInputAction {
 }
 
 export function getModalSafeRect(w: number, h: number): SafeRect {
-  const aspect = w / Math.max(1, h);
-  if (aspect > 1.85) {
-    const safeW = Math.round(h * (16 / 9));
-    const x0 = Math.max(0, Math.floor((w - safeW) / 2));
-    return { x: x0, y: 0, w: Math.min(w, safeW), h };
+  const TARGET_ASPECT = 16 / 9;
+  const ASPECT_EPS = 0.02;
+  const safeInputW = Math.max(1, w);
+  const safeInputH = Math.max(1, h);
+  const aspect = safeInputW / safeInputH;
+  if (aspect > TARGET_ASPECT + ASPECT_EPS) {
+    const safeW = Math.min(safeInputW, Math.max(1, Math.round(safeInputH * TARGET_ASPECT)));
+    const x0 = Math.max(0, Math.floor((safeInputW - safeW) / 2));
+    return { x: x0, y: 0, w: safeW, h: safeInputH };
   }
-  return { x: 0, y: 0, w, h };
+  if (aspect < TARGET_ASPECT - ASPECT_EPS) {
+    const safeH = Math.min(safeInputH, Math.max(1, Math.round(safeInputW / TARGET_ASPECT)));
+    const y0 = Math.max(0, Math.floor((safeInputH - safeH) / 2));
+    return { x: 0, y: y0, w: safeInputW, h: safeH };
+  }
+  return { x: 0, y: 0, w: safeInputW, h: safeInputH };
 }
 
 /**

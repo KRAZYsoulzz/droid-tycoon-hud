@@ -303,11 +303,11 @@ fn slice_header_band(probe_src: &[u8], full_w: usize, full_h: usize) -> Option<H
         return None;
     }
     let x0 = 0usize;
-    let y0 = ((full_h as f64) * 0.12).floor() as usize;
-    let w = (((full_w as f64) * 0.84).ceil() as usize)
+    let y0 = ((full_h as f64) * 0.06).floor() as usize;
+    let w = (((full_w as f64) * 0.94).ceil() as usize)
         .min(full_w.saturating_sub(x0))
         .max(32);
-    let h = (((full_h as f64) * 0.66).ceil() as usize)
+    let h = (((full_h as f64) * 0.86).ceil() as usize)
         .min(full_h.saturating_sub(y0))
         .max(32);
     let mut rgba = vec![0u8; w * h * 4];
@@ -325,6 +325,100 @@ fn slice_header_band(probe_src: &[u8], full_w: usize, full_h: usize) -> Option<H
         full_w,
         full_h,
     })
+}
+
+fn ocr_box_center_norm(tb: &OcrTextBox, img_w: usize, img_h: usize) -> (f64, f64) {
+    let rw = img_w.max(1) as f64;
+    let rh = img_h.max(1) as f64;
+    let mut min_x = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for pt in &tb.bbox {
+        let x = pt[0] as f64;
+        let y = pt[1] as f64;
+        if x < min_x {
+            min_x = x;
+        }
+        if x > max_x {
+            max_x = x;
+        }
+        if y < min_y {
+            min_y = y;
+        }
+        if y > max_y {
+            max_y = y;
+        }
+    }
+    if !min_x.is_finite() || !min_y.is_finite() {
+        return (0.0, 0.0);
+    }
+    (
+        ((min_x + max_x) * 0.5 / rw).clamp(0.0, 1.0),
+        ((min_y + max_y) * 0.5 / rh).clamp(0.0, 1.0),
+    )
+}
+
+fn has_ascii_word(upper: &str, needle: &str) -> bool {
+    upper
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|tok| tok == needle)
+}
+
+/// Detects the active Droidex variant label strictly inside the modal header region
+/// (right of the left sidebar and above the 5x4 grid), ignoring sidebar tabs and Page 6 "SCOURGE PRIME".
+pub fn detect_droidex_header_variant(
+    texts: &[OcrTextBox],
+    img_w: usize,
+    img_h: usize,
+) -> Option<&'static str> {
+    const HX0: f64 = 0.145;
+    const HY0: f64 = 0.120;
+    const HX1: f64 = 0.520;
+    const HY1: f64 = 0.255;
+    const VARIANTS: [(&str, &str); 9] = [
+        ("SCOURGE", "SCOURGE"),
+        ("KYBER", "KYBER"),
+        ("STELLAR", "STELLAR"),
+        ("GALACTIC", "GALACTIC"),
+        ("BESKAR", "BESKAR"),
+        ("RAINBOW", "RAINBOW"),
+        ("DIAMOND", "DIAMOND"),
+        ("GOLD", "GOLD"),
+        ("DEFAULT", "BASE"),
+    ];
+    for tb in texts {
+        let (cx, cy) = ocr_box_center_norm(tb, img_w, img_h);
+        if cx < HX0 || cx > HX1 || cy < HY0 || cy > HY1 {
+            continue;
+        }
+        let u = tb.text.trim().to_uppercase();
+        if u.is_empty() {
+            continue;
+        }
+        let has_prime = has_ascii_word(&u, "PRIME");
+        for &(needle, canonical) in &VARIANTS {
+            if needle == "SCOURGE" && has_prime {
+                continue;
+            }
+            if has_ascii_word(&u, needle) {
+                return Some(canonical);
+            }
+        }
+    }
+    None
+}
+
+/// Resolves the active Droidex tab and mode flags strictly from the active sidebar indicator
+/// and modal header region (never from unanchored full-frame substring checks).
+pub fn resolve_droidex_tab_flags(
+    visual_tab: Option<String>,
+    header_variant: Option<&'static str>,
+) -> (Option<String>, bool, bool) {
+    let effective_tab = visual_tab.or_else(|| header_variant.map(|s| s.to_string()));
+    let is_scourge_tab = effective_tab.as_deref() == Some("SCOURGE");
+    let should_scan_kyber = effective_tab.as_deref() == Some("KYBER");
+    (effective_tab, is_scourge_tab, should_scan_kyber)
 }
 
 fn slice_norm_from_header(
@@ -1109,10 +1203,16 @@ fn extract_center_boxes(
         None
     };
     let (droidex_cells, droidex_active_tab, droidex_kyber_filter) = if looks_like_droidex {
-        let tab = header.and_then(scan_droidex_active_tab);
-        let is_scourge_tab = tab.as_deref() == Some("SCOURGE") || upper_joined.contains("SCOURGE");
+        let visual_tab = header.and_then(scan_droidex_active_tab);
+        let header_variant = detect_droidex_header_variant(
+            &res.texts,
+            res.resized_image_width,
+            res.resized_image_height,
+        );
+        let (tab, is_scourge_tab, should_scan_kyber) =
+            resolve_droidex_tab_flags(visual_tab, header_variant);
         let cells = header.map(|h| scan_droidex_grid(h, is_scourge_tab));
-        let kfilter = if tab.as_deref() == Some("KYBER") || upper_joined.contains("KYBER") {
+        let kfilter = if should_scan_kyber {
             header.and_then(scan_droidex_kyber_filter)
         } else {
             None
@@ -2834,5 +2934,78 @@ mod tests {
         );
         assert_eq!(filtered.len(), 1);
         assert_eq!(filtered[0].text, "42.5M");
+    }
+
+    #[test]
+    fn slice_header_band_covers_widened_modal_bounds() {
+        let w = 1920usize;
+        let h = 1080usize;
+        let frame = vec![0u8; w * h * 4];
+        let hdr = slice_header_band(&frame, w, h).expect("header slice");
+        assert_eq!(hdr.x0, 0);
+        assert_eq!(hdr.y0, ((h as f64) * 0.06).floor() as usize);
+        assert_eq!(hdr.w, ((w as f64) * 0.94).ceil() as usize);
+        assert_eq!(hdr.h, ((h as f64) * 0.86).ceil() as usize);
+        assert_eq!(hdr.y0 + hdr.h, ((h as f64) * 0.92).round() as usize);
+    }
+
+    #[test]
+    fn droidex_page6_scourge_prime_and_sidebar_kyber_do_not_false_trigger_variant_tabs() {
+        let img_w = 1000usize;
+        let img_h = 1000usize;
+        let make_centered = |cx: f32, cy: f32, bw: f32, bh: f32, text: &str| {
+            make_ocr_box(
+                text,
+                (cx - bw * 0.5) * img_w as f32,
+                (cy - bh * 0.5) * img_h as f32,
+                (cx + bw * 0.5) * img_w as f32,
+                (cy + bh * 0.5) * img_h as f32,
+            )
+        };
+
+        // Page 6 on Default tab: sidebar lists KYBER/SCOURGE at cx=0.07 and grid contains "SCOURGE PRIME"
+        let page6_texts = vec![
+            make_centered(0.17, 0.09, 0.16, 0.05, "DROIDEX"),
+            make_centered(0.26, 0.19, 0.18, 0.04, "DEFAULT 82/115"),
+            make_centered(0.07, 0.63, 0.08, 0.03, "KYBER"),
+            make_centered(0.07, 0.68, 0.08, 0.03, "SCOURGE"),
+            make_centered(0.45, 0.55, 0.14, 0.03, "SCOURGE PRIME"),
+        ];
+        let header_var = detect_droidex_header_variant(&page6_texts, img_w, img_h);
+        assert_eq!(header_var, Some("BASE"));
+
+        let (tab1, is_scourge1, scan_kyber1) =
+            resolve_droidex_tab_flags(Some("BASE".to_string()), header_var);
+        assert_eq!(tab1.as_deref(), Some("BASE"));
+        assert!(!is_scourge1);
+        assert!(!scan_kyber1);
+
+        // Even when visual tab misses and header omits DEFAULT, sidebar KYBER + grid SCOURGE PRIME must NOT trigger!
+        let texts_no_hdr_var = vec![
+            make_centered(0.26, 0.19, 0.10, 0.04, "82/115"),
+            make_centered(0.07, 0.63, 0.08, 0.03, "KYBER"),
+            make_centered(0.07, 0.68, 0.08, 0.03, "SCOURGE"),
+            make_centered(0.28, 0.20, 0.14, 0.03, "SCOURGE PRIME"),
+        ];
+        let hv_none = detect_droidex_header_variant(&texts_no_hdr_var, img_w, img_h);
+        assert_eq!(hv_none, None);
+        let (_, is_scourge2, scan_kyber2) = resolve_droidex_tab_flags(None, hv_none);
+        assert!(!is_scourge2);
+        assert!(!scan_kyber2);
+
+        // Genuine SCOURGE and KYBER header labels DO trigger their respective tabs
+        let scourge_texts = vec![make_centered(0.26, 0.19, 0.16, 0.04, "SCOURGE 55/101")];
+        let hv_sc = detect_droidex_header_variant(&scourge_texts, img_w, img_h);
+        assert_eq!(hv_sc, Some("SCOURGE"));
+        let (_, is_scourge3, scan_kyber3) = resolve_droidex_tab_flags(None, hv_sc);
+        assert!(is_scourge3);
+        assert!(!scan_kyber3);
+
+        let kyber_texts = vec![make_centered(0.26, 0.19, 0.16, 0.04, "KYBER 40/101")];
+        let hv_ky = detect_droidex_header_variant(&kyber_texts, img_w, img_h);
+        assert_eq!(hv_ky, Some("KYBER"));
+        let (_, is_scourge4, scan_kyber4) = resolve_droidex_tab_flags(None, hv_ky);
+        assert!(!is_scourge4);
+        assert!(scan_kyber4);
     }
 }
