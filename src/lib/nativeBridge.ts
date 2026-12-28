@@ -487,6 +487,7 @@ export function installTauriBridgeIfPresent(): void {
                 screenKind: lastCenterKind,
                 droidId: hit.droidId,
                 variant: hit.variant,
+                kyberColor: hit.kyberColor ?? null,
                 ts: raw.ts || Date.now(),
               });
               return;
