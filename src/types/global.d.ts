@@ -117,8 +117,7 @@ export interface UpdateStatusEvent {
 export interface DiagSystemInfo {
   version: string;
   platform: string;
-  isElectron: boolean;
-  electronVersion?: string;
+  isDesktop: boolean;
   displays: Array<{
     id: number;
     bounds: { x: number; y: number; width: number; height: number };
@@ -167,7 +166,7 @@ export interface VisionInspectionResult {
 }
 
 export interface DroidHudBridge {
-  isElectron: boolean;
+  isDesktop: boolean;
   loadState: () => Promise<unknown>;
   saveState: (state: unknown) => Promise<boolean>;
   setMode: (mode: 'hud' | 'mini' | 'bar' | 'deck') => Promise<void>;

@@ -80,8 +80,8 @@ function getInitialMode(): 'hud' | 'mini' | 'bar' | 'deck' {
     if (params.get('mode') === 'deck') return 'deck';
     if (params.get('mode') === 'mini') return 'mini';
     if (params.get('mode') === 'bar') return 'bar';
-    // In browser preview (outside Electron), default to full Command Deck on wide viewports
-    if (!window.droidHud?.isElectron && window.innerWidth >= 900) return 'deck';
+    // In browser preview (outside desktop shell), default to full Command Deck on wide viewports
+    if (!window.droidHud?.isDesktop && window.innerWidth >= 900) return 'deck';
   }
   return 'hud';
 }
@@ -96,7 +96,7 @@ export interface LastScanInfo {
 export function App() {
   const {
     state,
-    hydratedFromElectron,
+    hydratedFromDesktop,
     setCycleId,
     setCurrentRebirth,
     addDroid,
@@ -2293,7 +2293,7 @@ export function App() {
     let appInfo: BugReportBundle['appInfo'] = {
       version: 'web-preview',
       platform: typeof navigator !== 'undefined' ? navigator.platform : 'unknown',
-      isElectron: Boolean(window.droidHud?.isElectron),
+      isDesktop: Boolean(window.droidHud?.isDesktop),
     };
     if (window.droidHud?.getDiagInfo) {
       try {
@@ -2723,8 +2723,8 @@ export function App() {
     [performSuperRebirth]
   );
 
-  const isElectron = typeof window !== 'undefined' && Boolean(window.droidHud?.isElectron);
-  const useFloatingToast = isElectron && state.floatingCardToast !== false;
+  const isDesktop = typeof window !== 'undefined' && Boolean(window.droidHud?.isDesktop);
+  const useFloatingToast = isDesktop && state.floatingCardToast !== false;
 
   // Auto-dismiss transient floating flash pills (auto-log / auto-sell / upgrade / rebirth ready)
   useEffect(() => {
@@ -2736,7 +2736,7 @@ export function App() {
 
   // Trigger compact floating confirmation pill whenever a live scan logs, removes, or upgrades a droid
   useEffect(() => {
-    if (!isElectron || !undoNotice || undoNotice.source !== 'scan') return;
+    if (!isDesktop || !undoNotice || undoNotice.source !== 'scan') return;
     if (lastFlashNoticeTsRef.current === undoNotice.timestamp) return;
     lastFlashNoticeTsRef.current = undoNotice.timestamp;
     const variantLabel = undoNotice.variant ? VARIANT_STYLES[undoNotice.variant]?.label ?? undoNotice.variant : '';
@@ -2763,7 +2763,7 @@ export function App() {
         subtitle: fromLabel && variantLabel ? `${fromLabel} → ${variantLabel}` : variantLabel || undefined,
       });
     }
-  }, [isElectron, undoNotice]);
+  }, [isDesktop, undoNotice]);
 
   // Trigger Rebirth Ready pill on false -> true transition when all 3/3 droids and Credits are met
   const nextRbProgress = useMemo(
@@ -2799,7 +2799,7 @@ export function App() {
     if (unlocked.length === 0) return;
 
     setRebirthSellNotice({ prevRb: prev.rb, nextRb, items: unlocked });
-    if (isElectron) {
+    if (isDesktop) {
       setFlashToast({
         id: Date.now(),
         kind: 'rebirth_ready',
@@ -2810,10 +2810,10 @@ export function App() {
           .join(', '),
       });
     }
-  }, [isElectron, state.advisorOptions, state.currentRebirth, state.cycleId, state.inventory]);
+  }, [isDesktop, state.advisorOptions, state.currentRebirth, state.cycleId, state.inventory]);
 
   useEffect(() => {
-    if (!isElectron || !nextRbProgress.step) return;
+    if (!isDesktop || !nextRbProgress.step) return;
     const requiredCredits = parseCompactNumber(nextRbProgress.step.credits);
     const liveCredits = parseCompactNumber(state.telemetry.creditsText);
     const hasAllDroids =
@@ -2832,7 +2832,7 @@ export function App() {
     } else if (lastRebirthReadyRef.current === nextRbProgress.step.to && (!hasAllDroids || !hasCredits)) {
       lastRebirthReadyRef.current = null;
     }
-  }, [isElectron, nextRbProgress, state.telemetry.creditsText]);
+  }, [isDesktop, nextRbProgress, state.telemetry.creditsText]);
 
   const refreshFriendProfiles = useCallback(async () => {
     const codes = friendSyncCodesKey ? friendSyncCodesKey.split(',') : [];
@@ -2925,7 +2925,7 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (buddyAutoOpenedRef.current || !isElectron || state.friendSync.friends.length === 0) return;
+    if (buddyAutoOpenedRef.current || !isDesktop || state.friendSync.friends.length === 0) return;
     let shouldReopen = false;
     try {
       shouldReopen = localStorage.getItem('droid_hud_buddy_popup_v1') === '1';
@@ -2943,7 +2943,7 @@ export function App() {
       void window.droidHud?.openBuddyWindow?.(buddyWindowPayload);
     }, 900);
     return () => window.clearTimeout(timer);
-  }, [isElectron, state.friendSync.friends.length, buddyWindowPayload]);
+  }, [isDesktop, state.friendSync.friends.length, buddyWindowPayload]);
 
   useEffect(() => {
     if (!buddyWindowOpen || !window.droidHud?.updateBuddyData) return;
@@ -2952,7 +2952,7 @@ export function App() {
 
   // Debounced live publish of my own progress snapshot when Live Share is enabled
   useEffect(() => {
-    if (!hydratedFromElectron) return;
+    if (!hydratedFromDesktop) return;
     if (!state.friendSync.enabled) {
       setFriendSyncStatus('idle');
       return;
@@ -2993,7 +2993,7 @@ export function App() {
       window.clearTimeout(timer);
     };
   }, [
-    hydratedFromElectron,
+    hydratedFromDesktop,
     state.friendSync.enabled,
     state.friendSync.shareCode,
     state.friendSync.writeSecret,
@@ -3006,10 +3006,10 @@ export function App() {
     upcomingNeeds,
   ]);
 
-  // Sync live Droid Info Panel verdict banner + transient flash pills to the floating top-right overlay window in Electron.
+  // Sync live Droid Info Panel verdict banner + transient flash pills to the floating top-right overlay window on desktop.
   // Guarded with a semantic key so unrelated inventory/verdict ticks never spam IPC or DWM during a toast.
   useEffect(() => {
-    if (!isElectron || !window.droidHud?.showCardToast || !window.droidHud?.hideCardToast) return;
+    if (!isDesktop || !window.droidHud?.showCardToast || !window.droidHud?.hideCardToast) return;
     if (!useFloatingToast || (!activeCardToast && !flashToast)) {
       if (toastVisibleRef.current) {
         toastVisibleRef.current = false;
@@ -3079,7 +3079,7 @@ export function App() {
       state.selectedMonitor
     );
   }, [
-    isElectron,
+    isDesktop,
     useFloatingToast,
     activeCardToast,
     flashToast,
@@ -3097,7 +3097,7 @@ export function App() {
     return (
       <div
         className={`h-screen w-screen ${
-          isElectron
+          isDesktop
             ? ''
             : 'bg-[radial-gradient(ellipse_at_top,#1B2332_0%,#0B0D13_55%,#07080C_100%)] p-2.5'
         }`}
@@ -3214,12 +3214,12 @@ export function App() {
     return (
       <div
         className={`h-screen w-screen ${
-          isElectron
+          isDesktop
             ? ''
             : 'flex items-start justify-center bg-[radial-gradient(ellipse_at_top,#1B2332_0%,#0B0D13_55%,#07080C_100%)] p-3'
         }`}
       >
-        <div className={isElectron ? 'h-full w-full' : 'h-[68px] w-full max-w-[1400px]'}>
+        <div className={isDesktop ? 'h-full w-full' : 'h-[68px] w-full max-w-[1400px]'}>
           <TopBarHud
             state={state}
             isClickThrough={isClickThrough}
@@ -3246,12 +3246,12 @@ export function App() {
     return (
       <div
         className={`h-screen w-screen ${
-          isElectron
+          isDesktop
             ? ''
             : 'flex items-center justify-center bg-[radial-gradient(ellipse_at_top,#1B2332_0%,#0B0D13_55%,#07080C_100%)] p-3'
         }`}
       >
-        <div className={isElectron ? 'h-full w-full' : 'h-[360px] w-[236px]'}>
+        <div className={isDesktop ? 'h-full w-full' : 'h-[360px] w-[236px]'}>
           <MiniHud
             state={state}
             isClickThrough={isClickThrough}
@@ -3276,12 +3276,12 @@ export function App() {
   return (
     <div
       className={`h-screen w-screen ${
-        isElectron
+        isDesktop
           ? ''
           : 'flex items-center justify-center bg-[radial-gradient(ellipse_at_top,#1B2332_0%,#0B0D13_55%,#07080C_100%)] p-3'
       }`}
     >
-      <div className={isElectron ? 'h-full w-full' : 'h-full w-full max-w-[420px]'}>
+      <div className={isDesktop ? 'h-full w-full' : 'h-full w-full max-w-[420px]'}>
       <CompactHud
         state={state}
         verdicts={verdicts}

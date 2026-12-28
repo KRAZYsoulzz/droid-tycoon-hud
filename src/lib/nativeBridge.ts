@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { getModalSafeRect, resolveRawInputToAction } from './frameDetector';
@@ -185,13 +185,12 @@ function bytesToBase64(bytes: Uint8Array): string {
 
 /**
  * Installs a drop-in `window.droidHud` bridge backed by Tauri v2 + native Rust
- * whenever the app is running inside the Tauri shell (leaves Electron untouched).
+ * whenever the app is running inside the Tauri shell.
  */
 export function installTauriBridgeIfPresent(): void {
   if (typeof window === 'undefined') return;
-  if (window.droidHud?.isElectron) return;
-  const isTauri = Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__);
-  if (!isTauri) return;
+  if (window.droidHud?.isDesktop) return;
+  if (!isTauri()) return;
 
   // Enable native frameless window dragging on `.app-drag` regions in WebView2
   // (Electron handles `-webkit-app-region: drag`, while Tauri uses `startDragging()`).
@@ -249,7 +248,7 @@ export function installTauriBridgeIfPresent(): void {
     .catch(() => {});
 
   const bridge: DroidHudBridge = {
-    isElectron: true, // Signals desktop overlay shell capabilities to React UI
+    isDesktop: true, // Signals desktop overlay shell capabilities to React UI
     loadState: () => invoke('state_load'),
     saveState: (state) => invoke('state_save', { state }),
     setMode: (mode) => invoke('window_set_mode', { mode }),

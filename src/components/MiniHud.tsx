@@ -25,7 +25,7 @@ export const MiniHud: React.FC<MiniHudProps> = ({
   onMinimize,
   onClose,
 }) => {
-  const isElectron = typeof window !== 'undefined' && Boolean(window.droidHud?.isElectron);
+  const isDesktop = typeof window !== 'undefined' && Boolean(window.droidHud?.isDesktop);
 
   const nextRb = useMemo(
     () => getNextRebirthProgress(state.inventory, state.cycleId, state.currentRebirth),
@@ -65,7 +65,7 @@ export const MiniHud: React.FC<MiniHudProps> = ({
   return (
     <div
       className="glass-shell-solid relative flex h-full w-full flex-col overflow-hidden rounded-[18px] border border-white/[0.15] text-slate-100"
-      style={isElectron ? undefined : { opacity: state.overlayOpacity }}
+      style={isDesktop ? undefined : { opacity: state.overlayOpacity }}
     >
       {/* Ultra-compact Drag Header */}
       <header className="app-drag flex shrink-0 items-center justify-between gap-1 border-b border-white/[0.08] px-2.5 py-1.5">
@@ -251,7 +251,7 @@ export const MiniHud: React.FC<MiniHudProps> = ({
       </div>
 
       {/* All-edge + corner resize handles (horizontal + vertical) */}
-      {isElectron && (
+      {isDesktop && (
         <WindowResizeHandles
           minWidth={200}
           maxWidth={520}

@@ -596,16 +596,18 @@ describe('Text-First PaddleOCR ONNX Parser & PS5 Controller Triggers', () => {
     expect(computeGridHash(hA)).not.toBe(computeGridHash(hB));
   });
 
-  it('starts fresh Electron desktop empty and strips legacy auto-seeded demo droids while keeping real OCR droids', () => {
+  it('starts fresh Tauri desktop empty and strips legacy auto-seeded demo droids while keeping real OCR droids', () => {
     const desktopInitial = createInitialState(true);
     expect(desktopInitial.inventory.length).toBe(0);
     expect(Object.keys(desktopInitial.droidex).length).toBe(0);
     expect(desktopInitial.currentRebirth).toBe(0);
     expect(desktopInitial.telemetry.creditsText).toBe('—');
+    expect(desktopInitial.autoScanEnabled).toBe(true);
 
     const webPreviewInitial = createInitialState(false);
     expect(webPreviewInitial.inventory.length).toBe(0);
     expect(Object.keys(webPreviewInitial.droidex).length).toBe(0);
+    expect(webPreviewInitial.autoScanEnabled).toBe(false);
 
     const realDroid = {
       uid: 'real-1',
