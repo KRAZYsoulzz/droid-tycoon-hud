@@ -30,6 +30,7 @@ import {
   getNextVariant,
   getPreviousVariant,
   getVariantLabel,
+  normalizeKyberColor,
   parseCompactNumber,
 } from './data';
 import { useRebirthDerivedState } from './lib/hudRebirth';
@@ -255,6 +256,7 @@ export function App() {
       >
     >
   >({});
+  const latestRawChipsRef = useRef<number | null>(null);
   const pendingUpgradeRef = useRef<{
     droidId: string;
     fromVariant: VariantId;
@@ -724,7 +726,12 @@ export function App() {
         });
       }
 
-      const cardKey = `${droidId}:${variant}`;
+      const normScanKyber =
+        variant === 'KYBER' ? (normalizeKyberColor(kyberColor) ?? undefined) : undefined;
+      const cardKey =
+        variant === 'KYBER'
+          ? `${droidId}:${variant}:${normScanKyber ?? (isInactiveKyber ? 'INACTIVE' : '')}`
+          : `${droidId}:${variant}`;
       const nowMs = Date.now();
 
       // If the player just closed an Upgrade Modal for this droid and opens the upgraded card
@@ -791,9 +798,21 @@ export function App() {
         return;
       }
 
-      const alreadyInBase = state.inventory.some(
-        (i) => i.droidId === droidId && i.variant === variant
-      );
+      const alreadyInBase =
+        variant === 'KYBER'
+          ? normScanKyber
+            ? state.inventory.some(
+                (i) =>
+                  i.droidId === droidId &&
+                  i.variant === 'KYBER' &&
+                  (normalizeKyberColor(i.kyberColor) === normScanKyber || i.kyberColor === undefined)
+              )
+            : isInactiveKyber
+              ? state.inventory.some(
+                  (i) => i.droidId === droidId && i.variant === 'KYBER' && i.kyberColor === undefined
+                )
+              : state.inventory.some((i) => i.droidId === droidId && i.variant === 'KYBER')
+          : state.inventory.some((i) => i.droidId === droidId && i.variant === variant);
       const ownsSameDroidDifferentVariant =
         !alreadyInBase && state.inventory.some((i) => i.droidId === droidId);
 
@@ -814,8 +833,10 @@ export function App() {
         if (!lockedOpenVariant) {
           openCardLockedVariantRef.current = { droidId, variant };
         }
-        if (variant === 'KYBER' && kyberColor) {
-          addDroidFromScan(droidId, variant, detectedLocation, 'ocr-card', kyberColor);
+        if (variant === 'KYBER' && normScanKyber) {
+          addDroidFromScan(droidId, variant, detectedLocation, 'ocr-card', normScanKyber, {
+            isInactiveKyber,
+          });
         }
       } else if (state.autoApplyCardAdds && hasOwnerControls) {
         let shouldAdd = true;
@@ -846,21 +867,23 @@ export function App() {
           pendingCardAddRef.current = null;
           recentCardVariantRef.current = { droidId, variant, ts: nowMs };
           openCardLockedVariantRef.current = { droidId, variant };
-          addDroidFromScan(droidId, variant, detectedLocation, 'ocr-card', kyberColor);
-          recordDiag('info', 'parser', `Logged ${droidId} [${formatKyberStatusLabel(variant, kyberColor)}] (${sourceLabel})`);
+          addDroidFromScan(droidId, variant, detectedLocation, 'ocr-card', normScanKyber, {
+            isInactiveKyber,
+          });
+          recordDiag('info', 'parser', `Logged ${droidId} [${formatKyberStatusLabel(variant, normScanKyber)}] (${sourceLabel})`);
           setUndoNotice({
             id: `${nowMs}`,
             kind: 'added',
             titleLabel: 'Logged to Base',
             source: 'scan',
-            message: `Logged ${droidId} (${formatKyberStatusLabel(variant, kyberColor)})`,
+            message: `Logged ${droidId} (${formatKyberStatusLabel(variant, normScanKyber)})`,
             droidId,
             variant,
             timestamp: nowMs,
           });
           pushDetection({
             type: 'droid_card',
-            summary: `${sourceLabel}: ${droidId} [${formatKyberStatusLabel(variant, kyberColor)}]`,
+            summary: `${sourceLabel}: ${droidId} [${formatKyberStatusLabel(variant, normScanKyber)}]`,
             rawLines: rawSummary,
           });
         }
@@ -868,7 +891,7 @@ export function App() {
         pushDetection({
           type: 'droid_card',
           summary: alreadyInBase
-            ? `In Base (${sourceLabel}): ${droidId} [${formatKyberStatusLabel(variant, kyberColor)}]`
+            ? `In Base (${sourceLabel}): ${droidId} [${formatKyberStatusLabel(variant, normScanKyber)}]`
             : `Detected Card (${sourceLabel}): ${droidId} [${variant}]`,
           rawLines: rawSummary,
         });
@@ -1086,6 +1109,15 @@ export function App() {
               type: 'hud',
               summary: `Live HUD Synced: ${parts.join(' · ')} (${res.monitorLabel ?? 'Display'})`,
             });
+          }
+        }
+
+        // Track latest raw parsed chip count alongside guardCurrency so upgrade verification
+        // never uses a stale preChips baseline buffered by the 2-frame spike guard.
+        if (parsed.hud.upgradeChipsText) {
+          const parsedRawChips = parseCompactNumber(parsed.hud.upgradeChipsText);
+          if (parsedRawChips !== null) {
+            latestRawChipsRef.current = parsedRawChips;
           }
         }
 
@@ -1606,7 +1638,7 @@ export function App() {
         const preChips =
           sameDroidPending && !advancedStep && sameDroidPending.preChips != null
             ? sameDroidPending.preChips
-            : parseCompactNumber(state.telemetry.upgradeChipsText);
+            : (latestRawChipsRef.current ?? parseCompactNumber(state.telemetry.upgradeChipsText));
 
         pendingUpgradeRef.current = {
           droidId,

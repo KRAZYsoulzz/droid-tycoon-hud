@@ -211,6 +211,149 @@ function mergeDroidex(
   };
 }
 
+export interface ScanAddOptions {
+  forceNewCopy?: boolean;
+  isInactiveKyber?: boolean;
+}
+
+/**
+ * Pure helper for `addDroidFromScan`:
+ * - Includes `kyberColor` in deduplication checks for `KYBER` droids so multiple Kyber colors coexist.
+ * - Only backfills `kyberColor` when `existing.kyberColor` is undefined (never overwrites a distinct color).
+ * - Keeps explicitly inactive Kyber cards (`isInactiveKyber: true`) uncolored (`a32df1a`).
+ */
+export function applyScannedDroidToInventory(
+  s: TrackerState,
+  droidId: string,
+  variant: VariantId,
+  location: DroidLocation = 'work',
+  source: 'ocr-card' | 'ocr-rebirth' = 'ocr-card',
+  kyberColor?: KyberColor,
+  options?: ScanAddOptions,
+  now = Date.now(),
+  createUid: () => string = uid
+): TrackerState {
+  const nextDroidex = mergeDroidex(s.droidex, droidId, variant);
+  const normColor = variant === 'KYBER' ? (normalizeKyberColor(kyberColor) ?? undefined) : undefined;
+  const forceNewCopy = Boolean(options?.forceNewCopy);
+  const isInactiveKyber = Boolean(options?.isInactiveKyber);
+
+  if (!forceNewCopy) {
+    if (variant === 'KYBER') {
+      // 1. Exact match on (droidId, KYBER, kyberColor) -> suppress duplicate
+      const exactIdx = s.inventory.findIndex(
+        (i) =>
+          i.droidId === droidId &&
+          i.variant === 'KYBER' &&
+          (normalizeKyberColor(i.kyberColor) ?? undefined) === normColor
+      );
+      if (exactIdx !== -1) {
+        return nextDroidex === s.droidex ? s : { ...s, droidex: nextDroidex };
+      }
+
+      // 2. If incoming has a concrete color, backfill an existing uncolored KYBER copy (never overwrite another color!)
+      if (normColor) {
+        const uncoloredIdx = s.inventory.findIndex(
+          (i) => i.droidId === droidId && i.variant === 'KYBER' && i.kyberColor === undefined
+        );
+        if (uncoloredIdx !== -1) {
+          const nextInventory = s.inventory.map((item, idx) =>
+            idx === uncoloredIdx ? { ...item, kyberColor: normColor, updatedAt: now } : item
+          );
+          return {
+            ...s,
+            inventory: nextInventory,
+            droidex: nextDroidex,
+          };
+        }
+      } else if (!isInactiveKyber) {
+        // Incoming color was not read (glare/partial OCR, not explicitly INACTIVE):
+        // avoid creating a spurious uncolored duplicate if any KYBER copy already exists.
+        const anyKyberIdx = s.inventory.findIndex(
+          (i) => i.droidId === droidId && i.variant === 'KYBER'
+        );
+        if (anyKyberIdx !== -1) {
+          return nextDroidex === s.droidex ? s : { ...s, droidex: nextDroidex };
+        }
+      }
+    } else {
+      const existingIdx = s.inventory.findIndex(
+        (i) => i.droidId === droidId && i.variant === variant
+      );
+      if (existingIdx !== -1) {
+        return nextDroidex === s.droidex ? s : { ...s, droidex: nextDroidex };
+      }
+    }
+  }
+
+  const nextItem: OwnedDroid = {
+    uid: createUid(),
+    droidId,
+    variant,
+    ...(normColor ? { kyberColor: normColor } : {}),
+    location,
+    addedAt: now,
+    updatedAt: now,
+    source,
+  };
+  return {
+    ...s,
+    inventory: [nextItem, ...s.inventory],
+    droidex: nextDroidex,
+  };
+}
+
+/**
+ * Pure helper for `promoteDroidByNameAndVariant`:
+ * - Matches strictly on `(droidId, fromVariant)` so upgrading a lower-tier copy never overwrites a higher-tier / Kyber copy.
+ * - Clears `kyberColor` when promoting off `KYBER` (e.g. `KYBER -> SCOURGE`) and updates `scourgedex` on `SCOURGE`.
+ */
+export function applyPromoteDroidByNameAndVariant(
+  state: TrackerState,
+  droidId: string,
+  fromVariant: VariantId,
+  toVariant: VariantId,
+  now = Date.now(),
+  createUid: () => string = uid
+): TrackerState {
+  const idx = state.inventory.findIndex(
+    (i) => i.droidId === droidId && i.variant === fromVariant
+  );
+  let inventory = [...state.inventory];
+  if (idx !== -1) {
+    inventory[idx] = {
+      ...inventory[idx],
+      variant: toVariant,
+      kyberColor: toVariant === 'KYBER' ? inventory[idx].kyberColor : undefined,
+      updatedAt: now,
+      source: 'ocr-upgrade',
+    };
+  } else {
+    inventory = [
+      {
+        uid: createUid(),
+        droidId,
+        variant: toVariant,
+        location: 'work',
+        addedAt: now,
+        updatedAt: now,
+        source: 'ocr-upgrade',
+      },
+      ...inventory,
+    ];
+  }
+  const nextScourge =
+    toVariant === 'SCOURGE' && !state.scourgedex.includes(droidId)
+      ? [...state.scourgedex, droidId]
+      : state.scourgedex;
+  return {
+    ...state,
+    inventory,
+    droidex: mergeDroidex(state.droidex, droidId, toVariant),
+    scourgedex: nextScourge,
+  };
+}
+
 function mergePreHydrationInventory(
   prevInv: OwnedDroid[],
   diskInv: OwnedDroid[]
@@ -593,48 +736,13 @@ export function useTrackerStore() {
       variant: VariantId,
       location: DroidLocation = 'work',
       source: 'ocr-card' | 'ocr-rebirth' = 'ocr-card',
-      kyberColor?: KyberColor
+      kyberColor?: KyberColor,
+      options?: ScanAddOptions
     ): void => {
       const now = Date.now();
-      setState((s) => {
-        const nextDroidex = mergeDroidex(s.droidex, droidId, variant);
-        const existingIdx = s.inventory.findIndex(
-          (i) => i.droidId === droidId && i.variant === variant
-        );
-        if (existingIdx !== -1) {
-          const existing = s.inventory[existingIdx];
-          const shouldBackfillKyber =
-            variant === 'KYBER' && Boolean(kyberColor) && existing.kyberColor !== kyberColor;
-          if (!shouldBackfillKyber && nextDroidex === s.droidex) {
-            return s;
-          }
-          const nextInventory = shouldBackfillKyber
-            ? s.inventory.map((item, idx) =>
-                idx === existingIdx ? { ...item, kyberColor, updatedAt: now } : item
-              )
-            : s.inventory;
-          return {
-            ...s,
-            inventory: nextInventory,
-            droidex: nextDroidex,
-          };
-        }
-        const nextItem: OwnedDroid = {
-          uid: uid(),
-          droidId,
-          variant,
-          kyberColor,
-          location,
-          addedAt: now,
-          updatedAt: now,
-          source,
-        };
-        return {
-          ...s,
-          inventory: [nextItem, ...s.inventory],
-          droidex: nextDroidex,
-        };
-      });
+      setState((s) =>
+        applyScannedDroidToInventory(s, droidId, variant, location, source, kyberColor, options, now)
+      );
     },
     []
   );
@@ -722,39 +830,9 @@ export function useTrackerStore() {
   const promoteDroidByNameAndVariant = useCallback(
     (droidId: string, fromVariant: VariantId, toVariant: VariantId) => {
       const now = Date.now();
-      setState((s) => {
-        const idx = s.inventory.findIndex(
-          (i) => i.droidId === droidId && i.variant === fromVariant
-        );
-        const fallbackIdx = idx !== -1 ? idx : s.inventory.findIndex((i) => i.droidId === droidId);
-        let inventory = [...s.inventory];
-        if (fallbackIdx !== -1) {
-          inventory[fallbackIdx] = {
-            ...inventory[fallbackIdx],
-            variant: toVariant,
-            updatedAt: now,
-            source: 'ocr-upgrade',
-          };
-        } else {
-          inventory = [
-            {
-              uid: uid(),
-              droidId,
-              variant: toVariant,
-              location: 'work',
-              addedAt: now,
-              updatedAt: now,
-              source: 'ocr-upgrade',
-            },
-            ...inventory,
-          ];
-        }
-        return {
-          ...s,
-          inventory,
-          droidex: mergeDroidex(s.droidex, droidId, toVariant),
-        };
-      });
+      setState((s) =>
+        applyPromoteDroidByNameAndVariant(s, droidId, fromVariant, toVariant, now)
+      );
     },
     []
   );

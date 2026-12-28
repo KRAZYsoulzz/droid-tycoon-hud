@@ -2943,10 +2943,10 @@ mod tests {
         let frame = vec![0u8; w * h * 4];
         let hdr = slice_header_band(&frame, w, h).expect("header slice");
         assert_eq!(hdr.x0, 0);
-        assert_eq!(hdr.y0, ((h as f64) * 0.06).floor() as usize);
-        assert_eq!(hdr.w, ((w as f64) * 0.94).ceil() as usize);
-        assert_eq!(hdr.h, ((h as f64) * 0.86).ceil() as usize);
-        assert_eq!(hdr.y0 + hdr.h, ((h as f64) * 0.92).round() as usize);
+        assert_eq!(hdr.y0, 64); // floor(1080 * 0.06)
+        assert_eq!(hdr.w, 1805); // ceil(1920 * 0.94)
+        assert_eq!(hdr.h, 929); // ceil(1080 * 0.86)
+        assert_eq!(hdr.y0 + hdr.h, 993);
     }
 
     #[test]
