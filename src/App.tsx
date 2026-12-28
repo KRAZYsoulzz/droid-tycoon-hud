@@ -53,8 +53,9 @@ import {
   buildMyFriendSnapshot,
   fetchFriendProfiles,
   findFriendsNeedingDroid,
-  pushMyFriendSnapshot,
-  subscribeFriendProfiles,
+  mergeFriendProfilesIfChanged,
+  scheduleFriendSnapshotPublish,
+  startFriendSyncController,
 } from './lib/friendSync';
 import { getHudRebirthRequiredFrames, parseTextFirstFrame } from './lib/textFirstParser';
 import {
@@ -2937,39 +2938,32 @@ export function App() {
   const refreshFriendProfiles = useCallback(async () => {
     const codes = friendSyncCodesKey ? friendSyncCodesKey.split(',') : [];
     if (codes.length === 0) {
-      setFriendProfiles({});
+      setFriendProfiles((prev) => mergeFriendProfilesIfChanged(prev, {}));
       return;
     }
     const res = await fetchFriendProfiles(codes);
     if (res.ok) {
-      setFriendProfiles(res.profiles);
+      setFriendProfiles((prev) => mergeFriendProfilesIfChanged(prev, res.profiles));
       setFriendSyncError(null);
     } else if (res.error) {
       setFriendSyncError(res.error);
     }
   }, [friendSyncCodesKey]);
 
-  // Live Realtime + 30s fallback refresh for linked friends (strictly read-only; never mutates local state)
+  // Live Realtime + status-gated fallback refresh for linked friends (strictly read-only; never mutates local state)
   useEffect(() => {
     const codes = friendSyncCodesKey ? friendSyncCodesKey.split(',') : [];
     if (codes.length === 0) {
-      setFriendProfiles({});
+      setFriendProfiles((prev) => mergeFriendProfilesIfChanged(prev, {}));
       return;
     }
-    void refreshFriendProfiles();
-    const unsubscribe = subscribeFriendProfiles(codes, (profile) => {
-      setFriendProfiles((prev) => ({
-        ...prev,
-        [profile.shareCode]: profile,
-      }));
+    return startFriendSyncController({
+      shareCodes: codes,
+      refresh: refreshFriendProfiles,
+      onProfileUpdate: (profile) => {
+        setFriendProfiles((prev) => mergeFriendProfilesIfChanged(prev, profile));
+      },
     });
-    const timer = window.setInterval(() => {
-      void refreshFriendProfiles();
-    }, 30000);
-    return () => {
-      unsubscribe();
-      window.clearInterval(timer);
-    };
   }, [friendSyncCodesKey, refreshFriendProfiles]);
 
   const buddyWindowPayload = useMemo(
@@ -3057,41 +3051,17 @@ export function App() {
       setFriendSyncStatus('idle');
       return;
     }
-    const snapshot = buildMyFriendSnapshot(state, nextRbProgress, upcomingNeeds);
-    const dedupeKey = JSON.stringify({
-      share_code: snapshot.share_code,
-      display_name: snapshot.display_name,
-      cycle_id: snapshot.cycle_id,
-      current_rebirth: snapshot.current_rebirth,
-      lookahead_scope: snapshot.lookahead_scope,
-      target_rebirth: snapshot.target_rebirth,
-      next_rebirth: snapshot.next_rebirth,
-      upcoming_needs: snapshot.upcoming_needs,
-      inventory_count: snapshot.inventory_count,
+
+    return scheduleFriendSnapshotPublish({
+      buildSnapshot: () => buildMyFriendSnapshot(state, nextRbProgress, upcomingNeeds),
+      getLastDedupeKey: () => lastFriendPushRef.current,
+      setLastDedupeKey: (key) => {
+        lastFriendPushRef.current = key;
+      },
+      writeSecret: state.friendSync.writeSecret,
+      onStatusChange: setFriendSyncStatus,
+      onError: setFriendSyncError,
     });
-    if (dedupeKey === lastFriendPushRef.current) return;
-
-    let cancelled = false;
-    const timer = window.setTimeout(() => {
-      if (cancelled) return;
-      setFriendSyncStatus('syncing');
-      void pushMyFriendSnapshot(state.friendSync.writeSecret, snapshot).then((res) => {
-        if (cancelled) return;
-        if (res.ok) {
-          lastFriendPushRef.current = dedupeKey;
-          setFriendSyncStatus('synced');
-          setFriendSyncError(null);
-        } else {
-          setFriendSyncStatus('error');
-          setFriendSyncError(res.error ?? 'Friend sync failed');
-        }
-      });
-    }, 900);
-
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
   }, [
     hydratedFromElectron,
     state.friendSync.enabled,

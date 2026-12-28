@@ -263,9 +263,116 @@ export async function fetchFriendProfiles(
   }
 }
 
+export type FriendRealtimeStatus = 'SUBSCRIBED' | 'TIMED_OUT' | 'CLOSED' | 'CHANNEL_ERROR';
+
+export const FRIEND_POLL_BACKOFF_MS = [30_000, 60_000, 120_000, 300_000] as const;
+export const FRIEND_PUBLISH_DEBOUNCE_MS = 900;
+
+function isSingleProfileSnapshot(
+  value: Record<string, FriendProfileSnapshot> | FriendProfileSnapshot
+): value is FriendProfileSnapshot {
+  return (
+    typeof (value as FriendProfileSnapshot).shareCode === 'string' &&
+    typeof (value as FriendProfileSnapshot).updatedAt === 'string'
+  );
+}
+
+export function mergeFriendProfilesIfChanged(
+  prev: Record<string, FriendProfileSnapshot>,
+  next: Record<string, FriendProfileSnapshot>
+): Record<string, FriendProfileSnapshot>;
+export function mergeFriendProfilesIfChanged(
+  prev: Record<string, FriendProfileSnapshot>,
+  next: FriendProfileSnapshot
+): Record<string, FriendProfileSnapshot>;
+export function mergeFriendProfilesIfChanged(
+  prev: Record<string, FriendProfileSnapshot>,
+  next: Record<string, FriendProfileSnapshot> | FriendProfileSnapshot
+): Record<string, FriendProfileSnapshot> {
+  if (isSingleProfileSnapshot(next)) {
+    const existing = prev[next.shareCode];
+    if (existing && existing.updatedAt === next.updatedAt) {
+      return prev;
+    }
+    return {
+      ...prev,
+      [next.shareCode]: next,
+    };
+  }
+
+  const prevKeys = Object.keys(prev);
+  const nextKeys = Object.keys(next);
+  if (prevKeys.length !== nextKeys.length) {
+    return next;
+  }
+  for (const key of nextKeys) {
+    if (!Object.prototype.hasOwnProperty.call(prev, key)) {
+      return next;
+    }
+    if (prev[key].updatedAt !== next[key].updatedAt) {
+      return next;
+    }
+  }
+  return prev;
+}
+
+export function serializeFriendSnapshotDedupeKey(
+  snapshot: ReturnType<typeof buildMyFriendSnapshot>
+): string {
+  return JSON.stringify({
+    share_code: snapshot.share_code,
+    display_name: snapshot.display_name,
+    cycle_id: snapshot.cycle_id,
+    current_rebirth: snapshot.current_rebirth,
+    lookahead_scope: snapshot.lookahead_scope,
+    target_rebirth: snapshot.target_rebirth,
+    next_rebirth: snapshot.next_rebirth,
+    upcoming_needs: snapshot.upcoming_needs,
+    inventory_count: snapshot.inventory_count,
+  });
+}
+
+export function scheduleFriendSnapshotPublish(params: {
+  buildSnapshot: () => ReturnType<typeof buildMyFriendSnapshot>;
+  getLastDedupeKey: () => string;
+  setLastDedupeKey: (key: string) => void;
+  writeSecret: string;
+  onStatusChange: (status: 'syncing' | 'synced' | 'error') => void;
+  onError: (error: string | null) => void;
+  push?: typeof pushMyFriendSnapshot;
+  delayMs?: number;
+}): () => void {
+  let cancelled = false;
+  const pushFn = params.push ?? pushMyFriendSnapshot;
+  const timer = setTimeout(() => {
+    if (cancelled) return;
+    const snapshot = params.buildSnapshot();
+    const dedupeKey = serializeFriendSnapshotDedupeKey(snapshot);
+    if (dedupeKey === params.getLastDedupeKey()) return;
+    params.onStatusChange('syncing');
+    void pushFn(params.writeSecret, snapshot).then((res) => {
+      if (cancelled) return;
+      if (res.ok) {
+        params.setLastDedupeKey(dedupeKey);
+        params.onStatusChange('synced');
+        params.onError(null);
+      } else {
+        params.onStatusChange('error');
+        params.onError(res.error ?? 'Friend sync failed');
+      }
+    });
+  }, params.delayMs ?? FRIEND_PUBLISH_DEBOUNCE_MS);
+
+  return () => {
+    cancelled = true;
+    clearTimeout(timer);
+  };
+}
+
 export function subscribeFriendProfiles(
   shareCodes: string[],
-  onProfileUpdate: (profile: FriendProfileSnapshot) => void
+  onProfileUpdate: (profile: FriendProfileSnapshot) => void,
+  onStatusChange?: (status: FriendRealtimeStatus) => void
 ): () => void {
   const cleanCodes = Array.from(
     new Set(shareCodes.map(normalizeShareCode).filter(isValidShareCode))
@@ -296,10 +403,116 @@ export function subscribeFriendProfiles(
         }
       }
     )
-    .subscribe();
+    .subscribe((status) => {
+      onStatusChange?.(status as FriendRealtimeStatus);
+    });
 
   return () => {
     void client.removeChannel(channel);
+  };
+}
+
+export function startFriendSyncController(params: {
+  shareCodes: string[];
+  refresh: () => void | Promise<void>;
+  onProfileUpdate: (profile: FriendProfileSnapshot) => void;
+  subscribe?: typeof subscribeFriendProfiles;
+  getVisibilityState?: () => DocumentVisibilityState;
+  onVisibilityChange?: (listener: () => void) => () => void;
+}): () => void {
+  const subscribeFn = params.subscribe ?? subscribeFriendProfiles;
+  const getVisibilityState =
+    params.getVisibilityState ??
+    (() => (typeof document !== 'undefined' ? document.visibilityState : 'visible'));
+  const onVisibilityChange =
+    params.onVisibilityChange ??
+    ((listener: () => void) => {
+      if (typeof document === 'undefined') {
+        return () => {};
+      }
+      document.addEventListener('visibilitychange', listener);
+      return () => {
+        document.removeEventListener('visibilitychange', listener);
+      };
+    });
+
+  let disposed = false;
+  let realtimeConnected = false;
+  let hadDisconnectOrError = false;
+  let wasHidden = getVisibilityState() === 'hidden';
+  let backoffIndex = 0;
+  let pollTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const clearPollTimer = () => {
+    if (pollTimer !== null) {
+      clearTimeout(pollTimer);
+      pollTimer = null;
+    }
+  };
+
+  const scheduleFallbackPoll = () => {
+    if (disposed || realtimeConnected || pollTimer !== null) return;
+    if (getVisibilityState() === 'hidden') return;
+    const delayMs =
+      FRIEND_POLL_BACKOFF_MS[Math.min(backoffIndex, FRIEND_POLL_BACKOFF_MS.length - 1)];
+    pollTimer = setTimeout(() => {
+      pollTimer = null;
+      if (disposed || realtimeConnected) return;
+      if (getVisibilityState() === 'hidden') return;
+      backoffIndex = Math.min(backoffIndex + 1, FRIEND_POLL_BACKOFF_MS.length - 1);
+      void params.refresh();
+      scheduleFallbackPoll();
+    }, delayMs);
+  };
+
+  // Run one initial fetch on mount/code change
+  void params.refresh();
+
+  const unsubscribe = subscribeFn(params.shareCodes, params.onProfileUpdate, (status) => {
+    if (disposed) return;
+    if (status === 'SUBSCRIBED') {
+      realtimeConnected = true;
+      clearPollTimer();
+      backoffIndex = 0;
+      if (hadDisconnectOrError) {
+        hadDisconnectOrError = false;
+        if (getVisibilityState() === 'hidden') {
+          wasHidden = true;
+        } else {
+          void params.refresh();
+        }
+      }
+      return;
+    }
+    if (status === 'TIMED_OUT' || status === 'CLOSED' || status === 'CHANNEL_ERROR') {
+      realtimeConnected = false;
+      hadDisconnectOrError = true;
+      scheduleFallbackPoll();
+    }
+  });
+
+  const removeVisibilityListener = onVisibilityChange(() => {
+    if (disposed) return;
+    const visibility = getVisibilityState();
+    if (visibility === 'hidden') {
+      wasHidden = true;
+      clearPollTimer();
+      return;
+    }
+    if (visibility === 'visible' && wasHidden) {
+      wasHidden = false;
+      void params.refresh();
+      if (!realtimeConnected && hadDisconnectOrError) {
+        scheduleFallbackPoll();
+      }
+    }
+  });
+
+  return () => {
+    disposed = true;
+    clearPollTimer();
+    unsubscribe();
+    removeVisibilityListener();
   };
 }
 
