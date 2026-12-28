@@ -3,6 +3,7 @@ import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { getModalSafeRect, resolveRawInputToAction } from './frameDetector';
 import {
+  HUD_METRIC_SUFFIX_RE,
   hudUpdateToRois,
   mergeHudUpdates,
   parseHudCropFromTextBoxes,
@@ -73,11 +74,11 @@ interface NativeVisionInspectPayload {
   hudPreviewUrl?: string;
 }
 
-function scoreHudCompleteness(h: ParsedHudUpdate): number {
+export function scoreHudCompleteness(h: ParsedHudUpdate): number {
   let score = 0;
   if (h.creditsText) {
     score += 2;
-    if (/[KMBTQA]$/i.test(h.creditsText)) score += 2;
+    if (HUD_METRIC_SUFFIX_RE.test(h.creditsText)) score += 2;
   }
   if (h.upgradeChipsText) score += 1;
   if (h.novaCrystalsText) score += 1;

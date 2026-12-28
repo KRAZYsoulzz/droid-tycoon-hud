@@ -668,11 +668,11 @@ pub fn resize_rgba_bilinear(src: &[u8], sw: usize, sh: usize, dw: usize, dh: usi
 /// Turns low-contrast tan sand / orange walls to black while preserving crisp white and green HUD digits.
 pub fn isolate_hud_text_rgba(rgba: &[u8]) -> Vec<u8> {
     let mut out = vec![0u8; rgba.len()];
-    let clamp01 = |x: f32| x.clamp(0.0, 1.0);
+    let clamp01 = |x: f64| x.clamp(0.0, 1.0);
     for (s, d) in rgba.chunks_exact(4).zip(out.chunks_exact_mut(4)) {
-        let r = s[0] as f32;
-        let g = s[1] as f32;
-        let b = s[2] as f32;
+        let r = s[0] as f64;
+        let g = s[1] as f64;
+        let b = s[2] as f64;
         let max_c = r.max(g).max(b);
         let min_c = r.min(g).min(b);
 
@@ -680,9 +680,10 @@ pub fn isolate_hud_text_rgba(rgba: &[u8]) -> Vec<u8> {
         let w_sat = clamp01((65.0 - (max_c - min_c)) / 38.0);
         let white_score = w_lum * w_sat;
 
-        let g_dom = clamp01(((g - r.max(b)) - 22.0) / 48.0);
-        let g_lum = clamp01((g - 132.0) / 56.0);
-        let green_score = g_dom * g_lum;
+        let g_lum = clamp01((g - 145.0) / 55.0);
+        let g_dom_r = clamp01((g - r - 18.0) / 32.0);
+        let g_dom_b = clamp01((g - b - 14.0) / 28.0);
+        let green_score = g_lum * g_dom_r * g_dom_b;
 
         let v = (white_score.max(green_score) * 255.0).round().clamp(0.0, 255.0) as u8;
         d[0] = v;
@@ -1803,5 +1804,20 @@ mod tests {
             vis_enums, 1,
             "visibility enumeration must run at most once inside a TTL window"
         );
+    }
+
+    #[test]
+    fn isolate_hud_text_rgba_matches_typescript_glare_formula() {
+        let sample: [u8; 24] = [
+            220, 180, 110, 255, // tan sand -> 0
+            240, 110, 30, 255,  // orange wall -> 0
+            250, 250, 250, 255, // white HUD text -> 255
+            60, 235, 80, 255,   // neon green RB text -> 255
+            120, 175, 130, 255, // mid-tone green -> 139
+            130, 165, 145, 255, // muted olive green -> 11
+        ];
+        let iso = isolate_hud_text_rgba(&sample);
+        let vals: Vec<u8> = (0..6).map(|p| iso[p * 4]).collect();
+        assert_eq!(vals, vec![0, 0, 255, 255, 139, 11]);
     }
 }

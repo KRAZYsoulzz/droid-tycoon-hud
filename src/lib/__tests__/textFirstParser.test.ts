@@ -5,16 +5,19 @@ import Ocr from '@gutenye/ocr-node';
 import { describe, expect, it } from 'vitest';
 import { parseScannerFrame } from '../ocrParser';
 import {
+  HUD_METRIC_SUFFIX_RE,
   getHudRebirthRequiredFrames,
   hudUpdateToRois,
   isolateHudTextRgba,
   isolatePurpleTierRgba,
   mergeHudUpdates,
   parseHudCropFromTextBoxes,
+  parseHudRebirthToken,
   parseTextFirstFrame,
   stripRightButtonTokens,
   type OcrTextBox,
 } from '../textFirstParser';
+import { scoreHudCompleteness } from '../nativeBridge';
 import {
   CENTER_GRID_LEN,
   HUD_GRID_LEN,
@@ -901,5 +904,134 @@ describe('Text-First PaddleOCR ONNX Parser & PS5 Controller Triggers', () => {
       expect(kyberBuilt.parsed.modal.variant).toBe('KYBER');
       expect(kyberBuilt.parsed.modal.kyberFilter).toBe('GREEN');
     }
+  });
+
+  it('anchors RB 0 bottom rows with Kyber + Syndicate Tokens and blocks raw Kyber counts > 50 from becoming Rebirth levels', () => {
+    // Direct parseHudRebirthToken rejects raw Kyber counts > 50 (such as 68, 85, 315)
+    expect(parseHudRebirthToken('1')).toBe(1);
+    expect(parseHudRebirthToken('50')).toBe(50);
+    expect(parseHudRebirthToken('09')).toBe(9);
+    expect(parseHudRebirthToken('0')).toBeNull();
+    expect(parseHudRebirthToken('51')).toBeNull();
+    expect(parseHudRebirthToken('68')).toBeNull();
+    expect(parseHudRebirthToken('85')).toBeNull();
+    expect(parseHudRebirthToken('315')).toBeNull();
+
+    // Separated-box RB 0 (or missed RB OCR): Kyber (in middle column) + Syndicate Tokens (right column)
+    const rb0SeparatedSmallKyber = parseHudCropFromTextBoxes(
+      [
+        box(28, 100, 170, 144, '15.26T'),
+        box(190, 102, 270, 120, '74.02K'),
+        box(290, 102, 355, 120, '895'),
+        box(260, 126, 305, 144, '18'),
+        box(335, 126, 415, 144, '2.56K'),
+      ],
+      512,
+      220
+    );
+    expect(rb0SeparatedSmallKyber.rebirthLevel).toBeUndefined();
+    expect(rb0SeparatedSmallKyber.kyberCrystalsText).toBe('18');
+
+    // Separated-box RB 0 with Kyber > 50 shifted left + Syndicate Tokens never parses Kyber as RB
+    for (const ky of ['68', '85', '315']) {
+      const rb0Shifted = parseHudCropFromTextBoxes(
+        [
+          box(28, 100, 170, 144, '15.26T'),
+          box(190, 102, 270, 120, '74.02K'),
+          box(290, 102, 355, 120, '895'),
+          box(190, 126, 235, 144, ky),
+          box(290, 126, 365, 144, '2.56K'),
+        ],
+        512,
+        220
+      );
+      expect(rb0Shifted.rebirthLevel, `ky=${ky} must not become RB`).toBeUndefined();
+      expect(rb0Shifted.kyberCrystalsText, `ky=${ky} must stay Kyber`).toBe(ky);
+    }
+
+    // Merged top row with RB 0 bottom row starting in Kyber column (Kyber + Syndicate Tokens)
+    const rb0MergedTop = parseHudCropFromTextBoxes(
+      [
+        box(30, 80, 420, 115, '10.85T 15.07K 2.02K'),
+        box(300, 125, 345, 155, '24'),
+        box(370, 125, 445, 155, '2.56K'),
+      ],
+      840,
+      280
+    );
+    expect(rb0MergedTop.rebirthLevel).toBeUndefined();
+    expect(rb0MergedTop.kyberCrystalsText).toBe('24');
+
+    // Merged top row with merged bottom-row Kyber + Syndicate box starting in Kyber column
+    const rb0MergedBot = parseHudCropFromTextBoxes(
+      [
+        box(30, 80, 420, 115, '10.85T 15.07K 2.02K'),
+        box(300, 125, 445, 155, '48 2.56K'),
+      ],
+      840,
+      280
+    );
+    expect(rb0MergedBot.rebirthLevel).toBeUndefined();
+    expect(rb0MergedBot.kyberCrystalsText).toBe('48');
+  });
+
+  it('matches Qi Credits and Qi/s income with shared multi-character suffix regex and rejects stray Q/A endings', () => {
+    expect(HUD_METRIC_SUFFIX_RE.test('12.50Qi')).toBe(true);
+    expect(HUD_METRIC_SUFFIX_RE.test('4.20Qa')).toBe(true);
+    expect(HUD_METRIC_SUFFIX_RE.test('99.1T')).toBe(true);
+    expect(HUD_METRIC_SUFFIX_RE.test('12.5Q')).toBe(false);
+    expect(HUD_METRIC_SUFFIX_RE.test('12.5A')).toBe(false);
+
+    // scoreHudCompleteness awards the +2 suffix bonus to Qi/Qa/T/B/M/K, not stray Q/A
+    expect(scoreHudCompleteness({ creditsText: '12.50Qi', companions: [] })).toBe(4);
+    expect(scoreHudCompleteness({ creditsText: '12.50Qa', companions: [] })).toBe(4);
+    expect(scoreHudCompleteness({ creditsText: '12.50Q', companions: [] })).toBe(2);
+    expect(scoreHudCompleteness({ creditsText: '12.50A', companions: [] })).toBe(2);
+
+    // Merged top row starting with Qi Credits
+    const qiMerged = parseHudCropFromTextBoxes(
+      [
+        box(30, 80, 420, 115, '4.82Qi 15.07K 2.02K'),
+        box(180, 125, 360, 155, '40 46'),
+      ],
+      840,
+      280
+    );
+    expect(qiMerged.creditsText).toBe('4.82Qi');
+    expect(qiMerged.upgradeChipsText).toBe('15.07K');
+    expect(qiMerged.novaCrystalsText).toBe('2.02K');
+    expect(qiMerged.rebirthLevel).toBe(40);
+    expect(qiMerged.kyberCrystalsText).toBe('46');
+
+    // Droid card with Qi/s income line
+    const qiCard = parseTextFirstFrame(
+      [
+        box(360, 42, 540, 68, 'X WORK 18/25'),
+        box(80, 72, 260, 108, 'GONK'),
+        box(80, 112, 230, 134, 'SCOURGE MYTHIC'),
+        box(80, 150, 230, 174, '1.25Qi/s'),
+        box(360, 158, 535, 184, 'LOUNGE 3/9'),
+        box(360, 238, 445, 264, 'SELL'),
+        box(360, 278, 535, 304, 'O CLOSE'),
+      ],
+      640,
+      360
+    );
+    expect(qiCard.screenKind).toBe('droid_card');
+    expect(qiCard.scan.rois?.droid_card_income).toContain('1.25Qi/s');
+  });
+
+  it('matches Rust isolate_hud_text_rgba byte-for-byte on green-channel and white-channel parity vectors', () => {
+    const sample = new Uint8Array([
+      220, 180, 110, 255, // tan sand -> 0
+      240, 110, 30, 255,  // orange wall -> 0
+      250, 250, 250, 255, // white HUD text -> 255
+      60, 235, 80, 255,   // neon green RB text -> 255
+      120, 175, 130, 255, // mid-tone green -> 139
+      130, 165, 145, 255, // muted olive green -> 11
+    ]);
+    const iso = isolateHudTextRgba(sample);
+    const vals = [0, 1, 2, 3, 4, 5].map((p) => iso[p * 4]);
+    expect(vals).toEqual([0, 0, 255, 255, 139, 11]);
   });
 });
