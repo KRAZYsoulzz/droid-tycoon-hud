@@ -19,6 +19,34 @@ interface ChangelogEntry {
 
 const CHANGELOG_ITEMS: ChangelogEntry[] = [
   {
+    title: 'Faster Split-Lock Batched OCR & Cached Win32 Checks',
+    detail:
+      'Split detector and recognizer locks with batched text recognition, cached Win32 monitor/visibility/foreground lookups, and recovered poisoned mutexes for smoother low-CPU scanning.',
+    icon: ScanSearch,
+    accent: 'text-sky-300 bg-sky-500/15 border-sky-400/35',
+  },
+  {
+    title: '1 Hz Telemetry Store & Lazy-Loaded Bundle Split',
+    detail:
+      'Isolated live stream metrics into an external telemetry store so HUD views stop re-rendering every frame, and split modals, windows, and views into lazy Vite chunks for snappier startup.',
+    icon: Sparkles,
+    accent: 'text-amber-300 bg-amber-500/15 border-amber-400/35',
+  },
+  {
+    title: 'Multi-Copy Kyber Tracking, Safer Sales & Atomic Close Flush',
+    detail:
+      'Tracked multiple Kyber color copies per droid accurately, required explicit sale confirmation signals before removing cards, enforced strict upgrade promotions with raw chips tracking, and serialized atomic saves with a guaranteed flush on close.',
+    icon: Gem,
+    accent: 'text-purple-300 bg-purple-500/15 border-purple-400/35',
+  },
+  {
+    title: 'WGC Cleanup, Self-Overlay Filtering & Page 6 Droidex Fix',
+    detail:
+      'Removed the dead WGC capture stack and unused frontend plumbing, filtered self-overlay OCR boxes before row merging, improved vertical letterboxing, and fixed Page 6 Droidex tab detection.',
+    icon: ShieldCheck,
+    accent: 'text-emerald-300 bg-emerald-500/15 border-emerald-400/35',
+  },
+  {
     title: 'Inactive Kyber Color Fix',
     detail:
       'Cards showing INACTIVE / VISIT HUYANG TO ACTIVATE! no longer inherit a Kyber color (like Purple Kyber) from another copy in your base or from stray header text.',
