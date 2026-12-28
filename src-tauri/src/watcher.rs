@@ -4,7 +4,7 @@ use crate::capture::{
     isolate_purple_tier_rgba, resize_rgba_bilinear, resolve_monitor, sample_grid_bgra_subrect,
     with_captured_bgra, SafeRect,
 };
-use crate::ocr::{detect_rgba, OcrDetectResult, OcrTextBox};
+use crate::ocr::{detect_rgba, detect_rgba_excluding, OcrDetectResult, OcrTextBox};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
@@ -12,55 +12,113 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
 
-/// Last captured center-safe rect in physical screen coords `(x, y, w, h)` so OCR can drop
-/// boxes inside our own visible toast/HUD windows even when `hideFromCapture` is off.
-static LAST_SAFE_X: AtomicI32 = AtomicI32::new(0);
-static LAST_SAFE_Y: AtomicI32 = AtomicI32::new(0);
-static LAST_SAFE_W: AtomicI32 = AtomicI32::new(0);
-static LAST_SAFE_H: AtomicI32 = AtomicI32::new(0);
+const SELF_OVERLAY_PAD_PX: f32 = 6.0;
 
-fn filter_self_overlay_boxes(app: &AppHandle, res: &mut OcrDetectResult) {
-    let sw = LAST_SAFE_W.load(Ordering::Relaxed);
-    let sh = LAST_SAFE_H.load(Ordering::Relaxed);
-    if sw <= 0 || sh <= 0 {
-        return;
+#[derive(Debug, Clone, Copy)]
+struct OverlayWindowBounds {
+    is_main: bool,
+    visible: bool,
+    x: i32,
+    y: i32,
+    w: u32,
+    h: u32,
+}
+
+/// Projects visible compact `toast` and `main` overlay windows into normalized `[0, 1]` skip
+/// rectangles relative to any captured physical-screen `crop_rect`.
+fn project_overlay_skip_rects(
+    windows: &[OverlayWindowBounds],
+    crop_rect: SafeRect,
+) -> Vec<(f32, f32, f32, f32)> {
+    if crop_rect.w <= 0 || crop_rect.h <= 0 {
+        return Vec::new();
     }
-    let sx = LAST_SAFE_X.load(Ordering::Relaxed) as f32;
-    let sy = LAST_SAFE_Y.load(Ordering::Relaxed) as f32;
-    let mut skip_rects: Vec<(f32, f32, f32, f32)> = Vec::with_capacity(2);
+    let sx = crop_rect.x as f32;
+    let sy = crop_rect.y as f32;
+    let sw = crop_rect.w as f32;
+    let sh = crop_rect.h as f32;
+    let mut skip_rects = Vec::with_capacity(windows.len());
+    for win in windows {
+        if !win.visible || win.w == 0 || win.h == 0 {
+            continue;
+        }
+        // Only exclude compact HUD / Mini / Bar / Toast overlays, never large Command Deck
+        if win.is_main && win.w >= 680 && win.h >= 480 {
+            continue;
+        }
+        let x0 = ((win.x as f32) - SELF_OVERLAY_PAD_PX - sx) / sw;
+        let y0 = ((win.y as f32) - SELF_OVERLAY_PAD_PX - sy) / sh;
+        let x1 = ((win.x as f32) + (win.w as f32) + SELF_OVERLAY_PAD_PX - sx) / sw;
+        let y1 = ((win.y as f32) + (win.h as f32) + SELF_OVERLAY_PAD_PX - sy) / sh;
+        if x1 > 0.0 && y1 > 0.0 && x0 < 1.0 && y0 < 1.0 {
+            skip_rects.push((x0.max(0.0), y0.max(0.0), x1.min(1.0), y1.min(1.0)));
+        }
+    }
+    skip_rects
+}
+
+/// Projects normalized `[0, 1]` skip rectangles from a parent crop into a sub-crop defined by
+/// `(sub_x0, sub_y0, sub_w, sub_h)` within `(full_w, full_h)`.
+fn project_skip_rects_to_subcrop(
+    skip_rects: &[(f32, f32, f32, f32)],
+    sub_x0: usize,
+    sub_y0: usize,
+    sub_w: usize,
+    sub_h: usize,
+    full_w: usize,
+    full_h: usize,
+) -> Vec<(f32, f32, f32, f32)> {
+    if skip_rects.is_empty() || sub_w == 0 || sub_h == 0 || full_w == 0 || full_h == 0 {
+        return Vec::new();
+    }
+    let fw = full_w as f32;
+    let fh = full_h as f32;
+    let sx0 = (sub_x0 as f32) / fw;
+    let sy0 = (sub_y0 as f32) / fh;
+    let sw = (sub_w as f32) / fw;
+    let sh = (sub_h as f32) / fh;
+    let mut out = Vec::with_capacity(skip_rects.len());
+    for &(rx0, ry0, rx1, ry1) in skip_rects {
+        let tx0 = (rx0 - sx0) / sw;
+        let ty0 = (ry0 - sy0) / sh;
+        let tx1 = (rx1 - sx0) / sw;
+        let ty1 = (ry1 - sy0) / sh;
+        if tx1 > 0.0 && ty1 > 0.0 && tx0 < 1.0 && ty0 < 1.0 {
+            out.push((tx0.max(0.0), ty0.max(0.0), tx1.min(1.0), ty1.min(1.0)));
+        }
+    }
+    out
+}
+
+/// Collects normalized `[0, 1]` exclusion rectangles for visible compact app overlays (`toast`
+/// and compact `main`) overlapping `crop_rect` in physical screen coordinates.
+fn collect_self_overlay_skip_rects(
+    app: &AppHandle,
+    crop_rect: SafeRect,
+) -> Vec<(f32, f32, f32, f32)> {
+    if crop_rect.w <= 0 || crop_rect.h <= 0 {
+        return Vec::new();
+    }
+    let mut windows = Vec::with_capacity(2);
     for label in ["toast", "main"] {
         if let Some(win) = app.get_webview_window(label) {
-            if !win.is_visible().unwrap_or(false) {
+            let visible = win.is_visible().unwrap_or(false);
+            if !visible {
                 continue;
             }
             if let (Ok(pos), Ok(sz)) = (win.outer_position(), win.outer_size()) {
-                // Only exclude compact HUD / Mini / Bar / Toast overlays, never large Command Deck
-                if label == "main" && sz.width >= 680 && sz.height >= 480 {
-                    continue;
-                }
-                let pad = 6.0f32;
-                let x0 = ((pos.x as f32) - pad - sx) / (sw as f32);
-                let y0 = ((pos.y as f32) - pad - sy) / (sh as f32);
-                let x1 = ((pos.x as f32) + (sz.width as f32) + pad - sx) / (sw as f32);
-                let y1 = ((pos.y as f32) + (sz.height as f32) + pad - sy) / (sh as f32);
-                if x1 > 0.0 && y1 > 0.0 && x0 < 1.0 && y0 < 1.0 {
-                    skip_rects.push((x0, y0, x1, y1));
-                }
+                windows.push(OverlayWindowBounds {
+                    is_main: label == "main",
+                    visible,
+                    x: pos.x,
+                    y: pos.y,
+                    w: sz.width,
+                    h: sz.height,
+                });
             }
         }
     }
-    if skip_rects.is_empty() {
-        return;
-    }
-    let rw = res.resized_image_width.max(1) as f32;
-    let rh = res.resized_image_height.max(1) as f32;
-    res.texts.retain(|tb| {
-        let cx = (tb.bbox[0][0] + tb.bbox[2][0]) * 0.5 / rw;
-        let cy = (tb.bbox[0][1] + tb.bbox[2][1]) * 0.5 / rh;
-        !skip_rects
-            .iter()
-            .any(|&(x0, y0, x1, y1)| cx >= x0 && cx <= x1 && cy >= y0 && cy <= y1)
-    });
+    project_overlay_skip_rects(&windows, crop_rect)
 }
 
 const CENTER_GRID_W: usize = 16;
@@ -160,6 +218,7 @@ enum OcrJob {
         crop: Vec<u8>,
         dw: usize,
         dh: usize,
+        crop_rect: SafeRect,
         header: Option<HeaderSlice>,
         c_hash: String,
         monitor_label: String,
@@ -170,6 +229,7 @@ enum OcrJob {
         hud_sub: Vec<u8>,
         sw: usize,
         sh: usize,
+        hud_rect: SafeRect,
         is_ultrawide: bool,
         h_hash: String,
         monitor_label: String,
@@ -965,19 +1025,19 @@ fn maybe_annotate_kyber_card_color(res: &mut OcrDetectResult, hdr: &HeaderSlice)
     }
 }
 
-fn extract_center_boxes(
-    crop: &[u8],
-    dw: usize,
-    dh: usize,
-    header: Option<&HeaderSlice>,
-) -> Option<CenterOcrOutput> {
-    let mut res = detect_rgba(crop, dw, dh);
-    if !res.ok {
-        return None;
-    }
+#[derive(Debug, Default, PartialEq, Eq)]
+struct CenterScreenClassification {
+    looks_like_scourgedex: bool,
+    looks_like_droidex: bool,
+    looks_like_reputation: bool,
+    looks_like_hand_in: bool,
+    looks_like_select_droid: bool,
+    looks_like_card: bool,
+    looks_like_modal: bool,
+}
 
-    let upper_joined: String = res
-        .texts
+fn classify_center_texts(texts: &[OcrTextBox]) -> (String, CenterScreenClassification) {
+    let upper_joined: String = texts
         .iter()
         .map(|t| t.text.to_uppercase())
         .collect::<Vec<_>>()
@@ -1028,6 +1088,39 @@ fn extract_center_boxes(
         || upper_joined.contains("SELL DROID")
         || upper_joined.contains("SELLDROID")
         || upper_joined.contains("DROID SOLD");
+
+    (
+        upper_joined,
+        CenterScreenClassification {
+            looks_like_scourgedex,
+            looks_like_droidex,
+            looks_like_reputation,
+            looks_like_hand_in,
+            looks_like_select_droid,
+            looks_like_card,
+            looks_like_modal,
+        },
+    )
+}
+
+fn extract_center_boxes(
+    crop: &[u8],
+    dw: usize,
+    dh: usize,
+    header: Option<&HeaderSlice>,
+    skip_rects: &[(f32, f32, f32, f32)],
+) -> Option<CenterOcrOutput> {
+    let mut res = detect_rgba_excluding(crop, dw, dh, skip_rects);
+    if !res.ok {
+        return None;
+    }
+
+    let (upper_joined, cls) = classify_center_texts(&res.texts);
+    let looks_like_scourgedex = cls.looks_like_scourgedex;
+    let looks_like_droidex = cls.looks_like_droidex;
+    let looks_like_select_droid = cls.looks_like_select_droid;
+    let looks_like_card = cls.looks_like_card;
+    let looks_like_modal = cls.looks_like_modal;
 
     let scourgedex_cells = if looks_like_scourgedex {
         header.map(scan_scourgedex_grid)
@@ -1138,10 +1231,20 @@ fn extract_center_boxes(
                 let tdh = (((th as f64) * (tdw as f64) / (tw as f64)).round() as usize).max(32);
                 let tier_scaled = resize_rgba_bilinear(&tier_sub, tw, th, tdw, tdh);
 
+                let tier_skip_rects = project_skip_rects_to_subcrop(
+                    skip_rects,
+                    cx0,
+                    cy0,
+                    tw,
+                    th,
+                    hdr.full_w,
+                    hdr.full_h,
+                );
+
                 // Pass A: High-res full-color header crop catches small-scale "R7" + "PURPLE KYBER" /
                 // "GREEN KYBER" / "BLUE KYBER" / "YELLOW KYBER" / "GALACTIC" / "STELLAR" at ~25px+ font height.
                 let mut raw_found_tier = false;
-                let tier_raw_res = detect_rgba(&tier_scaled, tdw, tdh);
+                let tier_raw_res = detect_rgba_excluding(&tier_scaled, tdw, tdh, &tier_skip_rects);
                 if tier_raw_res.ok {
                     let bx_scale = (tw as f32) / (tier_raw_res.resized_image_width.max(1) as f32);
                     let by_scale = (th as f32) / (tier_raw_res.resized_image_height.max(1) as f32);
@@ -1169,7 +1272,7 @@ fn extract_center_boxes(
                 // run the purple-channel contrast isolator.
                 if !raw_found_tier {
                     let tier_iso = isolate_purple_tier_rgba(&tier_scaled);
-                    let tier_res = detect_rgba(&tier_iso, tdw, tdh);
+                    let tier_res = detect_rgba_excluding(&tier_iso, tdw, tdh, &tier_skip_rects);
                     if tier_res.ok {
                         let bx_scale = (tw as f32) / (tier_res.resized_image_width.max(1) as f32);
                         let by_scale = (th as f32) / (tier_res.resized_image_height.max(1) as f32);
@@ -1356,16 +1459,17 @@ fn run_center_ocr(
     crop: &[u8],
     dw: usize,
     dh: usize,
+    crop_rect: SafeRect,
     header: Option<&HeaderSlice>,
     c_hash: String,
     monitor_label: String,
     is_manual: bool,
     is_deep: bool,
 ) {
-    let Some(mut out) = extract_center_boxes(crop, dw, dh, header) else {
+    let skip_rects = collect_self_overlay_skip_rects(app, crop_rect);
+    let Some(out) = extract_center_boxes(crop, dw, dh, header, &skip_rects) else {
         return;
     };
-    filter_self_overlay_boxes(app, &mut out.res);
     modal_open.store(out.looks_like_modal, Ordering::Relaxed);
     maybe_emit_rebirth_activated(app, &out.res.texts, "center");
 
@@ -1399,16 +1503,18 @@ fn run_hud_ocr(
     hud_sub: &[u8],
     sw: usize,
     sh: usize,
+    hud_rect: SafeRect,
     is_ultrawide: bool,
     h_hash: String,
     monitor_label: String,
     is_manual: bool,
 ) {
+    let skip_rects = collect_self_overlay_skip_rects(app, hud_rect);
     let max_w = if is_ultrawide { 1080 } else { 840 };
     let dw = max_w.min(sw);
     let dh = (((sh as f64) * (dw as f64) / (sw as f64)).round() as usize).max(32);
     let hud_scaled = resize_rgba_bilinear(hud_sub, sw, sh, dw, dh);
-    let res = detect_rgba(&hud_scaled, dw, dh);
+    let res = detect_rgba_excluding(&hud_scaled, dw, dh, &skip_rects);
     if !res.ok {
         return;
     }
@@ -1443,7 +1549,7 @@ fn run_hud_ocr(
         let dh2 = (((sh as f64) * (dw2 as f64) / (sw as f64)).round() as usize).max(32);
         let scaled2 = resize_rgba_bilinear(hud_sub, sw, sh, dw2, dh2);
         let iso = isolate_hud_text_rgba(&scaled2);
-        let res2 = detect_rgba(&iso, dw2, dh2);
+        let res2 = detect_rgba_excluding(&iso, dw2, dh2, &skip_rects);
         total_elapsed = total_elapsed.saturating_add(res2.elapsed_ms);
         if res2.ok && !res2.texts.is_empty() {
             glare_texts = Some(res2.texts);
@@ -1549,6 +1655,7 @@ impl WatcherController {
                             crop,
                             dw,
                             dh,
+                            crop_rect,
                             header,
                             c_hash,
                             monitor_label,
@@ -1561,6 +1668,7 @@ impl WatcherController {
                                 &crop,
                                 dw,
                                 dh,
+                                crop_rect,
                                 header.as_ref(),
                                 c_hash,
                                 monitor_label,
@@ -1572,6 +1680,7 @@ impl WatcherController {
                             hud_sub,
                             sw,
                             sh,
+                            hud_rect,
                             is_ultrawide,
                             h_hash,
                             monitor_label,
@@ -1583,6 +1692,7 @@ impl WatcherController {
                                 &hud_sub,
                                 sw,
                                 sh,
+                                hud_rect,
                                 is_ultrawide,
                                 h_hash,
                                 monitor_label,
@@ -1703,10 +1813,18 @@ impl WatcherController {
 
                     let (game, safe, hud_rect, is_game_ultrawide) =
                         compute_game_crop_regions(mon.width, mon.height, vis.fortnite_rect);
-                    LAST_SAFE_X.store(mon.x + safe.x, Ordering::Relaxed);
-                    LAST_SAFE_Y.store(mon.y + safe.y, Ordering::Relaxed);
-                    LAST_SAFE_W.store(safe.w, Ordering::Relaxed);
-                    LAST_SAFE_H.store(safe.h, Ordering::Relaxed);
+                    let safe_phys = SafeRect {
+                        x: mon.x + safe.x,
+                        y: mon.y + safe.y,
+                        w: safe.w,
+                        h: safe.h,
+                    };
+                    let hud_phys = SafeRect {
+                        x: mon.x + hud_rect.x,
+                        y: mon.y + hud_rect.y,
+                        w: hud_rect.w,
+                        h: hud_rect.h,
+                    };
                     if last_game_rect != Some(game) {
                         last_game_rect = Some(game);
                         has_prev = false;
@@ -1884,6 +2002,7 @@ impl WatcherController {
                                             crop,
                                             dw,
                                             dh,
+                                            crop_rect: safe_phys,
                                             header,
                                             c_hash,
                                             monitor_label: mon.label.clone(),
@@ -1914,6 +2033,7 @@ impl WatcherController {
                                                 hud_sub,
                                                 sw,
                                                 sh,
+                                                hud_rect: hud_phys,
                                                 is_ultrawide: is_game_ultrawide,
                                                 h_hash,
                                                 monitor_label: mon.label.clone(),
@@ -2094,7 +2214,7 @@ pub fn inspect_vision_snapshot(monitor_index: i32) -> Value {
     let ch = (((safe.h as f64) * (cw as f64) / (safe.w.max(1) as f64)).round() as usize).max(64);
     let center_crop = resize_rgba_bilinear(probe_src, safe.w as usize, safe.h as usize, cw, ch);
     let header = slice_header_band(probe_src, safe.w as usize, safe.h as usize);
-    let center_res = extract_center_boxes(&center_crop, cw, ch, header.as_ref());
+    let center_res = extract_center_boxes(&center_crop, cw, ch, header.as_ref(), &[]);
     let center_preview_url = encode_rgba_to_jpeg_data_url(&center_crop, cw, ch, 82);
 
     let sx = hud_rect.x as usize;
@@ -2462,5 +2582,147 @@ mod tests {
                 || compact.contains("SLOT");
             assert!(!has_lets_go && is_pre_rebirth_modal, "sample not blocked: {s}");
         }
+    }
+
+    fn make_ocr_box(text: &str, x0: f32, y0: f32, x1: f32, y1: f32) -> OcrTextBox {
+        OcrTextBox {
+            text: text.to_string(),
+            mean: 0.95,
+            bbox: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]],
+        }
+    }
+
+    #[test]
+    fn project_overlay_skip_rects_respects_command_deck_visibility_and_bounds() {
+        let center_crop = SafeRect {
+            x: 0,
+            y: 0,
+            w: 1920,
+            h: 1080,
+        };
+        let windows = [
+            // Large Command Deck main window (>= 680x480) must NOT be excluded.
+            OverlayWindowBounds {
+                is_main: true,
+                visible: true,
+                x: 200,
+                y: 120,
+                w: 960,
+                h: 640,
+            },
+            // Hidden toast must NOT be excluded.
+            OverlayWindowBounds {
+                is_main: false,
+                visible: false,
+                x: 1500,
+                y: 40,
+                w: 360,
+                h: 90,
+            },
+            // Visible compact toast overlapping top-right of center crop MUST be excluded.
+            OverlayWindowBounds {
+                is_main: false,
+                visible: true,
+                x: 1500,
+                y: 40,
+                w: 360,
+                h: 90,
+            },
+            // Compact overlay outside crop must NOT be included.
+            OverlayWindowBounds {
+                is_main: true,
+                visible: true,
+                x: 2100,
+                y: 40,
+                w: 320,
+                h: 120,
+            },
+        ];
+
+        let rects = project_overlay_skip_rects(&windows, center_crop);
+        assert_eq!(rects.len(), 1);
+        let (x0, y0, x1, y1) = rects[0];
+        assert!((x0 - (1494.0 / 1920.0)).abs() < 1e-4);
+        assert!((y0 - (34.0 / 1080.0)).abs() < 1e-4);
+        assert!((x1 - (1866.0 / 1920.0)).abs() < 1e-4);
+        assert!((y1 - (136.0 / 1080.0)).abs() < 1e-4);
+    }
+
+    #[test]
+    fn center_modal_classification_excludes_overlay_text_before_classification() {
+        let center_crop = SafeRect {
+            x: 0,
+            y: 0,
+            w: 1000,
+            h: 1000,
+        };
+        let overlay = [OverlayWindowBounds {
+            is_main: false,
+            visible: true,
+            x: 700,
+            y: 80,
+            w: 260,
+            h: 120,
+        }];
+        let skip_rects = project_overlay_skip_rects(&overlay, center_crop);
+
+        // Raw OCR contains normal world text on the left and a toast overlay mentioning
+        // "REBIRTH" and "CUSTOMIZE" on the same horizontal midline on the right.
+        let raw_boxes = vec![
+            make_ocr_box("DROID TYCOON", 100.0, 110.0, 320.0, 140.0),
+            make_ocr_box("REBIRTH CUSTOMIZE", 720.0, 110.0, 940.0, 140.0),
+        ];
+
+        // Unfiltered boxes would falsely classify the screen as an open modal.
+        let (_, unfiltered_cls) = classify_center_texts(&raw_boxes);
+        assert!(unfiltered_cls.looks_like_modal);
+        assert!(unfiltered_cls.looks_like_card);
+
+        // Filtering before row merge and classification strips the overlay box cleanly.
+        let filtered = crate::ocr::filter_and_group_boxes(raw_boxes, 1000, 1000, &skip_rects);
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].text, "DROID TYCOON");
+        let (_, filtered_cls) = classify_center_texts(&filtered);
+        assert!(!filtered_cls.looks_like_modal);
+        assert!(!filtered_cls.looks_like_card);
+    }
+
+    #[test]
+    fn hud_crop_overlay_exclusion_drops_docked_overlay_and_keeps_adjacent_game_hud() {
+        // Secondary monitor at x=1920, HUD crop at bottom-left of 1920x1080 display.
+        let hud_crop = SafeRect {
+            x: 1920,
+            y: 712,
+            w: 768,
+            h: 368,
+        };
+        // Compact HUD overlay docked in the right half of the HUD crop.
+        let overlay = [OverlayWindowBounds {
+            is_main: true,
+            visible: true,
+            x: 2304, // 384px into hud_crop -> 0.50 normalized
+            y: 896,  // 184px into hud_crop -> 0.50 normalized
+            w: 320,
+            h: 140,
+        }];
+        let skip_rects = project_overlay_skip_rects(&overlay, hud_crop);
+        assert_eq!(skip_rects.len(), 1);
+
+        // Live game HUD digits sit to the left of the padded overlay rect; stale overlay
+        // values sit inside the overlay rect on the same horizontal midline.
+        let raw_hud_boxes = vec![
+            make_ocr_box("42.5M", 60.0, 220.0, 200.0, 255.0),
+            make_ocr_box("RB 29", 410.0, 220.0, 560.0, 255.0),
+            make_ocr_box("18.1M", 410.0, 270.0, 560.0, 305.0),
+        ];
+
+        let filtered = crate::ocr::filter_and_group_boxes(
+            raw_hud_boxes,
+            hud_crop.w as usize,
+            hud_crop.h as usize,
+            &skip_rects,
+        );
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].text, "42.5M");
     }
 }
