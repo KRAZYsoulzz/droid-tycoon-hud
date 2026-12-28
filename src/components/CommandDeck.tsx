@@ -21,7 +21,6 @@ import type {
   VariantId,
 } from '../types/game';
 import type {
-  CalibrationSummary,
   MonitorOption,
   PaddleStatusResult,
   StreamMetricsEvent,
@@ -49,11 +48,8 @@ interface CommandDeckProps {
   activeTab: DeckTab;
   isScanning: boolean;
   monitors: MonitorOption[];
-  hasGeminiKey: boolean;
   lastScanInfo: LastScanInfo | null;
   streamMetrics: StreamMetricsEvent | null;
-  calibrationSummary: CalibrationSummary;
-  calibratingAnchor: string | null;
   undoNotice: UndoableNotice | null;
   onUndoNotice: () => void;
   onDismissUndo: () => void;
@@ -78,12 +74,7 @@ interface CommandDeckProps {
   onUpdateAdvisorOptions: (patch: Partial<AdvisorOptions>) => void;
   onScanNow: () => void;
   onTestScreenshot: () => void;
-  onCalibrateAnchor: (anchor: 'droid_card' | 'sell_modal' | 'droid_sold') => void;
-  onResetCalibration: () => void;
-  syncingHudLayout?: boolean;
   updateStatus?: UpdateStatusEvent | null;
-  onAutoSyncHudLayout?: () => void;
-  onResetHudLayout?: () => void;
   onCheckUpdates?: () => void;
   onInstallUpdate?: () => void;
   lastCardOcrDebug?: LastOcrDebugSnapshot | null;
@@ -104,7 +95,6 @@ interface CommandDeckProps {
       Pick<
         TrackerState,
         | 'overlayOpacity'
-        | 'scanIntervalMs'
         | 'streamFps'
         | 'inputTriggersEnabled'
         | 'autoApplyCardAdds'
@@ -113,7 +103,6 @@ interface CommandDeckProps {
         | 'autoSyncRebirthScreen'
         | 'visitingMode'
         | 'selectedMonitor'
-        | 'geminiDecisionEnabled'
         | 'hideFromCapture'
         | 'floatingCardToast'
         | 'sandcrawlerAlerts'
@@ -157,11 +146,8 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
   activeTab,
   isScanning,
   monitors,
-  hasGeminiKey,
   lastScanInfo,
   streamMetrics,
-  calibrationSummary,
-  calibratingAnchor,
   undoNotice,
   onUndoNotice,
   onDismissUndo,
@@ -186,12 +172,7 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
   onUpdateAdvisorOptions,
   onScanNow,
   onTestScreenshot,
-  onCalibrateAnchor,
-  onResetCalibration,
-  syncingHudLayout,
   updateStatus,
-  onAutoSyncHudLayout,
-  onResetHudLayout,
   onCheckUpdates,
   onInstallUpdate,
   lastCardOcrDebug,
@@ -524,19 +505,11 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
                 state={state}
                 appVersion={appVersion}
                 monitors={monitors}
-                hasGeminiKey={hasGeminiKey}
                 lastScanInfo={lastScanInfo}
                 streamMetrics={streamMetrics}
-                calibrationSummary={calibrationSummary}
-                calibratingAnchor={calibratingAnchor}
-                syncingHudLayout={syncingHudLayout}
                 updateStatus={updateStatus}
                 onScanNow={onScanNow}
                 onTestScreenshot={onTestScreenshot}
-                onCalibrateAnchor={onCalibrateAnchor}
-                onResetCalibration={onResetCalibration}
-                onAutoSyncHudLayout={onAutoSyncHudLayout}
-                onResetHudLayout={onResetHudLayout}
                 onCheckUpdates={onCheckUpdates}
                 onInstallUpdate={onInstallUpdate}
                 lastCardOcrDebug={lastCardOcrDebug}

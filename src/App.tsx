@@ -134,12 +134,9 @@ export function App() {
   const [isClickThrough, setIsClickThrough] = useState(false);
   const [isScanning, setIsScanning] = useState(false);
   const [monitors, setMonitors] = useState<Array<{ index: number; label: string }>>([]);
-  const [hasGeminiKey, setHasGeminiKey] = useState(false);
   const [lastScanInfo, setLastScanInfo] = useState<LastScanInfo | null>(null);
   const [streamMetrics, setStreamMetrics] = useState<StreamMetricsEvent | null>(null);
   const [calibrationSummary, setCalibrationSummary] = useState<CalibrationSummary>({});
-  const [calibratingAnchor, setCalibratingAnchor] = useState<string | null>(null);
-  const [syncingHudLayout, setSyncingHudLayout] = useState(false);
   const [updateStatus, setUpdateStatus] = useState<UpdateStatusEvent | null>(null);
   const [undoNotice, setUndoNotice] = useState<UndoableNotice | null>(null);
   const [lastCardOcrDebug, setLastCardOcrDebug] = useState<LastOcrDebugSnapshot | null>(null);
@@ -264,8 +261,6 @@ export function App() {
   const recentlyRemovedScourgeRef = useRef<Map<string, number>>(new Map());
   const pendingTurnInRef = useRef<{ droidId: string; variant: VariantId | null; ts: number } | null>(null);
   const scanInFlightRef = useRef(false);
-  const decisionInFlightRef = useRef(false);
-  const lastDecisionHashRef = useRef<string | null>(null);
   const lastNativeDeepHashRef = useRef<string | null>(null);
   const loggedFirstHudLockRef = useRef(false);
   const lastOcrDebugRef = useRef<LastOcrDebugSnapshot | null>(null);
@@ -910,57 +905,6 @@ export function App() {
     ]
   );
 
-  const triggerDecisionFallback = useCallback(
-    (res: OcrScanOutput, isManual: boolean) => {
-      const wantFallbackImage = Boolean(state.geminiDecisionEnabled && hasGeminiKey);
-      if (
-        !wantFallbackImage ||
-        decisionInFlightRef.current ||
-        !res.ok ||
-        res.screenKind !== 'droid_card' ||
-        !res.cardImageBase64 ||
-        !window.droidHud?.decideCard
-      ) {
-        return;
-      }
-      if (!isManual && res.frameHash && res.frameHash === lastDecisionHashRef.current) {
-        return;
-      }
-      lastDecisionHashRef.current = res.frameHash ?? null;
-      decisionInFlightRef.current = true;
-      const imgB64 = res.cardImageBase64;
-      void window.droidHud
-        .decideCard({
-          imageBase64: imgB64,
-          droidIds: Object.keys(GAME_DATA.droids),
-        })
-        .then((dec) => {
-          if (dec.ok && dec.isOwnedCard !== false && dec.droidId && dec.variant) {
-            commitDetectedCard(
-              dec.droidId,
-              dec.variant as VariantId,
-              true,
-              isManual,
-              `Gemini Decision (${Math.round((dec.variantConfidence ?? 0) * 100)}%)`,
-              undefined,
-              dec.kyberColor as KyberColor | undefined,
-              'work',
-              res.frameHash
-            );
-          } else if (!dec.ok && dec.error) {
-            pushDetection({
-              type: 'error',
-              summary: `Gemini Decision fallback failed: ${dec.error}`,
-            });
-          }
-        })
-        .finally(() => {
-          decisionInFlightRef.current = false;
-        });
-    },
-    [commitDetectedCard, hasGeminiKey, pushDetection, state.geminiDecisionEnabled]
-  );
-
   const processScanResult = useCallback(
     (
       res: OcrScanOutput,
@@ -970,7 +914,7 @@ export function App() {
         mode?: 'raw_gray8' | 'png' | 'native' | 'paddle_onnx';
         stage?: 'fast' | 'deep' | 'hud' | 'manual' | 'text_first';
       }
-    ): { needsDecisionFallback: boolean; cardResolved: boolean; cardDiagnostic: string | null } => {
+    ): { cardResolved: boolean; cardDiagnostic: string | null } => {
       if (!res.ok) {
         recordDiag('error', 'ocr', res.error || 'OCR scan failed', {
           screenKind: res.screenKind,
@@ -979,7 +923,7 @@ export function App() {
         if (isManual && res.error) {
           pushDetection({ type: 'error', summary: `Scan failed: ${res.error}` });
         }
-        return { needsDecisionFallback: false, cardResolved: false, cardDiagnostic: res.error || null };
+        return { cardResolved: false, cardDiagnostic: res.error || null };
       }
 
       setLastScanInfo({
@@ -1673,7 +1617,6 @@ export function App() {
             });
           }
           return {
-            needsDecisionFallback: true,
             cardResolved: false,
             cardDiagnostic: parsed.cardDiagnostic ?? 'variant_unclear',
           };
@@ -1693,7 +1636,6 @@ export function App() {
           Boolean(card.isInactiveKyber)
         );
         return {
-          needsDecisionFallback: false,
           cardResolved: Boolean(card.hasOwnerControls),
           cardDiagnostic: parsed.cardDiagnostic ?? null,
         };
@@ -1708,7 +1650,6 @@ export function App() {
             });
           }
           return {
-            needsDecisionFallback: Boolean(parsed.cardDiagnostic),
             cardResolved: false,
             cardDiagnostic: parsed.cardDiagnostic ?? null,
           };
@@ -1731,7 +1672,7 @@ export function App() {
         }
       }
 
-      return { needsDecisionFallback: false, cardResolved: false, cardDiagnostic: parsed.cardDiagnostic ?? null };
+      return { cardResolved: false, cardDiagnostic: parsed.cardDiagnostic ?? null };
     },
     [
       addDroidFromScan,
@@ -1997,7 +1938,7 @@ export function App() {
       }
 
       if (ev.event === 'ocr_result') {
-        const { needsDecisionFallback, cardResolved, cardDiagnostic } = processScanResult(ev, false, true, {
+        const { cardResolved, cardDiagnostic } = processScanResult(ev, false, true, {
           mode: ev.ocrMode,
           stage: ev.ocrStage,
         });
@@ -2020,9 +1961,6 @@ export function App() {
             }
           }
         }
-        if (needsDecisionFallback) {
-          triggerDecisionFallback(ev, false);
-        }
       }
     },
     [
@@ -2040,7 +1978,6 @@ export function App() {
       state.currentRebirth,
       state.inventory,
       state.visitingMode,
-      triggerDecisionFallback,
     ]
   );
 
@@ -2071,23 +2008,19 @@ export function App() {
           const handled = await wgcWatcherRef.current.scanNowTextFirst();
           if (handled) return;
         }
-        const wantFallbackImage = Boolean(state.geminiDecisionEnabled && hasGeminiKey);
         const res = await window.droidHud.scanScreen(
           state.selectedMonitor,
           isManual,
-          wantFallbackImage,
+          false,
           !isManual
         );
-        const { needsDecisionFallback } = processScanResult(res, isManual, false);
-        if (needsDecisionFallback) {
-          triggerDecisionFallback(res, isManual);
-        }
+        processScanResult(res, isManual, false);
       } finally {
         scanInFlightRef.current = false;
         setIsScanning(false);
       }
     },
-    [hasGeminiKey, processScanResult, pushDetection, state.geminiDecisionEnabled, state.selectedMonitor, triggerDecisionFallback]
+    [processScanResult, pushDetection, state.selectedMonitor]
   );
 
   const runLiveScanRef = useRef(runLiveScan);
@@ -2129,105 +2062,6 @@ export function App() {
       setIsScanning(false);
     }
   }, [paddleStatus?.ready, processScanResult, pushDetection]);
-
-  const handleCalibrateAnchor = useCallback(
-    async (anchor: 'droid_card' | 'sell_modal' | 'droid_sold') => {
-      if (!window.droidHud?.calibrateAnchor) {
-        pushDetection({
-          type: 'error',
-          summary: 'Live Anchor Calibration is not required in PaddleOCR Text-First mode.',
-        });
-        return;
-      }
-      setCalibratingAnchor(anchor);
-      try {
-        // Prefer calibrating directly from live GPU WGC stream when active!
-        if (wgcWatcherRef.current?.isRunning()) {
-          const wgcRes = await wgcWatcherRef.current.calibrateFromLiveFrames(anchor);
-          if (wgcRes.ok) {
-            const cal = await window.droidHud.getCalibration?.();
-            if (cal) setCalibrationSummary(cal);
-            pushDetection({
-              type: 'hud',
-              summary: `Calibrated ${anchor} via WGC-GPU (${wgcRes.resKey ?? 'display'}, ${wgcRes.activePixels ?? 0} masked static pixels)`,
-            });
-            return;
-          }
-        }
-
-        const res = await window.droidHud.calibrateAnchor({
-          anchor,
-          monitorIndex: state.selectedMonitor,
-        });
-        if (res.ok) {
-          if (res.calibration) setCalibrationSummary(res.calibration);
-          pushDetection({
-            type: 'hud',
-            summary: `Calibrated ${anchor} template (${res.resKey ?? 'display'}, ${res.activePixels ?? 0} masked static UI pixels)`,
-          });
-        } else {
-          pushDetection({
-            type: 'error',
-            summary: `Calibration failed: ${res.error ?? 'unknown error'}`,
-          });
-        }
-      } finally {
-        setCalibratingAnchor(null);
-      }
-    },
-    [pushDetection, state.selectedMonitor]
-  );
-
-  const handleResetCalibration = useCallback(async () => {
-    if (!window.droidHud?.resetCalibration) return;
-    const res = await window.droidHud.resetCalibration();
-    wgcWatcherRef.current?.loadRawTemplates([]);
-    if (res.ok) {
-      setCalibrationSummary(res.calibration ?? {});
-      pushDetection({
-        type: 'hud',
-        summary: 'Reset calibrated templates — using built-in button-stack anchors',
-      });
-    }
-  }, [pushDetection]);
-
-  const handleAutoSyncHudLayout = useCallback(async () => {
-    const watcher = wgcWatcherRef.current;
-    if (!watcher?.isRunning()) {
-      pushDetection({
-        type: 'error',
-        summary: 'Turn Live Watcher ON with the game HUD visible before auto-syncing layout.',
-      });
-      return;
-    }
-    setSyncingHudLayout(true);
-    try {
-      const res = await watcher.autoCalibrateHudLayout();
-      if (res.ok && res.hudLayout) {
-        setScannerConfig({ hudLayout: res.hudLayout });
-        pushDetection({
-          type: 'hud',
-          summary: `Auto-Synced HUD Layout: ${res.hudLayout.summary}`,
-        });
-      } else {
-        pushDetection({
-          type: 'error',
-          summary: res.error || 'Could not auto-detect game HUD positions.',
-        });
-      }
-    } finally {
-      setSyncingHudLayout(false);
-    }
-  }, [pushDetection, setScannerConfig]);
-
-  const handleResetHudLayout = useCallback(() => {
-    setScannerConfig({ hudLayout: null });
-    wgcWatcherRef.current?.setHudLayout(null);
-    pushDetection({
-      type: 'hud',
-      summary: 'Reset HUD scale layout to automatic 80% / 100% defaults',
-    });
-  }, [pushDetection, setScannerConfig]);
 
   const handleCheckUpdates = useCallback(async () => {
     await window.droidHud?.checkForUpdates?.();
@@ -2491,12 +2325,11 @@ export function App() {
     }
   }, []);
 
-  // Electron IPC listeners, monitor list, calibration status, & server-side Gemini env check
+  // Electron IPC listeners, monitor list, & calibration status
   useEffect(() => {
     const bridge = window.droidHud;
     if (!bridge) return;
     bridge.getMonitors?.().then((m) => setMonitors(m));
-    bridge.hasGeminiKey?.().then((ok) => setHasGeminiKey(Boolean(ok)));
     bridge.getCalibration?.().then((cal) => setCalibrationSummary(cal || {}));
     bridge.getDiagInfo?.().then((info) => {
       if (info?.version) setAppVersion(info.version);
@@ -2576,7 +2409,6 @@ export function App() {
 
     streamDesiredRef.current = true;
     let cancelled = false;
-    const includeCardImage = Boolean(state.geminiDecisionEnabled && hasGeminiKey);
 
     const startNativeFallback = async () => {
       if (cancelled || !bridge.startStream) return;
@@ -2584,7 +2416,7 @@ export function App() {
         monitorIndex: state.selectedMonitor,
         fps: Math.min(30, effectiveFps),
         inputTriggers: state.inputTriggersEnabled,
-        includeCardImage,
+        includeCardImage: false,
       });
       if (!cancelled && res?.calibration) {
         setCalibrationSummary(res.calibration);
@@ -2597,7 +2429,7 @@ export function App() {
           monitorIndex: state.selectedMonitor,
           fps: effectiveFps,
           inputTriggers: state.inputTriggersEnabled,
-          includeCardImage,
+          includeCardImage: false,
           hudLayout: state.hudLayout ?? null,
           onHudLayoutSynced: (layout) => {
             setScannerConfig({ hudLayout: layout });
@@ -2645,10 +2477,8 @@ export function App() {
       }, 200);
     };
   }, [
-    hasGeminiKey,
     state.autoScanEnabled,
     state.captureEngine,
-    state.geminiDecisionEnabled,
     state.inputTriggersEnabled,
     state.selectedMonitor,
     state.streamFps,
@@ -3109,11 +2939,8 @@ export function App() {
           activeTab={deckTab}
           isScanning={isScanning}
           monitors={monitors}
-          hasGeminiKey={hasGeminiKey}
           lastScanInfo={lastScanInfo}
           streamMetrics={streamMetrics}
-          calibrationSummary={calibrationSummary}
-          calibratingAnchor={calibratingAnchor}
           undoNotice={undoNotice}
           onUndoNotice={handleUndoNotice}
           onDismissUndo={() => setUndoNotice(null)}
@@ -3138,12 +2965,7 @@ export function App() {
           onUpdateAdvisorOptions={updateAdvisorOptions}
           onScanNow={() => runLiveScan(true)}
           onTestScreenshot={handleTestScreenshot}
-          onCalibrateAnchor={handleCalibrateAnchor}
-          onResetCalibration={handleResetCalibration}
-          syncingHudLayout={syncingHudLayout}
           updateStatus={updateStatus}
-          onAutoSyncHudLayout={handleAutoSyncHudLayout}
-          onResetHudLayout={handleResetHudLayout}
           onCheckUpdates={handleCheckUpdates}
           onInstallUpdate={handleInstallUpdate}
           lastCardOcrDebug={lastCardOcrDebug}

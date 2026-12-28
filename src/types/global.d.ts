@@ -252,21 +252,6 @@ export interface DroidHudBridge {
   }) => Promise<{ ok: boolean; anchor?: string; resKey?: string; activePixels?: number; calibration?: CalibrationSummary; error?: string }>;
   resetCalibration?: () => Promise<{ ok: boolean; calibration?: CalibrationSummary }>;
   getCalibration?: () => Promise<CalibrationSummary>;
-  hasGeminiKey?: () => Promise<boolean>;
-  decideCard: (payload: {
-    imageBase64: string;
-    droidIds: string[];
-  }) => Promise<{
-    ok: boolean;
-    isOwnedCard?: boolean;
-    ownedProbability?: number;
-    droidId?: string | null;
-    droidConfidence?: number;
-    variant?: string | null;
-    variantConfidence?: number;
-    kyberColor?: string;
-    error?: string;
-  }>;
   scanFile: (filePath: string) => Promise<OcrScanOutput>;
   pickScreenshot: () => Promise<string | null>;
   getMonitors: () => Promise<Array<{ index: number; id: number; label: string; primary: boolean }>>;

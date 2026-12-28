@@ -435,8 +435,6 @@ export function installTauriBridgeIfPresent(): void {
     stopInputHooks: () => invoke('scanner_stop_input_hooks'),
     getCalibration: () => invoke('scanner_get_calibration'),
     resetCalibration: () => invoke('scanner_reset_calibration'),
-    hasGeminiKey: async () => false,
-    decideCard: async () => ({ ok: false, error: 'Local Rust PaddleOCR active' }),
     scanFile: async (filePath) => {
       const res = await bridge.ocrPaddleFile!(filePath, 960);
       if (!res.ok || !res.texts) {
