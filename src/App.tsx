@@ -45,6 +45,7 @@ import {
   type SellMachineAction,
   type SellMachineState,
 } from './lib/sellStateMachine';
+import { resetSuperRebirthTransientRefs } from './lib/superRebirthReset';
 import { WgcLiveWatcher } from './lib/wgcWatcher';
 import {
   buildMyFriendSnapshot,
@@ -97,6 +98,7 @@ export function App() {
   const {
     state,
     hydratedFromElectron,
+    flushStateNow,
     setCycleId,
     setCurrentRebirth,
     addDroid,
@@ -2713,15 +2715,32 @@ export function App() {
 
   const handlePerformSuperRebirth = useCallback(
     (nextCycleId?: CycleId) => {
-      sellMachineRef.current = createInitialSellMachineState();
-      lastCardKeyRef.current = null;
-      lastRebirthKeyRef.current = null;
-      lastSuperKeyRef.current = null;
-      pendingUpgradeRef.current = null;
+      resetSuperRebirthTransientRefs({
+        sellMachineRef,
+        lastCardKeyRef,
+        lastRebirthKeyRef,
+        lastSuperKeyRef,
+        pendingUpgradeRef,
+        pendingCardAddRef,
+        pendingTurnInRef,
+        rbPeakCreditsRef,
+        openCardLockedVariantRef,
+        recentCardVariantRef,
+        lastUpgradeLogKeyRef,
+      });
       performSuperRebirth(nextCycleId);
     },
     [performSuperRebirth]
   );
+
+  const handleCloseApp = useCallback(async () => {
+    try {
+      await flushStateNow();
+    } catch {
+      // Never block closing the window if persistence fails
+    }
+    await window.droidHud?.close?.();
+  }, [flushStateNow]);
 
   const isElectron = typeof window !== 'undefined' && Boolean(window.droidHud?.isElectron);
   const useFloatingToast = isElectron && state.floatingCardToast !== false;
@@ -3121,7 +3140,7 @@ export function App() {
           onTabChange={setDeckTab}
           onToggleMode={handleToggleMode}
           onMinimize={() => window.droidHud?.minimize()}
-          onClose={() => window.droidHud?.close()}
+          onClose={handleCloseApp}
           onChangeCycle={setCycleId}
           onChangeRebirth={setCurrentRebirth}
           onCompleteRebirth={handleCompleteRebirth}
@@ -3228,7 +3247,7 @@ export function App() {
             onChangeRebirth={setCurrentRebirth}
             onFulfillRebirthReq={handleFulfillRebirthReq}
             onMinimize={() => window.droidHud?.minimize()}
-            onClose={() => window.droidHud?.close()}
+            onClose={handleCloseApp}
           />
           {rebirthSellNotice && (
             <RebirthSellModal
@@ -3259,7 +3278,7 @@ export function App() {
             onToggleClickThrough={handleToggleClickThrough}
             onFulfillRebirthReq={handleFulfillRebirthReq}
             onMinimize={() => window.droidHud?.minimize()}
-            onClose={() => window.droidHud?.close()}
+            onClose={handleCloseApp}
           />
           {rebirthSellNotice && (
             <RebirthSellModal
@@ -3315,7 +3334,7 @@ export function App() {
         onRemoveDroid={handleRemoveWithUndo}
         onSellAllSafe={handleSellAllSafe}
         onMinimize={() => window.droidHud?.minimize()}
-        onClose={() => window.droidHud?.close()}
+        onClose={handleCloseApp}
         onOpenTutorial={() => setShowTutorialModal(true)}
         onOpenTip={() => setShowTipModal(true)}
         onOpenFeedback={() => setShowFeedbackModal(true)}

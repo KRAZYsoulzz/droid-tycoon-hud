@@ -809,6 +809,21 @@ export function installTauriBridgeIfPresent(): void {
         unsub?.();
       };
     },
+    onFlushStateRequest: (cb) => {
+      let unsub: (() => void) | null = null;
+      let disposed = false;
+      void listen('app:flush-state-before-close', () => {
+        if (!disposed) cb();
+      }).then((u) => {
+        if (disposed) u();
+        else unsub = u;
+      });
+      return () => {
+        disposed = true;
+        unsub?.();
+      };
+    },
+    notifyFlushComplete: () => invoke('app_flush_complete'),
   };
 
   window.droidHud = bridge;
