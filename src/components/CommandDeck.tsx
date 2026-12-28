@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { Suspense, lazy, useMemo, useState } from 'react';
 import { Eye, EyeOff, Minus, Radar, ScanSearch, X } from 'lucide-react';
 import type { LastScanInfo } from '../App';
 import {
@@ -30,15 +30,30 @@ import type {
 } from '../types/global';
 import type { LastOcrDebugSnapshot } from '../lib/diagnostics';
 import { ActionAlertBanner } from './ActionAlertBanner';
-import { CycleFinderModal } from './deck/CycleFinderModal';
 import { WindowResizeHandles } from './WindowResizeHandles';
 import { DeckSidebar, type DeckTab } from './deck/DeckSidebar';
-import { DroidexView } from './deck/DroidexView';
-import { FriendsView } from './deck/FriendsView';
-import { FusionLabView } from './deck/FusionLabView';
-import { OverviewWorkspace } from './deck/OverviewWorkspace';
-import { RebirthRoadmapView } from './deck/RebirthRoadmapView';
-import { WatcherStudioView } from './deck/WatcherStudioView';
+
+const CycleFinderModal = lazy(() =>
+  import('./deck/CycleFinderModal').then((m) => ({ default: m.CycleFinderModal }))
+);
+const DroidexView = lazy(() =>
+  import('./deck/DroidexView').then((m) => ({ default: m.DroidexView }))
+);
+const FriendsView = lazy(() =>
+  import('./deck/FriendsView').then((m) => ({ default: m.FriendsView }))
+);
+const FusionLabView = lazy(() =>
+  import('./deck/FusionLabView').then((m) => ({ default: m.FusionLabView }))
+);
+const OverviewWorkspace = lazy(() =>
+  import('./deck/OverviewWorkspace').then((m) => ({ default: m.OverviewWorkspace }))
+);
+const RebirthRoadmapView = lazy(() =>
+  import('./deck/RebirthRoadmapView').then((m) => ({ default: m.RebirthRoadmapView }))
+);
+const WatcherStudioView = lazy(() =>
+  import('./deck/WatcherStudioView').then((m) => ({ default: m.WatcherStudioView }))
+);
 
 export type { DeckTab };
 
@@ -462,112 +477,122 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
         {/* Scrollable Workspace Content */}
         <main className="hud-scroll flex-1 overflow-y-auto px-5 py-5">
           <div className="mx-auto max-w-[1360px]">
-            {activeTab === 'inventory' && (
-              <OverviewWorkspace
-                state={state}
-                verdicts={verdicts}
-                nextRb={nextRb}
-                remainingNeeds={remainingNeeds}
-                safeToSell={safeToSell}
-                safeSellChips={safeSellChips}
-                onCompleteRebirth={onCompleteRebirth}
-                onFulfillRebirthReq={onFulfillRebirthReq}
-                onAddDroid={onAddDroid}
-                onUpdateVariant={onUpdateVariant}
-                onUpdateLocation={onUpdateLocation}
-                onUpgradeDroid={onUpgradeDroid}
-                onRemoveDroid={onRemoveDroid}
-                onSellAllSafe={onSellAllSafe}
-                onUpdateAdvisorOptions={onUpdateAdvisorOptions}
-                onLoadDemo={onLoadDemo}
-                onClearInventory={onClearInventory}
-              />
-            )}
+            <Suspense
+              fallback={
+                <div className="flex min-h-[240px] items-center justify-center text-xs text-slate-400">
+                  Loading view…
+                </div>
+              }
+            >
+              {activeTab === 'inventory' && (
+                <OverviewWorkspace
+                  state={state}
+                  verdicts={verdicts}
+                  nextRb={nextRb}
+                  remainingNeeds={remainingNeeds}
+                  safeToSell={safeToSell}
+                  safeSellChips={safeSellChips}
+                  onCompleteRebirth={onCompleteRebirth}
+                  onFulfillRebirthReq={onFulfillRebirthReq}
+                  onAddDroid={onAddDroid}
+                  onUpdateVariant={onUpdateVariant}
+                  onUpdateLocation={onUpdateLocation}
+                  onUpgradeDroid={onUpgradeDroid}
+                  onRemoveDroid={onRemoveDroid}
+                  onSellAllSafe={onSellAllSafe}
+                  onUpdateAdvisorOptions={onUpdateAdvisorOptions}
+                  onLoadDemo={onLoadDemo}
+                  onClearInventory={onClearInventory}
+                />
+              )}
 
-            {activeTab === 'rebirths' && (
-              <RebirthRoadmapView
-                state={state}
-                remainingNeeds={remainingNeeds}
-                onChangeCycle={onChangeCycle}
-                onChangeRebirth={onChangeRebirth}
-                onFulfillRebirthReq={onFulfillRebirthReq}
-                onUpdateSuperRebirth={onUpdateSuperRebirth}
-                onPerformSuperRebirth={onPerformSuperRebirth}
-                onOpenCycleFinder={() => setShowCycleFinder(true)}
-              />
-            )}
+              {activeTab === 'rebirths' && (
+                <RebirthRoadmapView
+                  state={state}
+                  remainingNeeds={remainingNeeds}
+                  onChangeCycle={onChangeCycle}
+                  onChangeRebirth={onChangeRebirth}
+                  onFulfillRebirthReq={onFulfillRebirthReq}
+                  onUpdateSuperRebirth={onUpdateSuperRebirth}
+                  onPerformSuperRebirth={onPerformSuperRebirth}
+                  onOpenCycleFinder={() => setShowCycleFinder(true)}
+                />
+              )}
 
-            {activeTab === 'droidex' && (
-              <DroidexView state={state} onToggleDroidex={onToggleDroidex} />
-            )}
+              {activeTab === 'droidex' && (
+                <DroidexView state={state} onToggleDroidex={onToggleDroidex} />
+              )}
 
-            {activeTab === 'fusion' && <FusionLabView state={state} />}
+              {activeTab === 'fusion' && <FusionLabView state={state} />}
 
-            {activeTab === 'friends' && (
-              <FriendsView
-                state={state}
-                friendProfiles={friendProfiles}
-                syncStatus={friendSyncStatus}
-                syncError={friendSyncError}
-                onUpdateFriendSync={onUpdateFriendSync}
-                onAddFriend={onAddFriend}
-                onRemoveFriend={onRemoveFriend}
-                onRefreshFriends={onRefreshFriends}
-                buddyWindowOpen={buddyWindowOpen}
-                onOpenBuddyWindow={onOpenBuddyWindow}
-                onCloseBuddyWindow={onCloseBuddyWindow}
-              />
-            )}
+              {activeTab === 'friends' && (
+                <FriendsView
+                  state={state}
+                  friendProfiles={friendProfiles}
+                  syncStatus={friendSyncStatus}
+                  syncError={friendSyncError}
+                  onUpdateFriendSync={onUpdateFriendSync}
+                  onAddFriend={onAddFriend}
+                  onRemoveFriend={onRemoveFriend}
+                  onRefreshFriends={onRefreshFriends}
+                  buddyWindowOpen={buddyWindowOpen}
+                  onOpenBuddyWindow={onOpenBuddyWindow}
+                  onCloseBuddyWindow={onCloseBuddyWindow}
+                />
+              )}
 
-            {activeTab === 'scanner' && (
-              <WatcherStudioView
-                state={state}
-                appVersion={appVersion}
-                monitors={monitors}
-                hasGeminiKey={hasGeminiKey}
-                lastScanInfo={lastScanInfo}
-                streamMetrics={streamMetrics}
-                calibrationSummary={calibrationSummary}
-                calibratingAnchor={calibratingAnchor}
-                syncingHudLayout={syncingHudLayout}
-                updateStatus={updateStatus}
-                onScanNow={onScanNow}
-                onTestScreenshot={onTestScreenshot}
-                onCalibrateAnchor={onCalibrateAnchor}
-                onResetCalibration={onResetCalibration}
-                onAutoSyncHudLayout={onAutoSyncHudLayout}
-                onResetHudLayout={onResetHudLayout}
-                onCheckUpdates={onCheckUpdates}
-                onInstallUpdate={onInstallUpdate}
-                lastCardOcrDebug={lastCardOcrDebug}
-                lastHudOcrDebug={lastHudOcrDebug}
-                paddleStatus={paddleStatus}
-                visionInspection={visionInspection}
-                inspectingVision={inspectingVision}
-                onInspectVision={onInspectVision}
-                exportingBugReport={exportingBugReport}
-                bugReportNotice={bugReportNotice}
-                onExportBugReport={onExportBugReport}
-                onCopyDebugLog={onCopyDebugLog}
-                onOpenLogsFolder={onOpenLogsFolder}
-                onSetScannerConfig={onSetScannerConfig}
-              />
-            )}
+              {activeTab === 'scanner' && (
+                <WatcherStudioView
+                  state={state}
+                  appVersion={appVersion}
+                  monitors={monitors}
+                  hasGeminiKey={hasGeminiKey}
+                  lastScanInfo={lastScanInfo}
+                  streamMetrics={streamMetrics}
+                  calibrationSummary={calibrationSummary}
+                  calibratingAnchor={calibratingAnchor}
+                  syncingHudLayout={syncingHudLayout}
+                  updateStatus={updateStatus}
+                  onScanNow={onScanNow}
+                  onTestScreenshot={onTestScreenshot}
+                  onCalibrateAnchor={onCalibrateAnchor}
+                  onResetCalibration={onResetCalibration}
+                  onAutoSyncHudLayout={onAutoSyncHudLayout}
+                  onResetHudLayout={onResetHudLayout}
+                  onCheckUpdates={onCheckUpdates}
+                  onInstallUpdate={onInstallUpdate}
+                  lastCardOcrDebug={lastCardOcrDebug}
+                  lastHudOcrDebug={lastHudOcrDebug}
+                  paddleStatus={paddleStatus}
+                  visionInspection={visionInspection}
+                  inspectingVision={inspectingVision}
+                  onInspectVision={onInspectVision}
+                  exportingBugReport={exportingBugReport}
+                  bugReportNotice={bugReportNotice}
+                  onExportBugReport={onExportBugReport}
+                  onCopyDebugLog={onCopyDebugLog}
+                  onOpenLogsFolder={onOpenLogsFolder}
+                  onSetScannerConfig={onSetScannerConfig}
+                />
+              )}
+            </Suspense>
           </div>
         </main>
       </div>
 
       {/* Gonk-Style Discover My Path Modal */}
       {showCycleFinder && (
-        <CycleFinderModal
-          currentCycleId={state.cycleId}
-          currentRebirth={state.currentRebirth}
-          onSelectCycle={(cycleId, rb) => {
-            onChangeCycle(cycleId);
-            if (typeof rb === 'number') onChangeRebirth(rb);
-          }}
-          onClose={() => setShowCycleFinder(false)}
-        />
+        <Suspense fallback={null}>
+          <CycleFinderModal
+            currentCycleId={state.cycleId}
+            currentRebirth={state.currentRebirth}
+            onSelectCycle={(cycleId, rb) => {
+              onChangeCycle(cycleId);
+              if (typeof rb === 'number') onChangeRebirth(rb);
+            }}
+            onClose={() => setShowCycleFinder(false)}
+          />
+        </Suspense>
       )}
       {typeof window !== 'undefined' && Boolean(window.droidHud?.isElectron) && (
         <WindowResizeHandles

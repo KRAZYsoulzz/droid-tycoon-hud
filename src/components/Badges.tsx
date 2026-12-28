@@ -7,7 +7,7 @@ import {
   Shield,
   Sparkles,
 } from 'lucide-react';
-import { KYBER_COLOR_STYLES, RARITY_STYLES, VARIANT_STYLES, normalizeKyberColor } from '../data';
+import { KYBER_COLOR_STYLES, RARITY_STYLES, VARIANT_STYLES, normalizeKyberColor } from '../data/helpers';
 import type { RarityId, SellVerdict, VariantId } from '../types/game';
 
 import gonkEmblemImg from '../assets/images/gonk_emblem_icon_1797089852819.jpg';

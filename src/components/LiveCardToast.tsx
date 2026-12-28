@@ -1,6 +1,6 @@
 import React from 'react';
 import { CheckCircle2, Crown, FlaskConical, Lock, ShieldAlert, Sparkles } from 'lucide-react';
-import { GAME_DATA, formatChipCost, getVariantLabel, getVariantTextClass } from '../data';
+import { formatChipCost, getVariantLabel, getVariantTextClass } from '../data/helpers';
 import type { DroidNeedTimeline } from '../lib/sellAdvisor';
 import type { FriendDroidMatch, KyberColor, SellVerdict, VariantId } from '../types/game';
 import { VariantBadge } from './Badges';
@@ -26,10 +26,7 @@ export const LiveCardToast: React.FC<LiveCardToastProps> = ({
   floating = false,
   isIconic: isIconicProp = false,
 }) => {
-  const knownRarity = GAME_DATA.droids[droidId]?.rarity;
-  const isIconic = knownRarity
-    ? knownRarity === 'ICONIC'
-    : isIconicProp || Boolean(verdict?.headline?.startsWith('Iconic'));
+  const isIconic = isIconicProp || Boolean(verdict?.headline?.startsWith('Iconic'));
   const isProtected = !isIconic && verdict?.kind === 'PROTECTED';
   const isSafe = !isIconic && verdict?.kind === 'SAFE_TO_SELL';
   const isFusion = !isIconic && (verdict?.kind === 'KEEP_FUSION' || (!timeline.nextNeed && Boolean(timeline.fusionNeed)));

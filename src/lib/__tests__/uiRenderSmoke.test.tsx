@@ -1,5 +1,12 @@
-import { renderToStaticMarkup } from 'react-dom/server';
+import type { ReactElement } from 'react';
+import { renderToReadableStream, renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+
+async function renderAsyncMarkup(element: ReactElement): Promise<string> {
+  const stream = await renderToReadableStream(element);
+  await stream.allReady;
+  return new Response(stream).text();
+}
 import { VariantBadge } from '../../components/Badges';
 import { CURRENT_CHANGELOG_VERSION, ChangelogModal } from '../../components/ChangelogModal';
 import { CommandDeck } from '../../components/CommandDeck';
@@ -57,7 +64,7 @@ describe('UI Modes & LiveCardToast Render Smoke Suite', () => {
     expect(html).not.toContain('KEEP · REBIRTH');
   });
 
-  it('renders CompactHud, MiniHud, TopBarHud, and CommandDeck (Overview & Watcher Studio) with zero runtime errors', () => {
+  it('renders CompactHud, MiniHud, TopBarHud, and CommandDeck (Overview & Watcher Studio) with zero runtime errors', async () => {
     const compactHtml = renderToStaticMarkup(
       <CompactHud
         state={baseState}
@@ -124,7 +131,7 @@ describe('UI Modes & LiveCardToast Render Smoke Suite', () => {
     );
     expect(barHtml).toContain('RB 34');
 
-    const deckWatcherHtml = renderToStaticMarkup(
+    const deckWatcherHtml = await renderAsyncMarkup(
       <CommandDeck
         state={baseState}
         verdicts={verdicts}
@@ -197,7 +204,7 @@ describe('UI Modes & LiveCardToast Render Smoke Suite', () => {
     expect(deckWatcherHtml).not.toContain('WGC GPU Capture');
   });
 
-  it('renders Kyber crystal colors in CompactHud, CommandDeck Overview, LiveCardToast, and renders v2.0.15 ChangelogModal', () => {
+  it('renders Kyber crystal colors in CompactHud, CommandDeck Overview, LiveCardToast, and renders v2.0.15 ChangelogModal', async () => {
     const now = Date.now();
     const kyberState = {
       ...baseState,
@@ -277,7 +284,7 @@ describe('UI Modes & LiveCardToast Render Smoke Suite', () => {
     expect(compactListHtml).toContain('Purple Kyber');
     expect(compactListHtml).not.toContain('ICONIC · NOT IN REBIRTHS');
 
-    const deckOverviewHtml = renderToStaticMarkup(
+    const deckOverviewHtml = await renderAsyncMarkup(
       <CommandDeck
         state={kyberState}
         verdicts={kyberVerdicts}

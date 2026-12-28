@@ -2,8 +2,9 @@ import React, { useEffect } from 'react';
 import { Check, Gem, HandHelping, ScanSearch, ShieldCheck, Sparkles, X } from 'lucide-react';
 import { BrandMark } from './Badges';
 
-export const CURRENT_CHANGELOG_VERSION = '2.0.30';
-export const CHANGELOG_SEEN_KEY = 'droid_hud_changelog_seen_version';
+import { CHANGELOG_SEEN_KEY, CURRENT_CHANGELOG_VERSION } from './changelogMeta';
+
+export { CHANGELOG_SEEN_KEY, CURRENT_CHANGELOG_VERSION };
 
 interface ChangelogModalProps {
   onClose: () => void;

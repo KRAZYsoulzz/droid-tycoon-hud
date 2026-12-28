@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { getCurrentWindow } from '@tauri-apps/api/window';
 import { getModalSafeRect, resolveRawInputToAction } from './frameDetector';
+import { createOverlayBridgeMethods, installDragRegionListener } from './overlayBridge';
 import {
   hudUpdateToRois,
   mergeHudUpdates,
@@ -14,7 +14,6 @@ import {
 } from './textFirstParser';
 import type { ParsedHudUpdate, ParsedSelectDroidCard } from './ocrParser';
 import type {
-  CardToastPayload,
   DroidHudBridge,
   RawInputEvent,
   ScannerPushEvent,
@@ -193,17 +192,7 @@ export function installTauriBridgeIfPresent(): void {
   const isTauri = Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__);
   if (!isTauri) return;
 
-  // Enable native frameless window dragging on `.app-drag` regions in WebView2
-  // (Electron handles `-webkit-app-region: drag`, while Tauri uses `startDragging()`).
-  document.addEventListener('mousedown', (ev) => {
-    if (ev.button !== 0) return;
-    const target = ev.target as HTMLElement | null;
-    if (!target) return;
-    if (target.closest('.app-no-drag, button, input, select, textarea, a')) return;
-    if (target.closest('.app-drag')) {
-      void getCurrentWindow().startDragging();
-    }
-  });
+  installDragRegionListener();
 
   let lastCenterKind = 'hud';
   let prevCenterKind = 'hud';
@@ -755,60 +744,7 @@ export function installTauriBridgeIfPresent(): void {
         unsub?.();
       };
     },
-    showCardToast: (payload, monitorIndex = -1) =>
-      invoke('toast_show', { payload, monitorIndex }),
-    markToastReady: () => invoke<CardToastPayload | null>('toast_ready'),
-    resizeCardToast: (height, monitorIndex = -1) =>
-      invoke('toast_resize', { height, monitorIndex }),
-    hideCardToast: () => invoke('toast_hide'),
-    onCardToastData: (cb) => {
-      let unsub: (() => void) | null = null;
-      let disposed = false;
-      void listen<Parameters<typeof cb>[0]>('toast:data', (ev) => {
-        if (!disposed) cb(ev.payload);
-      }).then((u) => {
-        if (disposed) u();
-        else unsub = u;
-      });
-      return () => {
-        disposed = true;
-        unsub?.();
-      };
-    },
-    openBuddyWindow: (payload) => invoke('buddy_open', { payload }),
-    updateBuddyData: (payload) => invoke('buddy_update', { payload }),
-    closeBuddyWindow: () => invoke('buddy_close'),
-    resizeBuddyWindow: (width, height, finalize = false, x, y) =>
-      invoke('buddy_resize', { width, height, finalize, x, y }),
-    markBuddyReady: () => invoke('buddy_mark_ready'),
-    onBuddyData: (cb) => {
-      let unsub: (() => void) | null = null;
-      let disposed = false;
-      void listen<Parameters<typeof cb>[0]>('buddy:data', (ev) => {
-        if (!disposed) cb(ev.payload);
-      }).then((u) => {
-        if (disposed) u();
-        else unsub = u;
-      });
-      return () => {
-        disposed = true;
-        unsub?.();
-      };
-    },
-    onBuddyWindowClosed: (cb) => {
-      let unsub: (() => void) | null = null;
-      let disposed = false;
-      void listen('hud:buddy-window-closed', () => {
-        if (!disposed) cb();
-      }).then((u) => {
-        if (disposed) u();
-        else unsub = u;
-      });
-      return () => {
-        disposed = true;
-        unsub?.();
-      };
-    },
+    ...createOverlayBridgeMethods(),
   };
 
   window.droidHud = bridge;

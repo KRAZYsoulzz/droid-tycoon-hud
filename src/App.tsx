@@ -1,17 +1,26 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CommandDeck, type DeckTab } from './components/CommandDeck';
 import { CompactHud } from './components/CompactHud';
 import { MiniHud } from './components/MiniHud';
 import { TopBarHud } from './components/TopBarHud';
-import { FeedbackModal } from './components/FeedbackModal';
-import {
-  CHANGELOG_SEEN_KEY,
-  CURRENT_CHANGELOG_VERSION,
-  ChangelogModal,
-} from './components/ChangelogModal';
-import { RebirthSellModal, type RebirthSellNotice } from './components/RebirthSellModal';
-import { TipCreatorModal } from './components/TipCreatorModal';
-import { TutorialModal } from './components/TutorialModal';
+import { CHANGELOG_SEEN_KEY, CURRENT_CHANGELOG_VERSION } from './components/changelogMeta';
+import type { RebirthSellNotice } from './components/RebirthSellModal';
+
+const FeedbackModal = lazy(() =>
+  import('./components/FeedbackModal').then((m) => ({ default: m.FeedbackModal }))
+);
+const ChangelogModal = lazy(() =>
+  import('./components/ChangelogModal').then((m) => ({ default: m.ChangelogModal }))
+);
+const RebirthSellModal = lazy(() =>
+  import('./components/RebirthSellModal').then((m) => ({ default: m.RebirthSellModal }))
+);
+const TipCreatorModal = lazy(() =>
+  import('./components/TipCreatorModal').then((m) => ({ default: m.TipCreatorModal }))
+);
+const TutorialModal = lazy(() =>
+  import('./components/TutorialModal').then((m) => ({ default: m.TutorialModal }))
+);
 import {
   GAME_DATA,
   VARIANT_RANK,
@@ -3049,7 +3058,7 @@ export function App() {
             ...(activeCardToast.kyberColor ? { kyberColor: activeCardToast.kyberColor } : {}),
             verdict,
             timeline,
-            isIconic: Boolean(activeCardToast.isIconic),
+            isIconic: Boolean(activeCardToast.isIconic || isIconicDroidId(activeCardToast.droidId)),
             friendMatches,
           };
         })()
@@ -3182,30 +3191,32 @@ export function App() {
           onOpenBuddyWindow={handleOpenBuddyWindow}
           onCloseBuddyWindow={handleCloseBuddyWindow}
         />
-        {showTutorialModal && (
-          <TutorialModal
-            onClose={handleCloseTutorial}
-            onOpenTip={() => setShowTipModal(true)}
-          />
-        )}
-        {!showTutorialModal && showChangelogModal && (
-          <ChangelogModal onClose={handleCloseChangelog} />
-        )}
-        {showTipModal && <TipCreatorModal onClose={() => setShowTipModal(false)} />}
-        {showFeedbackModal && (
-          <FeedbackModal
-            appVersion={appVersion}
-            onClose={() => setShowFeedbackModal(false)}
-            onExportLogs={handleExportBugReport}
-          />
-        )}
-        {rebirthSellNotice && (
-          <RebirthSellModal
-            notice={rebirthSellNotice}
-            onSellAll={handleSellAllSafe}
-            onDismiss={() => setRebirthSellNotice(null)}
-          />
-        )}
+        <Suspense fallback={null}>
+          {showTutorialModal && (
+            <TutorialModal
+              onClose={handleCloseTutorial}
+              onOpenTip={() => setShowTipModal(true)}
+            />
+          )}
+          {!showTutorialModal && showChangelogModal && (
+            <ChangelogModal onClose={handleCloseChangelog} />
+          )}
+          {showTipModal && <TipCreatorModal onClose={() => setShowTipModal(false)} />}
+          {showFeedbackModal && (
+            <FeedbackModal
+              appVersion={appVersion}
+              onClose={() => setShowFeedbackModal(false)}
+              onExportLogs={handleExportBugReport}
+            />
+          )}
+          {rebirthSellNotice && (
+            <RebirthSellModal
+              notice={rebirthSellNotice}
+              onSellAll={handleSellAllSafe}
+              onDismiss={() => setRebirthSellNotice(null)}
+            />
+          )}
+        </Suspense>
       </div>
     );
   }
@@ -3231,11 +3242,13 @@ export function App() {
             onClose={() => window.droidHud?.close()}
           />
           {rebirthSellNotice && (
-            <RebirthSellModal
-              notice={rebirthSellNotice}
-              onSellAll={handleSellAllSafe}
-              onDismiss={() => setRebirthSellNotice(null)}
-            />
+            <Suspense fallback={null}>
+              <RebirthSellModal
+                notice={rebirthSellNotice}
+                onSellAll={handleSellAllSafe}
+                onDismiss={() => setRebirthSellNotice(null)}
+              />
+            </Suspense>
           )}
         </div>
       </div>
@@ -3262,11 +3275,13 @@ export function App() {
             onClose={() => window.droidHud?.close()}
           />
           {rebirthSellNotice && (
-            <RebirthSellModal
-              notice={rebirthSellNotice}
-              onSellAll={handleSellAllSafe}
-              onDismiss={() => setRebirthSellNotice(null)}
-            />
+            <Suspense fallback={null}>
+              <RebirthSellModal
+                notice={rebirthSellNotice}
+                onSellAll={handleSellAllSafe}
+                onDismiss={() => setRebirthSellNotice(null)}
+              />
+            </Suspense>
           )}
         </div>
       </div>
@@ -3326,30 +3341,32 @@ export function App() {
         onOpenBuddyWindow={handleOpenBuddyWindow}
         onCloseBuddyWindow={handleCloseBuddyWindow}
       />
-      {showTutorialModal && (
-        <TutorialModal
-          onClose={handleCloseTutorial}
-          onOpenTip={() => setShowTipModal(true)}
-        />
-      )}
-      {!showTutorialModal && showChangelogModal && (
-        <ChangelogModal onClose={handleCloseChangelog} />
-      )}
-      {showTipModal && <TipCreatorModal onClose={() => setShowTipModal(false)} />}
-      {showFeedbackModal && (
-        <FeedbackModal
-          appVersion={appVersion}
-          onClose={() => setShowFeedbackModal(false)}
-          onExportLogs={handleExportBugReport}
-        />
-      )}
-      {rebirthSellNotice && (
-        <RebirthSellModal
-          notice={rebirthSellNotice}
-          onSellAll={handleSellAllSafe}
-          onDismiss={() => setRebirthSellNotice(null)}
-        />
-      )}
+      <Suspense fallback={null}>
+        {showTutorialModal && (
+          <TutorialModal
+            onClose={handleCloseTutorial}
+            onOpenTip={() => setShowTipModal(true)}
+          />
+        )}
+        {!showTutorialModal && showChangelogModal && (
+          <ChangelogModal onClose={handleCloseChangelog} />
+        )}
+        {showTipModal && <TipCreatorModal onClose={() => setShowTipModal(false)} />}
+        {showFeedbackModal && (
+          <FeedbackModal
+            appVersion={appVersion}
+            onClose={() => setShowFeedbackModal(false)}
+            onExportLogs={handleExportBugReport}
+          />
+        )}
+        {rebirthSellNotice && (
+          <RebirthSellModal
+            notice={rebirthSellNotice}
+            onSellAll={handleSellAllSafe}
+            onDismiss={() => setRebirthSellNotice(null)}
+          />
+        )}
+      </Suspense>
       </div>
     </div>
   );
