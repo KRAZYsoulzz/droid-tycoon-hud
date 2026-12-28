@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Bug, Copy, Crosshair, Download, FileImage, FolderOpen, RefreshCw, ScanSearch, Trash2 } from 'lucide-react';
 import type { LastScanInfo } from '../../App';
 import { diagLogger, type DiagEntry, type LastOcrDebugSnapshot } from '../../lib/diagnostics';
-import type { TrackerState } from '../../store/useTrackerStore';
+import type { ScannerConfigPatch, TrackerState } from '../../store/useTrackerStore';
 import type {
   CalibrationSummary,
   MonitorOption,
@@ -43,29 +43,7 @@ interface WatcherStudioViewProps {
   onExportBugReport?: () => void;
   onCopyDebugLog?: () => void;
   onOpenLogsFolder?: () => void;
-  onSetScannerConfig: (
-    patch: Partial<
-      Pick<
-        TrackerState,
-        | 'overlayOpacity'
-        | 'scanIntervalMs'
-        | 'streamFps'
-        | 'inputTriggersEnabled'
-        | 'autoApplyCardAdds'
-        | 'autoApplyUpgrades'
-        | 'autoRemoveSold'
-        | 'autoSyncRebirthScreen'
-        | 'visitingMode'
-        | 'selectedMonitor'
-        | 'geminiDecisionEnabled'
-        | 'hideFromCapture'
-        | 'floatingCardToast'
-        | 'sandcrawlerAlerts'
-        | 'hudLayout'
-        | 'captureEngine'
-      >
-    >
-  ) => void;
+  onSetScannerConfig: (patch: ScannerConfigPatch) => void;
 }
 
 export const WatcherStudioView: React.FC<WatcherStudioViewProps> = ({

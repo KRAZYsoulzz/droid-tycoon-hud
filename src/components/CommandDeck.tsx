@@ -9,7 +9,7 @@ import {
   VARIANT_STYLES,
 } from '../data';
 import { getNextRebirthProgress, getUpcomingNeeds } from '../lib/sellAdvisor';
-import type { TrackerState } from '../store/useTrackerStore';
+import type { ScannerConfigPatch, TrackerState } from '../store/useTrackerStore';
 import type {
   AdvisorOptions,
   CycleId,
@@ -99,29 +99,7 @@ interface CommandDeckProps {
   onOpenLogsFolder?: () => void;
   onToggleAutoScan: () => void;
   onToggleVisitingMode: () => void;
-  onSetScannerConfig: (
-    patch: Partial<
-      Pick<
-        TrackerState,
-        | 'overlayOpacity'
-        | 'scanIntervalMs'
-        | 'streamFps'
-        | 'inputTriggersEnabled'
-        | 'autoApplyCardAdds'
-        | 'autoApplyUpgrades'
-        | 'autoRemoveSold'
-        | 'autoSyncRebirthScreen'
-        | 'visitingMode'
-        | 'selectedMonitor'
-        | 'geminiDecisionEnabled'
-        | 'hideFromCapture'
-        | 'floatingCardToast'
-        | 'sandcrawlerAlerts'
-        | 'hudLayout'
-        | 'captureEngine'
-      >
-    >
-  ) => void;
+  onSetScannerConfig: (patch: ScannerConfigPatch) => void;
   onLoadDemo: () => void;
   onClearInventory: () => void;
   onOpenTutorial: () => void;
