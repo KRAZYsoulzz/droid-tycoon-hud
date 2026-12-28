@@ -5,25 +5,17 @@ import Ocr from '@gutenye/ocr-node';
 import { describe, expect, it } from 'vitest';
 import { parseScannerFrame } from '../ocrParser';
 import {
+  HUD_METRIC_SUFFIX_RE,
   getHudRebirthRequiredFrames,
   hudUpdateToRois,
-  isolateHudTextRgba,
-  isolatePurpleTierRgba,
   mergeHudUpdates,
   parseHudCropFromTextBoxes,
+  parseHudRebirthToken,
   parseTextFirstFrame,
   stripRightButtonTokens,
   type OcrTextBox,
 } from '../textFirstParser';
-import {
-  CENTER_GRID_LEN,
-  HUD_GRID_LEN,
-  computeGridHash,
-  computeGridMeanAbsDiff,
-  sampleCenterLumaGrid,
-  sampleHudLumaGrid,
-} from '../wgcWatcher';
-import { PROBE_H, PROBE_W } from '../frameDetector';
+import { scoreHudCompleteness } from '../nativeBridge';
 import {
   createDemoBaseInventory,
   createInitialState,
@@ -51,7 +43,7 @@ describe('Text-First PaddleOCR ONNX Parser & PS5 Controller Triggers', () => {
     );
     expect(fs.existsSync(imgPath)).toBe(true);
 
-    // Downsample to 640px RGBA exactly as WgcLiveWatcher does in production
+    // Downsample to 640px RGBA matching the live native watcher input scale
     const { data, info } = await sharp(imgPath)
       .resize({ width: 640, withoutEnlargement: true })
       .ensureAlpha()
@@ -476,30 +468,7 @@ describe('Text-First PaddleOCR ONNX Parser & PS5 Controller Triggers', () => {
     });
   });
 
-  it('isolates white and neon-green HUD pixels from low-contrast sand/walls and merges partial HUD passes', () => {
-    const rgba = new Uint8Array([
-      220, 180, 110, 255, // tan sand -> 0
-      240, 110, 30, 255,  // orange wall -> 0
-      250, 250, 250, 255, // white HUD text -> >= 240
-      60, 235, 80, 255,   // neon green RB text -> >= 240
-    ]);
-    const iso = isolateHudTextRgba(rgba);
-    expect(iso[0]).toBe(0);
-    expect(iso[4]).toBe(0);
-    expect(iso[8]).toBeGreaterThanOrEqual(240);
-    expect(iso[12]).toBeGreaterThanOrEqual(240);
-
-    // Purple-channel isolator pulls dark-purple SCOURGE text out of bright-pink Mythic / orange Legendary headers
-    const purpleSample = new Uint8Array([
-      250, 40, 140, 255, // hot-pink Mythic background -> low
-      250, 140, 20, 255, // bright-orange Legendary background -> low
-      110, 40, 220, 255, // purple SCOURGE text -> high (255)
-    ]);
-    const purpleIso = isolatePurpleTierRgba(purpleSample);
-    expect(purpleIso[0]).toBeLessThan(30);
-    expect(purpleIso[4]).toBeLessThan(30);
-    expect(purpleIso[8]).toBeGreaterThanOrEqual(240);
-
+  it('merges partial HUD passes and parses noisy bottom HUD rows cleanly', () => {
     const merged = mergeHudUpdates(
       {
         creditsText: '543.25T',
@@ -563,49 +532,18 @@ describe('Text-First PaddleOCR ONNX Parser & PS5 Controller Triggers', () => {
     expect(syndicateSepHud.kyberCrystalsText).toBe('48');
   });
 
-  it('detects center-screen modal luma jump and stabilizes perceptual hash when static', () => {
-    const frameA = new Uint8ClampedArray(PROBE_W * PROBE_H * 4);
-    const frameB = new Uint8ClampedArray(PROBE_W * PROBE_H * 4);
-    for (let i = 0; i < frameA.length; i += 4) {
-      frameA[i] = 30;
-      frameA[i + 1] = 30;
-      frameA[i + 2] = 30;
-      frameA[i + 3] = 255;
-      frameB[i] = 180;
-      frameB[i + 1] = 180;
-      frameB[i + 2] = 180;
-      frameB[i + 3] = 255;
-    }
-
-    const gA = new Uint8Array(CENTER_GRID_LEN);
-    const gB = new Uint8Array(CENTER_GRID_LEN);
-    const gB2 = new Uint8Array(CENTER_GRID_LEN);
-    sampleCenterLumaGrid(frameA, gA);
-    sampleCenterLumaGrid(frameB, gB);
-    sampleCenterLumaGrid(frameB, gB2);
-
-    expect(computeGridMeanAbsDiff(gA, gB)).toBeGreaterThan(100);
-    expect(computeGridMeanAbsDiff(gB, gB2)).toBe(0);
-    expect(computeGridHash(gA)).not.toBe(computeGridHash(gB));
-    expect(computeGridHash(gB)).toBe(computeGridHash(gB2));
-
-    const hA = new Uint8Array(HUD_GRID_LEN);
-    const hB = new Uint8Array(HUD_GRID_LEN);
-    sampleHudLumaGrid(frameA, hA);
-    sampleHudLumaGrid(frameB, hB);
-    expect(computeGridHash(hA)).not.toBe(computeGridHash(hB));
-  });
-
-  it('starts fresh Electron desktop empty and strips legacy auto-seeded demo droids while keeping real OCR droids', () => {
+  it('starts fresh Tauri desktop empty and strips legacy auto-seeded demo droids while keeping real OCR droids', () => {
     const desktopInitial = createInitialState(true);
     expect(desktopInitial.inventory.length).toBe(0);
     expect(Object.keys(desktopInitial.droidex).length).toBe(0);
     expect(desktopInitial.currentRebirth).toBe(0);
     expect(desktopInitial.telemetry.creditsText).toBe('—');
+    expect(desktopInitial.autoScanEnabled).toBe(true);
 
     const webPreviewInitial = createInitialState(false);
     expect(webPreviewInitial.inventory.length).toBe(0);
     expect(Object.keys(webPreviewInitial.droidex).length).toBe(0);
+    expect(webPreviewInitial.autoScanEnabled).toBe(false);
 
     const realDroid = {
       uid: 'real-1',
@@ -901,5 +839,120 @@ describe('Text-First PaddleOCR ONNX Parser & PS5 Controller Triggers', () => {
       expect(kyberBuilt.parsed.modal.variant).toBe('KYBER');
       expect(kyberBuilt.parsed.modal.kyberFilter).toBe('GREEN');
     }
+  });
+
+  it('anchors RB 0 bottom rows with Kyber + Syndicate Tokens and blocks raw Kyber counts > 50 from becoming Rebirth levels', () => {
+    // Direct parseHudRebirthToken rejects raw Kyber counts > 50 (such as 68, 85, 315)
+    expect(parseHudRebirthToken('1')).toBe(1);
+    expect(parseHudRebirthToken('50')).toBe(50);
+    expect(parseHudRebirthToken('09')).toBe(9);
+    expect(parseHudRebirthToken('0')).toBeNull();
+    expect(parseHudRebirthToken('51')).toBeNull();
+    expect(parseHudRebirthToken('68')).toBeNull();
+    expect(parseHudRebirthToken('85')).toBeNull();
+    expect(parseHudRebirthToken('315')).toBeNull();
+
+    // Separated-box RB 0 (or missed RB OCR): Kyber (in middle column) + Syndicate Tokens (right column)
+    const rb0SeparatedSmallKyber = parseHudCropFromTextBoxes(
+      [
+        box(28, 100, 170, 144, '15.26T'),
+        box(190, 102, 270, 120, '74.02K'),
+        box(290, 102, 355, 120, '895'),
+        box(260, 126, 305, 144, '18'),
+        box(335, 126, 415, 144, '2.56K'),
+      ],
+      512,
+      220
+    );
+    expect(rb0SeparatedSmallKyber.rebirthLevel).toBeUndefined();
+    expect(rb0SeparatedSmallKyber.kyberCrystalsText).toBe('18');
+
+    // Separated-box RB 0 with Kyber > 50 shifted left + Syndicate Tokens never parses Kyber as RB
+    for (const ky of ['68', '85', '315']) {
+      const rb0Shifted = parseHudCropFromTextBoxes(
+        [
+          box(28, 100, 170, 144, '15.26T'),
+          box(190, 102, 270, 120, '74.02K'),
+          box(290, 102, 355, 120, '895'),
+          box(190, 126, 235, 144, ky),
+          box(290, 126, 365, 144, '2.56K'),
+        ],
+        512,
+        220
+      );
+      expect(rb0Shifted.rebirthLevel, `ky=${ky} must not become RB`).toBeUndefined();
+      expect(rb0Shifted.kyberCrystalsText, `ky=${ky} must stay Kyber`).toBe(ky);
+    }
+
+    // Merged top row with RB 0 bottom row starting in Kyber column (Kyber + Syndicate Tokens)
+    const rb0MergedTop = parseHudCropFromTextBoxes(
+      [
+        box(30, 80, 420, 115, '10.85T 15.07K 2.02K'),
+        box(300, 125, 345, 155, '24'),
+        box(370, 125, 445, 155, '2.56K'),
+      ],
+      840,
+      280
+    );
+    expect(rb0MergedTop.rebirthLevel).toBeUndefined();
+    expect(rb0MergedTop.kyberCrystalsText).toBe('24');
+
+    // Merged top row with merged bottom-row Kyber + Syndicate box starting in Kyber column
+    const rb0MergedBot = parseHudCropFromTextBoxes(
+      [
+        box(30, 80, 420, 115, '10.85T 15.07K 2.02K'),
+        box(300, 125, 445, 155, '48 2.56K'),
+      ],
+      840,
+      280
+    );
+    expect(rb0MergedBot.rebirthLevel).toBeUndefined();
+    expect(rb0MergedBot.kyberCrystalsText).toBe('48');
+  });
+
+  it('matches Qi Credits and Qi/s income with shared multi-character suffix regex and rejects stray Q/A endings', () => {
+    expect(HUD_METRIC_SUFFIX_RE.test('12.50Qi')).toBe(true);
+    expect(HUD_METRIC_SUFFIX_RE.test('4.20Qa')).toBe(true);
+    expect(HUD_METRIC_SUFFIX_RE.test('99.1T')).toBe(true);
+    expect(HUD_METRIC_SUFFIX_RE.test('12.5Q')).toBe(false);
+    expect(HUD_METRIC_SUFFIX_RE.test('12.5A')).toBe(false);
+
+    // scoreHudCompleteness awards the +2 suffix bonus to Qi/Qa/T/B/M/K, not stray Q/A
+    expect(scoreHudCompleteness({ creditsText: '12.50Qi', companions: [] })).toBe(4);
+    expect(scoreHudCompleteness({ creditsText: '12.50Qa', companions: [] })).toBe(4);
+    expect(scoreHudCompleteness({ creditsText: '12.50Q', companions: [] })).toBe(2);
+    expect(scoreHudCompleteness({ creditsText: '12.50A', companions: [] })).toBe(2);
+
+    // Merged top row starting with Qi Credits
+    const qiMerged = parseHudCropFromTextBoxes(
+      [
+        box(30, 80, 420, 115, '4.82Qi 15.07K 2.02K'),
+        box(180, 125, 360, 155, '40 46'),
+      ],
+      840,
+      280
+    );
+    expect(qiMerged.creditsText).toBe('4.82Qi');
+    expect(qiMerged.upgradeChipsText).toBe('15.07K');
+    expect(qiMerged.novaCrystalsText).toBe('2.02K');
+    expect(qiMerged.rebirthLevel).toBe(40);
+    expect(qiMerged.kyberCrystalsText).toBe('46');
+
+    // Droid card with Qi/s income line
+    const qiCard = parseTextFirstFrame(
+      [
+        box(360, 42, 540, 68, 'X WORK 18/25'),
+        box(80, 72, 260, 108, 'GONK'),
+        box(80, 112, 230, 134, 'SCOURGE MYTHIC'),
+        box(80, 150, 230, 174, '1.25Qi/s'),
+        box(360, 158, 535, 184, 'LOUNGE 3/9'),
+        box(360, 238, 445, 264, 'SELL'),
+        box(360, 278, 535, 304, 'O CLOSE'),
+      ],
+      640,
+      360
+    );
+    expect(qiCard.screenKind).toBe('droid_card');
+    expect(qiCard.scan.rois?.droid_card_income).toContain('1.25Qi/s');
   });
 });

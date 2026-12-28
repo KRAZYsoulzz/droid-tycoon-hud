@@ -785,7 +785,7 @@ export function parseTextFirstFrame(
       const stripped = stripRightButtonTokens(line.cleanText);
       if (!stripped) continue;
       metaLines.push(stripped);
-      if (/\d+(?:[.,]\d+)?\s*[KMBTQA]?\s*\/\s*[s5]\b/i.test(stripped)) {
+      if (INCOME_PER_SEC_RE.test(stripped)) {
         incomeLines.push(stripped);
       }
     }
@@ -844,16 +844,26 @@ export function parseTextFirstFrame(
   };
 }
 
-export function parseHudRebirthToken(rawRb: string): number | null {
+const HUD_METRIC_SUFFIX_PATTERN = '(?:Qi|Qa|T|B|M|K)';
+export const HUD_METRIC_SUFFIX_RE = new RegExp(`${HUD_METRIC_SUFFIX_PATTERN}$`, 'i');
+const INCOME_PER_SEC_RE = new RegExp(
+  `\\d+(?:[.,]\\d+)?\\s*${HUD_METRIC_SUFFIX_PATTERN}?\\s*\\/\\s*[s5]\\b`,
+  'i'
+);
+
+export function parseHudRebirthToken(rawRb: string, allowIconPrefix = false): number | null {
   const trimmed = rawRb.trim();
   const directMatch = trimmed.match(/^(\d{1,2})$/);
   if (directMatch) {
     const val = Number(directMatch[1]);
     if (val >= 1 && val <= 50) return val;
   }
-  const prefixed2 = trimmed.match(/^[035689]([1-4]\d|50)$/);
+  if (!allowIconPrefix) return null;
+  // Only strip a leading circular RB arrow icon misread as 0 or 6 when explicitly
+  // anchored in the Rebirth column (prevents raw Kyber counts > 50 like 68/85/315 from parsing as RB).
+  const prefixed2 = trimmed.match(/^[06]([1-4]\d|50)$/);
   if (prefixed2) return Number(prefixed2[1]);
-  const prefixed1 = trimmed.match(/^[6789]([1-9])$/);
+  const prefixed1 = trimmed.match(/^6([1-9])$/);
   if (prefixed1) return Number(prefixed1[1]);
   return null;
 }
@@ -895,67 +905,6 @@ export function getHudRebirthRequiredFrames(
   return 3;
 }
 
-export function isolateHudTextRgba(rgba: Uint8Array): Uint8Array {
-  const out = new Uint8Array(rgba.length);
-  const clamp01 = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : x);
-  for (let i = 0; i < rgba.length; i += 4) {
-    const r = rgba[i];
-    const g = rgba[i + 1];
-    const b = rgba[i + 2];
-    const maxC = r > g ? (r > b ? r : b) : g > b ? g : b;
-    const minC = r < g ? (r < b ? r : b) : g < b ? g : b;
-
-    const wLum = clamp01((minC - 172) / 50);
-    const wSat = clamp01((65 - (maxC - minC)) / 38);
-    const whiteScore = wLum * wSat;
-
-    const gLum = clamp01((g - 145) / 55);
-    const gDomR = clamp01((g - r - 18) / 32);
-    const gDomB = clamp01((g - b - 14) / 28);
-    const greenScore = gLum * gDomR * gDomB;
-
-    const score = whiteScore > greenScore ? whiteScore : greenScore;
-    const v = Math.round(255 * score);
-    out[i] = v;
-    out[i + 1] = v;
-    out[i + 2] = v;
-    out[i + 3] = 255;
-  }
-  return out;
-}
-
-/**
- * Auto-stretched purple-channel isolator for low-contrast SCOURGE / GALACTIC tier text
- * sitting on hot-pink Mythic or bright-orange Legendary card headers.
- */
-export function isolatePurpleTierRgba(rgba: Uint8Array): Uint8Array {
-  const pxCount = Math.floor(rgba.length / 4);
-  if (pxCount === 0) return new Uint8Array(0);
-  const scores = new Float32Array(pxCount);
-  let minS = Infinity;
-  let maxS = -Infinity;
-  for (let p = 0; p < pxCount; p++) {
-    const i = p * 4;
-    const val = rgba[i + 2] - 0.55 * rgba[i] - 0.45 * rgba[i + 1];
-    scores[p] = val;
-    if (val < minS) minS = val;
-    if (val > maxS) maxS = val;
-  }
-  const span = Math.max(1, maxS - minS);
-  const out = new Uint8Array(rgba.length);
-  for (let p = 0; p < pxCount; p++) {
-    const norm = (scores[p] - minS) / span;
-    const clamped = Math.max(0, Math.min(1, (norm - 0.45) / 0.55));
-    const v = Math.round(clamped * 255);
-    const i = p * 4;
-    out[i] = v;
-    out[i + 1] = v;
-    out[i + 2] = v;
-    out[i + 3] = 255;
-  }
-  return out;
-}
-
 export function mergeHudUpdates(
   primary: ParsedHudUpdate,
   fallback: ParsedHudUpdate
@@ -975,22 +924,79 @@ export function mergeHudUpdates(
   };
 }
 
-function assignBottomRowTokens(hud: ParsedHudUpdate, rawBotTokens: string[]): void {
-  const tokens =
-    rawBotTokens.length >= 3 && /^0+$/.test(rawBotTokens[0])
-      ? rawBotTokens.slice(1)
-      : rawBotTokens;
+interface HudNumericBox {
+  line: SpatialLine;
+  cleaned: string;
+  tokens: string[];
+  single: string | null | undefined;
+}
+
+interface BottomRowAnchors {
+  rbColMaxX?: number;
+}
+
+function assignBottomRowTokens(
+  hud: ParsedHudUpdate,
+  botRowBoxes: HudNumericBox[],
+  anchors: BottomRowAnchors = {}
+): void {
+  const rawEntries = botRowBoxes.flatMap((b) => {
+    const list = b.tokens.length > 0 ? b.tokens : b.single ? [b.single] : [];
+    return list.map((token, idx) => ({
+      token,
+      line: b.line,
+      fromMergedBox: list.length >= 2,
+      tokenIndexInBox: idx,
+    }));
+  });
+  const entries =
+    rawEntries.length >= 3 && /^0+$/.test(rawEntries[0].token)
+      ? rawEntries.slice(1)
+      : rawEntries;
   const cleanKyber = (tok: string) => tok.replace(/^0+(\d+)$/, '$1');
 
-  // Bottom row now has up to 3 icons: RB | Kyber | Syndicate Tokens (e.g. 25 | 48 | 2.56K).
-  // Only assign rebirthLevel when 2+ tokens are present (at RB 0, the green RB icon is hidden so only Kyber shows).
-  // Always read Kyber from tokens[1] so Syndicate Tokens in tokens[2] never overwrite Kyber!
-  if (tokens.length >= 2) {
-    const rbVal = parseHudRebirthToken(tokens[0]);
+  if (entries.length === 0) return;
+
+  // Bottom row has up to 3 columns: RB | Kyber | Syndicate Tokens (e.g. 25 | 48 | 2.56K).
+  // At RB 0 or when OCR misses the RB digit, only Kyber (or Kyber + Syndicate) appears.
+  if (entries.length === 1) {
+    hud.kyberCrystalsText = cleanKyber(entries[0].token);
+    return;
+  }
+
+  const first = entries[0];
+  const second = entries[1];
+  const inRbColumn =
+    anchors.rbColMaxX === undefined || first.line.nx0 < anchors.rbColMaxX;
+
+  if (!inRbColumn) {
+    // First token starts in the Kyber column (RB column is absent): keep RB unset
+    // and assign the first token to Kyber so Syndicate Tokens never shift into Kyber.
+    hud.kyberCrystalsText = cleanKyber(first.token);
+    return;
+  }
+
+  // Only allow circular-arrow icon-prefix stripping (e.g. "620 20", "69 18") when all 3 columns
+  // are present OR when RB + Kyber were merged into one box anchored in the RB column and Kyber has no metric suffix.
+  const allowIconPrefix =
+    entries.length >= 3 ||
+    (first.fromMergedBox && !HUD_METRIC_SUFFIX_RE.test(second.token));
+  const rbVal = parseHudRebirthToken(first.token, allowIconPrefix);
+
+  if (entries.length >= 3) {
     if (rbVal !== null) hud.rebirthLevel = rbVal;
-    hud.kyberCrystalsText = cleanKyber(tokens[1]);
-  } else if (tokens.length === 1) {
-    hud.kyberCrystalsText = cleanKyber(tokens[0]);
+    hud.kyberCrystalsText = cleanKyber(second.token);
+    return;
+  }
+
+  // Exactly 2 tokens anchored in the RB column:
+  // If tokens[0] fails RB validation (e.g. Kyber > 50 shifted left at RB 0 alongside Syndicate Tokens),
+  // keep rebirthLevel unset and assign tokens[0] to Kyber instead of shifting Syndicate Tokens into Kyber.
+  if (rbVal !== null) {
+    hud.rebirthLevel = rbVal;
+    hud.kyberCrystalsText = cleanKyber(second.token);
+  } else {
+    hud.kyberCrystalsText = cleanKyber(first.token);
   }
 }
 
@@ -1061,17 +1067,18 @@ export function parseHudCropFromTextBoxes(
       b.tokens.length >= 2 &&
       b.line.nx0 < 0.45 &&
       b.line.cy < 0.78 &&
-      /[KMBTQA]$/i.test(b.tokens[0])
+      HUD_METRIC_SUFFIX_RE.test(b.tokens[0])
   );
 
   if (mergedTopRow) {
     hud.creditsText = mergedTopRow.tokens[0];
     hud.upgradeChipsText = mergedTopRow.tokens[1];
+    let novaRight: HudNumericBox | undefined;
     if (mergedTopRow.tokens.length >= 3) {
       hud.novaCrystalsText = mergedTopRow.tokens[2];
     } else {
       // Check for a separate Nova box on the same horizontal row to the right
-      const novaRight = numericBoxes
+      novaRight = numericBoxes
         .filter(
           (b) =>
             b !== mergedTopRow &&
@@ -1095,24 +1102,29 @@ export function parseHudCropFromTextBoxes(
 
     // Take only the first vertical row directly below Credits/Chips/Nova (never player level like "262" further down!)
     const firstBotY = botBoxes[0]?.line.cy;
-    const botTokens = (
+    const botRowBoxes = (
       firstBotY !== undefined
         ? botBoxes.filter((b) => Math.abs(b.line.cy - firstBotY) <= Math.max(0.05, b.line.h * 1.1))
         : []
-    )
-      .sort((a, b) => a.line.nx0 - b.line.nx0)
-      .flatMap((b) => (b.tokens.length > 0 ? b.tokens : b.single ? [b.single] : []));
+    ).sort((a, b) => a.line.nx0 - b.line.nx0);
 
-    assignBottomRowTokens(hud, botTokens);
+    const rbColMaxX =
+      novaRight !== undefined
+        ? (mergedTopRow.line.nx0 + mergedTopRow.line.w * 0.45 + novaRight.line.nx0) / 2
+        : mergedTopRow.tokens.length >= 3
+          ? mergedTopRow.line.nx0 + mergedTopRow.line.w * 0.58
+          : mergedTopRow.line.nx1 - 0.02;
+
+    assignBottomRowTokens(hud, botRowBoxes, { rbColMaxX });
     return hud;
   }
 
-  // Separated-box layout: 1. Credits = leftmost tall metric box (typically x0 < 0.55 and tallest height, or has K/M/B/T/Qa)
+  // Separated-box layout: 1. Credits = leftmost tall metric box (typically x0 < 0.55 and tallest height, or has K/M/B/T/Qa/Qi)
   const creditCandidate = [...numericBoxes]
     .filter((b) => b.line.cx < 0.62 && b.line.cy < 0.78)
     .sort((a, b) => {
-      const aHasSuffix = /[KMBTQA]$/i.test(a.tokens[0] ?? a.single ?? '') ? 1 : 0;
-      const bHasSuffix = /[KMBTQA]$/i.test(b.tokens[0] ?? b.single ?? '') ? 1 : 0;
+      const aHasSuffix = HUD_METRIC_SUFFIX_RE.test(a.tokens[0] ?? a.single ?? '') ? 1 : 0;
+      const bHasSuffix = HUD_METRIC_SUFFIX_RE.test(b.tokens[0] ?? b.single ?? '') ? 1 : 0;
       // Strongly prefer taller + leftmost box (Credits font is ~2x taller than Chips/Nova/Rebirth!)
       const aScore = a.line.h * 8 + (1 - a.line.nx0) * 1.4 + aHasSuffix * 0.6;
       const bScore = b.line.h * 8 + (1 - b.line.nx0) * 1.4 + bHasSuffix * 0.6;
@@ -1122,7 +1134,7 @@ export function parseHudCropFromTextBoxes(
   if (!creditCandidate) return hud;
   const creditVal = creditCandidate.tokens[0] ?? creditCandidate.single;
   if (!creditVal) return hud;
-  const creditHasSuffix = /(?:Qi|Qa|T|B|M|K)$/i.test(creditVal);
+  const creditHasSuffix = HUD_METRIC_SUFFIX_RE.test(creditVal);
   const creditRightX = creditCandidate.line.nx1;
   const creditMidY = creditCandidate.line.cy;
 
@@ -1170,12 +1182,20 @@ export function parseHudCropFromTextBoxes(
   ).sort((a, b) => a.line.nx0 - b.line.nx0);
 
   const topTokens = topRowBoxes.flatMap((b) => (b.tokens.length > 0 ? b.tokens : b.single ? [b.single] : []));
-  const botTokens = botRowBoxes.flatMap((b) => (b.tokens.length > 0 ? b.tokens : b.single ? [b.single] : []));
 
   if (topTokens.length >= 1) hud.upgradeChipsText = topTokens[0];
   if (topTokens.length >= 2) hud.novaCrystalsText = topTokens[1];
 
-  assignBottomRowTokens(hud, botTokens);
+  const chipsBox = topRowBoxes[0]?.line;
+  const novaBox = topRowBoxes[1]?.line;
+  const rbColMaxX =
+    chipsBox && novaBox
+      ? (chipsBox.nx0 + novaBox.nx0) / 2
+      : chipsBox
+        ? chipsBox.nx0 + Math.max(0.05, chipsBox.w * 0.55)
+        : creditRightX + 0.12;
+
+  assignBottomRowTokens(hud, botRowBoxes, { rbColMaxX });
 
   return hud;
 }

@@ -4,9 +4,16 @@ use ort::session::builder::GraphOptimizationLevel;
 use ort::session::Session;
 use ort::value::Tensor;
 use serde::Serialize;
+use std::ops::Range;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
+
+const REC_HEIGHT: usize = 48;
+const REC_MAX_BATCH_SIZE: usize = 8;
+const REC_MAX_WIDTH_RATIO: f32 = 1.35;
+const REC_MIN_WIDTH_SPREAD: usize = 32;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct OcrTextBox {
@@ -29,6 +36,25 @@ pub struct OcrDetectResult {
     pub error: Option<String>,
 }
 
+impl OcrDetectResult {
+    fn err(
+        elapsed_ms: u64,
+        resized_image_width: usize,
+        resized_image_height: usize,
+        message: impl Into<String>,
+    ) -> Self {
+        Self {
+            ok: false,
+            elapsed_ms,
+            texts: vec![],
+            resized_image_width,
+            resized_image_height,
+            engine: "rust_ort_paddle".into(),
+            error: Some(message.into()),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PaddleEngineStatus {
@@ -41,12 +67,13 @@ pub struct PaddleEngineStatus {
 
 struct PaddleEngine {
     _env: Environment,
-    det: Session,
-    rec: Session,
+    det: Mutex<Session>,
+    rec: Mutex<Session>,
     dict: Vec<String>,
+    rec_supports_batch: AtomicBool,
 }
 
-static ENGINE: OnceLock<Mutex<Option<PaddleEngine>>> = OnceLock::new();
+static ENGINE: OnceLock<PaddleEngine> = OnceLock::new();
 static STATUS: OnceLock<Mutex<PaddleEngineStatus>> = OnceLock::new();
 
 fn status_cell() -> &'static Mutex<PaddleEngineStatus> {
@@ -62,13 +89,30 @@ fn status_cell() -> &'static Mutex<PaddleEngineStatus> {
 }
 
 pub fn get_status() -> PaddleEngineStatus {
-    status_cell().lock().unwrap().clone()
+    crate::lock_or_recover(status_cell(), "ocr::STATUS").clone()
+}
+
+fn build_ort_session(
+    env: &Environment,
+    model_label: &str,
+    model_path: &Path,
+) -> Result<Session, String> {
+    Session::builder(env)
+        .map_err(|e| e.to_string())?
+        .with_optimization_level(GraphOptimizationLevel::Level3)
+        .map_err(|e| e.to_string())?
+        .with_intra_threads(2)
+        .map_err(|e| e.to_string())?
+        .with_inter_threads(1)
+        .map_err(|e| e.to_string())?
+        .commit_from_file(model_path)
+        .map_err(|e| format!("Failed loading {model_label} model {}: {e}", model_path.display()))
 }
 
 pub fn init_engine(models_dir: &Path) -> Result<u64, String> {
     {
-        let mut st = status_cell().lock().unwrap();
-        if st.ready {
+        let mut st = crate::lock_or_recover(status_cell(), "ocr::STATUS");
+        if st.ready || ENGINE.get().is_some() {
             return Ok(st.init_ms);
         }
         st.loading = true;
@@ -91,42 +135,23 @@ pub fn init_engine(models_dir: &Path) -> Result<u64, String> {
             .build()
             .map_err(|e| format!("Failed creating ORT environment: {e}"))?;
 
-        let det = Session::builder(&env)
-            .map_err(|e| e.to_string())?
-            .with_optimization_level(GraphOptimizationLevel::Level3)
-            .map_err(|e| e.to_string())?
-            .with_intra_threads(2)
-            .map_err(|e| e.to_string())?
-            .with_inter_threads(1)
-            .map_err(|e| e.to_string())?
-            .commit_from_file(&det_path)
-            .map_err(|e| format!("Failed loading det model {}: {e}", det_path.display()))?;
-
-        let rec = Session::builder(&env)
-            .map_err(|e| e.to_string())?
-            .with_optimization_level(GraphOptimizationLevel::Level3)
-            .map_err(|e| e.to_string())?
-            .with_intra_threads(2)
-            .map_err(|e| e.to_string())?
-            .with_inter_threads(1)
-            .map_err(|e| e.to_string())?
-            .commit_from_file(&rec_path)
-            .map_err(|e| format!("Failed loading rec model {}: {e}", rec_path.display()))?;
+        let det = build_ort_session(&env, "det", &det_path)?;
+        let rec = build_ort_session(&env, "rec", &rec_path)?;
 
         Ok(PaddleEngine {
             _env: env,
-            det,
-            rec,
+            det: Mutex::new(det),
+            rec: Mutex::new(rec),
             dict,
+            rec_supports_batch: AtomicBool::new(true),
         })
     })();
 
     let elapsed = t0.elapsed().as_millis() as u64;
     match init_res {
         Ok(engine) => {
-            let cell = ENGINE.get_or_init(|| Mutex::new(None));
-            *cell.lock().unwrap() = Some(engine);
-            let mut st = status_cell().lock().unwrap();
+            let _ = ENGINE.set(engine);
+            let mut st = crate::lock_or_recover(status_cell(), "ocr::STATUS");
             st.ready = true;
             st.loading = false;
             st.error = None;
@@ -134,7 +159,7 @@ pub fn init_engine(models_dir: &Path) -> Result<u64, String> {
             Ok(elapsed)
         }
         Err(err) => {
-            let mut st = status_cell().lock().unwrap();
+            let mut st = crate::lock_or_recover(status_cell(), "ocr::STATUS");
             st.ready = false;
             st.loading = false;
             st.error = Some(err.clone());
@@ -293,6 +318,22 @@ fn crop_rgba(src: &[u8], sw: usize, x0: usize, y0: usize, x1: usize, y1: usize) 
         out[d_off..d_off + cw * 4].copy_from_slice(&src[s_off..s_off + cw * 4]);
     }
     out
+}
+
+fn validate_rec_tensor_shape(shape: &[i64], slice_len: usize) -> Option<(usize, usize)> {
+    if shape.len() < 3 {
+        return None;
+    }
+    let seq_len = usize::try_from(shape[1]).ok()?;
+    let num_classes = usize::try_from(shape[2]).ok()?;
+    if seq_len == 0 || num_classes == 0 {
+        return None;
+    }
+    let needed = seq_len.checked_mul(num_classes)?;
+    if slice_len < needed {
+        return None;
+    }
+    Some((seq_len, num_classes))
 }
 
 fn decode_ctc(dict: &[String], data: &[f32], seq_len: usize, num_classes: usize) -> (String, f32) {
@@ -463,46 +504,258 @@ fn group_boxes_by_row(lines: Vec<OcrTextBox>) -> Vec<OcrTextBox> {
     merged
 }
 
-pub fn detect_rgba(rgba: &[u8], width: usize, height: usize) -> OcrDetectResult {
-    let t0 = Instant::now();
-    if width == 0 || height == 0 || rgba.len() < width * height * 4 {
-        return OcrDetectResult {
-            ok: false,
-            elapsed_ms: 0,
-            texts: vec![],
-            resized_image_width: width,
-            resized_image_height: height,
-            engine: "rust_ort_paddle".into(),
-            error: Some("Truncated or empty RGBA buffer".into()),
-        };
+struct PreparedRecBox {
+    orig_idx: usize,
+    x0: usize,
+    y0: usize,
+    x1: usize,
+    y1: usize,
+    rec_w: usize,
+    chw: Vec<f32>,
+}
+
+/// Partitions width-sorted recognition boxes into bounded micro-batches.
+/// Caps batch size to `REC_MAX_BATCH_SIZE` and bounds width spread so wide boxes
+/// do not force excessive right-edge zero padding on narrow boxes.
+fn plan_rec_batches(sorted_widths: &[usize]) -> Vec<Range<usize>> {
+    let mut batches = Vec::new();
+    let mut start = 0usize;
+    while start < sorted_widths.len() {
+        let first_w = sorted_widths[start];
+        let max_allowed_w = (((first_w as f32) * REC_MAX_WIDTH_RATIO).ceil() as usize)
+            .max(first_w.saturating_add(REC_MIN_WIDTH_SPREAD));
+        let mut end = start + 1;
+        while end < sorted_widths.len()
+            && (end - start) < REC_MAX_BATCH_SIZE
+            && sorted_widths[end] <= max_allowed_w
+        {
+            end += 1;
+        }
+        batches.push(start..end);
+        start = end;
+    }
+    batches
+}
+
+/// Packs a micro-batch of CHW BGR float32 crops into `[batch, 3, rec_h, batch_max_w]`
+/// with right-edge zero padding (`0.0f32`, matching standard PP-OCRv4 `[-1.0, 1.0]` padding).
+fn pack_rec_batch_chw(batch: &[PreparedRecBox], rec_h: usize) -> (Vec<f32>, usize) {
+    let batch_len = batch.len();
+    let max_w = batch.iter().map(|b| b.rec_w).max().unwrap_or(0);
+    let dst_plane = rec_h * max_w;
+    let dst_item_stride = 3 * dst_plane;
+    let mut out = vec![0.0f32; batch_len * dst_item_stride];
+
+    for (b_idx, item) in batch.iter().enumerate() {
+        let src_w = item.rec_w;
+        let src_plane = rec_h * src_w;
+        let item_dst_base = b_idx * dst_item_stride;
+        for c in 0..3 {
+            let src_c_base = c * src_plane;
+            let dst_c_base = item_dst_base + c * dst_plane;
+            if src_w == max_w {
+                out[dst_c_base..dst_c_base + dst_plane]
+                    .copy_from_slice(&item.chw[src_c_base..src_c_base + src_plane]);
+            } else {
+                for y in 0..rec_h {
+                    let s_off = src_c_base + y * src_w;
+                    let d_off = dst_c_base + y * max_w;
+                    out[d_off..d_off + src_w].copy_from_slice(&item.chw[s_off..s_off + src_w]);
+                }
+            }
+        }
+    }
+    (out, max_w)
+}
+
+/// Runs a single `[1, 3, rec_h, rec_w]` CHW buffer through `engine.rec`, locking `rec`
+/// only for `rec.run` and logit extraction, then running `decode_ctc` outside the lock.
+fn run_rec_single(
+    engine: &PaddleEngine,
+    rec_w: usize,
+    rec_h: usize,
+    chw: Vec<f32>,
+) -> Result<(String, f32), String> {
+    let rec_tensor = Tensor::from_array(([1usize, 3, rec_h, rec_w], chw))
+        .map_err(|e| format!("Failed creating rec tensor: {e}"))?;
+
+    let (logits, seq_len, num_classes) = {
+        let mut rec = crate::lock_or_recover(&engine.rec, "ocr::ENGINE.rec");
+        let rec_outputs = rec
+            .run(ort::inputs![rec_tensor])
+            .map_err(|e| format!("PaddleOCR rec run failed: {e}"))?;
+        let (r_shape, r_slice) = rec_outputs[0]
+            .try_extract_tensor::<f32>()
+            .map_err(|e| format!("Failed extracting rec output: {e}"))?;
+        let (seq_len, num_classes) = validate_rec_tensor_shape(&r_shape, r_slice.len())
+            .ok_or_else(|| format!("Invalid rec output shape: {:?}", r_shape))?;
+        let needed = seq_len * num_classes;
+        (r_slice[..needed].to_vec(), seq_len, num_classes)
+    };
+
+    Ok(decode_ctc(&engine.dict, &logits, seq_len, num_classes))
+}
+
+/// Runs a width-grouped micro-batch through `engine.rec`, locking `rec` only for `rec.run`
+/// and logit extraction, then decoding CTC outside the lock.
+fn try_run_rec_batch(
+    engine: &PaddleEngine,
+    batch: &[PreparedRecBox],
+) -> Result<Vec<(String, f32)>, String> {
+    let batch_len = batch.len();
+    let (packed, max_w) = pack_rec_batch_chw(batch, REC_HEIGHT);
+    let batch_tensor = Tensor::from_array(([batch_len, 3, REC_HEIGHT, max_w], packed))
+        .map_err(|e| format!("Failed creating batched rec tensor: {e}"))?;
+
+    let (logits, seq_len, num_classes) = {
+        let mut rec = crate::lock_or_recover(&engine.rec, "ocr::ENGINE.rec");
+        let rec_outputs = rec
+            .run(ort::inputs![batch_tensor])
+            .map_err(|e| format!("Batched PaddleOCR rec run failed: {e}"))?;
+        let (r_shape, r_slice) = rec_outputs[0]
+            .try_extract_tensor::<f32>()
+            .map_err(|e| format!("Failed extracting batched rec output: {e}"))?;
+        if r_shape.len() < 3 || usize::try_from(r_shape[0]).ok() != Some(batch_len) {
+            return Err(format!("Unexpected batched rec output shape: {:?}", r_shape));
+        }
+        let (seq_len, num_classes) = validate_rec_tensor_shape(&r_shape, r_slice.len())
+            .ok_or_else(|| format!("Invalid batched rec output shape: {:?}", r_shape))?;
+        let item_elems = seq_len
+            .checked_mul(num_classes)
+            .ok_or_else(|| format!("Overflow in batched rec output shape: {:?}", r_shape))?;
+        let total_elems = batch_len
+            .checked_mul(item_elems)
+            .ok_or_else(|| format!("Overflow in batched rec output total size: {:?}", r_shape))?;
+        if r_slice.len() < total_elems {
+            return Err(format!(
+                "Invalid batched rec output size: {} < {}",
+                r_slice.len(),
+                total_elems
+            ));
+        }
+        (r_slice[..total_elems].to_vec(), seq_len, num_classes)
+    };
+
+    let item_stride = seq_len * num_classes;
+    let mut results = Vec::with_capacity(batch_len);
+    for b_idx in 0..batch_len {
+        let slice = &logits[b_idx * item_stride..(b_idx + 1) * item_stride];
+        results.push(decode_ctc(&engine.dict, slice, seq_len, num_classes));
+    }
+    Ok(results)
+}
+
+/// Recognizes a micro-batch with automatic fallback to batch-1 if the loaded `rec` model
+/// rejects a dynamic batch dimension greater than 1.
+fn recognize_micro_batch(
+    engine: &PaddleEngine,
+    batch: &[PreparedRecBox],
+) -> Vec<Option<(String, f32)>> {
+    let allow_batch = batch.len() > 1 && engine.rec_supports_batch.load(Ordering::Relaxed);
+    recognize_micro_batch_with_mode(engine, batch, allow_batch)
+}
+
+fn recognize_micro_batch_with_mode(
+    engine: &PaddleEngine,
+    batch: &[PreparedRecBox],
+    allow_batch: bool,
+) -> Vec<Option<(String, f32)>> {
+    if allow_batch && batch.len() > 1 {
+        if let Ok(decoded) = try_run_rec_batch(engine, batch) {
+            return decoded.into_iter().map(Some).collect();
+        }
+        let mut fallback = Vec::with_capacity(batch.len());
+        let mut any_ok = false;
+        for item in batch {
+            match run_rec_single(engine, item.rec_w, REC_HEIGHT, item.chw.clone()) {
+                Ok(res) => {
+                    any_ok = true;
+                    fallback.push(Some(res));
+                }
+                Err(_) => fallback.push(None),
+            }
+        }
+        if any_ok {
+            engine.rec_supports_batch.store(false, Ordering::Relaxed);
+        }
+        return fallback;
     }
 
-    let Some(cell) = ENGINE.get() else {
-        return OcrDetectResult {
-            ok: false,
-            elapsed_ms: 0,
-            texts: vec![],
-            resized_image_width: width,
-            resized_image_height: height,
-            engine: "rust_ort_paddle".into(),
-            error: Some("PaddleOCR still warming up".into()),
-        };
+    batch
+        .iter()
+        .map(|item| run_rec_single(engine, item.rec_w, REC_HEIGHT, item.chw.clone()).ok())
+        .collect()
+}
+
+pub(crate) fn rect_intersects_any(
+    bx0: f32,
+    by0: f32,
+    bx1: f32,
+    by1: f32,
+    skip_rects: &[(f32, f32, f32, f32)],
+) -> bool {
+    skip_rects.iter().any(|&(sx0, sy0, sx1, sy1)| {
+        sx1 > sx0 && sy1 > sy0 && bx0 < sx1 && bx1 > sx0 && by0 < sy1 && by1 > sy0
+    })
+}
+
+pub(crate) fn box_intersects_skip_rects(
+    tb: &OcrTextBox,
+    img_w: usize,
+    img_h: usize,
+    skip_rects: &[(f32, f32, f32, f32)],
+) -> bool {
+    if skip_rects.is_empty() {
+        return false;
+    }
+    let rw = img_w.max(1) as f32;
+    let rh = img_h.max(1) as f32;
+    let bx0 = tb.bbox.iter().map(|p| p[0]).fold(f32::INFINITY, f32::min) / rw;
+    let by0 = tb.bbox.iter().map(|p| p[1]).fold(f32::INFINITY, f32::min) / rh;
+    let bx1 = tb.bbox.iter().map(|p| p[0]).fold(f32::NEG_INFINITY, f32::max) / rw;
+    let by1 = tb.bbox.iter().map(|p| p[1]).fold(f32::NEG_INFINITY, f32::max) / rh;
+    rect_intersects_any(bx0, by0, bx1, by1, skip_rects)
+}
+
+/// Drops raw OCR boxes intersecting any normalized `(x0, y0, x1, y1)` skip rectangle before
+/// grouping boxes on the same horizontal midline into rows.
+pub(crate) fn filter_and_group_boxes(
+    raw_lines: Vec<OcrTextBox>,
+    img_w: usize,
+    img_h: usize,
+    skip_rects: &[(f32, f32, f32, f32)],
+) -> Vec<OcrTextBox> {
+    let filtered = if skip_rects.is_empty() {
+        raw_lines
+    } else {
+        raw_lines
+            .into_iter()
+            .filter(|tb| !box_intersects_skip_rects(tb, img_w, img_h, skip_rects))
+            .collect()
+    };
+    group_boxes_by_row(filtered)
+}
+
+pub fn detect_rgba(rgba: &[u8], width: usize, height: usize) -> OcrDetectResult {
+    detect_rgba_excluding(rgba, width, height, &[])
+}
+
+pub fn detect_rgba_excluding(
+    rgba: &[u8],
+    width: usize,
+    height: usize,
+    skip_rects: &[(f32, f32, f32, f32)],
+) -> OcrDetectResult {
+    let t0 = Instant::now();
+    if width == 0 || height == 0 || rgba.len() < width * height * 4 {
+        return OcrDetectResult::err(0, width, height, "Truncated or empty RGBA buffer");
+    }
+
+    let Some(engine) = ENGINE.get() else {
+        return OcrDetectResult::err(0, width, height, "PaddleOCR still warming up");
     };
 
-    let mut guard = cell.lock().unwrap();
-    let Some(engine) = guard.as_mut() else {
-        return OcrDetectResult {
-            ok: false,
-            elapsed_ms: 0,
-            texts: vec![],
-            resized_image_width: width,
-            resized_image_height: height,
-            engine: "rust_ort_paddle".into(),
-            error: Some("PaddleOCR unavailable".into()),
-        };
-    };
-
-    // 1. Right/bottom zero-pad to multiple of 32 for PP-OCRv4 DBNet detector (preserves aspect ratio)
+    // 1. Right/bottom zero-pad to multiple of 32 for PP-OCRv4 DBNet detector (preserves aspect ratio, lock-free CPU preprocessing).
     let det_w = (((width + 31) / 32) * 32).max(32);
     let det_h = (((height + 31) / 32) * 32).max(32);
     let padded = pad_rgba_right_bottom(rgba, width, height, det_w, det_h);
@@ -511,119 +764,137 @@ pub fn detect_rgba(rgba: &[u8], width: usize, height: usize) -> OcrDetectResult 
     let det_tensor = match Tensor::from_array(([1usize, 3, det_h, det_w], det_input_vec)) {
         Ok(t) => t,
         Err(e) => {
-            return OcrDetectResult {
-                ok: false,
-                elapsed_ms: t0.elapsed().as_millis() as u64,
-                texts: vec![],
-                resized_image_width: width,
-                resized_image_height: height,
-                engine: "rust_ort_paddle".into(),
-                error: Some(e.to_string()),
-            };
+            return OcrDetectResult::err(
+                t0.elapsed().as_millis() as u64,
+                width,
+                height,
+                e.to_string(),
+            );
         }
     };
 
-    let det_boxes = {
-        let det_outputs = match engine.det.run(ort::inputs![det_tensor]) {
+    // Lock `det` only for DBNet inference and copying the probability map out.
+    let (prob_map, out_w, out_h) = {
+        let mut det = crate::lock_or_recover(&engine.det, "ocr::ENGINE.det");
+        let det_outputs = match det.run(ort::inputs![det_tensor]) {
             Ok(o) => o,
             Err(e) => {
-                return OcrDetectResult {
-                    ok: false,
-                    elapsed_ms: t0.elapsed().as_millis() as u64,
-                    texts: vec![],
-                    resized_image_width: width,
-                    resized_image_height: height,
-                    engine: "rust_ort_paddle".into(),
-                    error: Some(e.to_string()),
-                };
+                return OcrDetectResult::err(
+                    t0.elapsed().as_millis() as u64,
+                    width,
+                    height,
+                    e.to_string(),
+                );
             }
         };
         let (shape, prob_slice) = match det_outputs[0].try_extract_tensor::<f32>() {
             Ok(v) => v,
             Err(e) => {
-                return OcrDetectResult {
-                    ok: false,
-                    elapsed_ms: t0.elapsed().as_millis() as u64,
-                    texts: vec![],
-                    resized_image_width: width,
-                    resized_image_height: height,
-                    engine: "rust_ort_paddle".into(),
-                    error: Some(e.to_string()),
-                };
+                return OcrDetectResult::err(
+                    t0.elapsed().as_millis() as u64,
+                    width,
+                    height,
+                    e.to_string(),
+                );
             }
         };
         if shape.len() < 4 {
-            return OcrDetectResult {
-                ok: false,
-                elapsed_ms: t0.elapsed().as_millis() as u64,
-                texts: vec![],
-                resized_image_width: width,
-                resized_image_height: height,
-                engine: "rust_ort_paddle".into(),
-                error: Some(format!("Unexpected det output rank: {}", shape.len())),
-            };
+            return OcrDetectResult::err(
+                t0.elapsed().as_millis() as u64,
+                width,
+                height,
+                format!("Unexpected det output rank: {}", shape.len()),
+            );
         }
         let out_h = shape[2].max(0) as usize;
         let out_w = shape[3].max(0) as usize;
-        if out_h == 0 || out_w == 0 || prob_slice.len() < out_h.saturating_mul(out_w) {
-            return OcrDetectResult {
-                ok: false,
-                elapsed_ms: t0.elapsed().as_millis() as u64,
-                texts: vec![],
-                resized_image_width: width,
-                resized_image_height: height,
-                engine: "rust_ort_paddle".into(),
-                error: Some(format!("Invalid det output shape: {}x{}", out_w, out_h)),
-            };
+        let n = out_h.saturating_mul(out_w);
+        if out_h == 0 || out_w == 0 || prob_slice.len() < n {
+            return OcrDetectResult::err(
+                t0.elapsed().as_millis() as u64,
+                width,
+                height,
+                format!("Invalid det output shape: {}x{}", out_w, out_h),
+            );
         }
-        extract_text_boxes(prob_slice, out_w, out_h, DET_DB_THRESH)
-            .into_iter()
-            .filter_map(|b| clamp_det_box_to_orig(b, out_w, out_h, det_w, det_h, width, height))
-            .collect::<Vec<_>>()
+        (prob_slice[..n].to_vec(), out_w, out_h)
     };
 
-    // 2. Recognize each detected text line at height = 48.
-    let mut raw_lines: Vec<OcrTextBox> = Vec::with_capacity(det_boxes.len());
-    for (x0, y0, x1, y1) in det_boxes {
+    // 2. Extract text boxes, clamp back to unpadded (width, height), and prepare recognition crops completely outside any lock.
+    let det_boxes: Vec<(usize, usize, usize, usize)> =
+        extract_text_boxes(&prob_map, out_w, out_h, DET_DB_THRESH)
+            .into_iter()
+            .filter_map(|b| clamp_det_box_to_orig(b, out_w, out_h, det_w, det_h, width, height))
+            .collect();
+    let mut prepared: Vec<PreparedRecBox> = Vec::with_capacity(det_boxes.len());
+    let orig_w_f = width.max(1) as f32;
+    let orig_h_f = height.max(1) as f32;
+    for (orig_idx, (x0, y0, x1, y1)) in det_boxes.into_iter().enumerate() {
         let cw = x1 - x0;
         let ch = y1 - y0;
-        let crop = crop_rgba(rgba, width, x0, y0, x1, y1);
-        let rec_h = 48usize;
-        let rec_w = (((cw as f32) * (rec_h as f32) / (ch.max(1) as f32)).round() as usize)
-            .clamp(8, 2048);
-        let rec_img = resize_rgba_bilinear(&crop, cw, ch, rec_w, rec_h);
-        let rec_vec = rgba_to_rec_bgr_chw(&rec_img, rec_w, rec_h);
-
-        let Ok(rec_tensor) = Tensor::from_array(([1usize, 3, rec_h, rec_w], rec_vec)) else {
-            continue;
-        };
-        let Ok(rec_outputs) = engine.rec.run(ort::inputs![rec_tensor]) else {
-            continue;
-        };
-        let Ok((r_shape, r_slice)) = rec_outputs[0].try_extract_tensor::<f32>() else {
-            continue;
-        };
-        if r_shape.len() < 3 {
+        if !skip_rects.is_empty()
+            && rect_intersects_any(
+                (x0 as f32) / orig_w_f,
+                (y0 as f32) / orig_h_f,
+                (x1 as f32) / orig_w_f,
+                (y1 as f32) / orig_h_f,
+                skip_rects,
+            )
+        {
             continue;
         }
-        let seq_len = r_shape[1] as usize;
-        let num_classes = r_shape[2] as usize;
-        let (text, mean) = decode_ctc(&engine.dict, r_slice, seq_len, num_classes);
-        if mean >= 0.5 && !text.trim().is_empty() {
-            raw_lines.push(OcrTextBox {
-                text,
-                mean,
-                bbox: [
-                    [x0 as f32, y0 as f32],
-                    [x1 as f32, y0 as f32],
-                    [x1 as f32, y1 as f32],
-                    [x0 as f32, y1 as f32],
-                ],
-            });
+        let crop = crop_rgba(rgba, width, x0, y0, x1, y1);
+        let rec_w = (((cw as f32) * (REC_HEIGHT as f32) / (ch.max(1) as f32)).round() as usize)
+            .clamp(8, 2048);
+        let rec_img = resize_rgba_bilinear(&crop, cw, ch, rec_w, REC_HEIGHT);
+        let chw = rgba_to_rec_bgr_chw(&rec_img, rec_w, REC_HEIGHT);
+        prepared.push(PreparedRecBox {
+            orig_idx,
+            x0,
+            y0,
+            x1,
+            y1,
+            rec_w,
+            chw,
+        });
+    }
+
+    // 3. Sort candidate boxes by resized width and recognize in bounded micro-batches.
+    prepared.sort_by_key(|b| b.rec_w);
+    let sorted_widths: Vec<usize> = prepared.iter().map(|b| b.rec_w).collect();
+    let batches = plan_rec_batches(&sorted_widths);
+
+    let mut indexed_lines: Vec<(usize, OcrTextBox)> = Vec::with_capacity(prepared.len());
+    for range in batches {
+        let batch = &prepared[range];
+        let decoded = recognize_micro_batch(engine, batch);
+        for (item, res) in batch.iter().zip(decoded.into_iter()) {
+            let Some((text, mean)) = res else {
+                continue;
+            };
+            if mean >= 0.5 && !text.trim().is_empty() {
+                indexed_lines.push((
+                    item.orig_idx,
+                    OcrTextBox {
+                        text,
+                        mean,
+                        bbox: [
+                            [item.x0 as f32, item.y0 as f32],
+                            [item.x1 as f32, item.y0 as f32],
+                            [item.x1 as f32, item.y1 as f32],
+                            [item.x0 as f32, item.y1 as f32],
+                        ],
+                    },
+                ));
+            }
         }
     }
 
-    let grouped = group_boxes_by_row(raw_lines);
+    // Restore original detection order before row grouping for deterministic equivalence.
+    indexed_lines.sort_by_key(|(orig_idx, _)| *orig_idx);
+    let raw_lines: Vec<OcrTextBox> = indexed_lines.into_iter().map(|(_, tb)| tb).collect();
+
+    let grouped = filter_and_group_boxes(raw_lines, width, height, skip_rects);
     OcrDetectResult {
         ok: true,
         elapsed_ms: t0.elapsed().as_millis() as u64,
@@ -640,15 +911,12 @@ pub fn detect_file(file_path: &str, max_width: usize) -> OcrDetectResult {
     let img = match image::open(file_path) {
         Ok(i) => i.to_rgba8(),
         Err(e) => {
-            return OcrDetectResult {
-                ok: false,
-                elapsed_ms: t0.elapsed().as_millis() as u64,
-                texts: vec![],
-                resized_image_width: 0,
-                resized_image_height: 0,
-                engine: "rust_ort_paddle".into(),
-                error: Some(format!("Failed opening image: {e}")),
-            };
+            return OcrDetectResult::err(
+                t0.elapsed().as_millis() as u64,
+                0,
+                0,
+                format!("Failed opening image: {e}"),
+            );
         }
     };
     let sw = img.width() as usize;
@@ -692,7 +960,18 @@ mod tests {
         assert!(res.error.is_some());
     }
 
-    fn make_box(x0: f32, y0: f32, x1: f32, y1: f32, text: &str, mean: f32) -> OcrTextBox {
+    fn make_box(text: &str, x0: f32, y0: f32, x1: f32, y1: f32) -> OcrTextBox {
+        make_box_with_mean(x0, y0, x1, y1, text, 0.95)
+    }
+
+    fn make_box_with_mean(
+        x0: f32,
+        y0: f32,
+        x1: f32,
+        y1: f32,
+        text: &str,
+        mean: f32,
+    ) -> OcrTextBox {
         OcrTextBox {
             text: text.to_string(),
             mean,
@@ -815,12 +1094,12 @@ mod tests {
         // plus right-column button "SWAP" + "2/2" (gap=140px > 36)
         // Row 2 (y=90..110, h=20): "KYBER" (x=80..150) and adjacent rarity pill "RARE" (x=210..270, gap=60px > 20*1.5=30)
         let boxes = vec![
-            make_box(80.0, 40.0, 150.0, 64.0, "BATTLE", 0.95),
-            make_box(160.0, 42.0, 225.0, 64.0, "DROID", 0.93),
-            make_box(365.0, 42.0, 425.0, 62.0, "SWAP", 0.92),
-            make_box(433.0, 42.0, 470.0, 62.0, "2/2", 0.94),
-            make_box(80.0, 90.0, 150.0, 110.0, "KYBER", 0.96),
-            make_box(210.0, 90.0, 270.0, 110.0, "RARE", 0.97),
+            make_box_with_mean(80.0, 40.0, 150.0, 64.0, "BATTLE", 0.95),
+            make_box_with_mean(160.0, 42.0, 225.0, 64.0, "DROID", 0.93),
+            make_box_with_mean(365.0, 42.0, 425.0, 62.0, "SWAP", 0.92),
+            make_box_with_mean(433.0, 42.0, 470.0, 62.0, "2/2", 0.94),
+            make_box_with_mean(80.0, 90.0, 150.0, 110.0, "KYBER", 0.96),
+            make_box_with_mean(210.0, 90.0, 270.0, 110.0, "RARE", 0.97),
         ];
 
         let grouped = group_boxes_by_row(boxes);
@@ -943,6 +1222,104 @@ mod tests {
     }
 
     #[test]
+    fn filter_and_group_boxes_drops_overlay_before_same_row_merge() {
+        // Game text on the left and overlay text on the right share the exact same horizontal midline.
+        // Without pre-merge filtering, group_boxes_by_row merges them into "CREDITS 1.2M REBIRTH 30"
+        // with a shifted midpoint outside the overlay rect.
+        let raw = vec![
+            make_box("CREDITS", 40.0, 100.0, 160.0, 130.0),
+            make_box("1.2M", 180.0, 100.0, 260.0, 130.0),
+            make_box("REBIRTH 30", 720.0, 100.0, 920.0, 130.0),
+        ];
+        let skip_rects = [(0.70, 0.08, 0.98, 0.22)];
+        let grouped = filter_and_group_boxes(raw, 1000, 1000, &skip_rects);
+
+        assert_eq!(grouped.len(), 1);
+        assert_eq!(grouped[0].text, "CREDITS 1.2M");
+        assert_eq!(grouped[0].bbox[0][0], 40.0);
+        assert_eq!(grouped[0].bbox[2][0], 260.0);
+    }
+
+    #[test]
+    fn filter_and_group_boxes_uses_rect_intersection_not_midpoint_only() {
+        // Box midpoint is at x=0.65 (outside skip_rect 0.70..0.95), but its right edge (0.74)
+        // intersects the skip_rect -> must be dropped.
+        let partial_overlap = make_box("OVERLAY EDGE", 560.0, 200.0, 740.0, 230.0);
+        // Box right edge touches x=0.70 without overlapping -> must be preserved.
+        let adjacent_game = make_box("LIVE GAME", 500.0, 300.0, 700.0, 330.0);
+        let skip_rects = [(0.70, 0.15, 0.95, 0.40)];
+
+        let grouped = filter_and_group_boxes(
+            vec![partial_overlap, adjacent_game],
+            1000,
+            1000,
+            &skip_rects,
+        );
+
+        assert_eq!(grouped.len(), 1);
+        assert_eq!(grouped[0].text, "LIVE GAME");
+    }
+
+    #[test]
+    fn filter_and_group_boxes_preserves_all_boxes_when_skip_rects_empty() {
+        let raw = vec![
+            make_box("KYBER", 100.0, 100.0, 180.0, 130.0),
+            make_box("EPIC", 190.0, 100.0, 260.0, 130.0),
+        ];
+        let grouped = filter_and_group_boxes(raw, 1000, 1000, &[]);
+        assert_eq!(grouped.len(), 1);
+        assert_eq!(grouped[0].text, "KYBER EPIC");
+    }
+
+    #[test]
+    fn validate_rec_tensor_shape_rejects_malformed_shapes_and_short_slices() {
+        assert_eq!(validate_rec_tensor_shape(&[1, 10], 100), None);
+        assert_eq!(validate_rec_tensor_shape(&[1, -1, 10], 100), None);
+        assert_eq!(validate_rec_tensor_shape(&[1, 10, -2], 100), None);
+        assert_eq!(validate_rec_tensor_shape(&[1, 0, 10], 100), None);
+        assert_eq!(validate_rec_tensor_shape(&[1, 10, 0], 100), None);
+        assert_eq!(validate_rec_tensor_shape(&[1, i64::MAX, i64::MAX], 100), None);
+        assert_eq!(validate_rec_tensor_shape(&[1, 5, 4], 19), None);
+        assert_eq!(validate_rec_tensor_shape(&[1, 5, 4], 20), Some((5, 4)));
+        assert_eq!(validate_rec_tensor_shape(&[1, 5, 4], 32), Some((5, 4)));
+    }
+
+    #[test]
+    fn poisoned_ocr_status_mutex_recovers_without_panicking() {
+        let status = std::sync::Arc::new(Mutex::new(PaddleEngineStatus {
+            ready: false,
+            loading: true,
+            error: None,
+            init_ms: 0,
+            engine: "rust_ort_paddle".into(),
+        }));
+        let status_for_panic = std::sync::Arc::clone(&status);
+        let handle = std::thread::spawn(move || {
+            let mut st = status_for_panic.lock().unwrap();
+            st.error = Some("transient panic".into());
+            panic!("simulated panic while holding ocr::STATUS");
+        });
+        assert!(handle.join().is_err());
+        assert!(status.is_poisoned());
+
+        let recovered = crate::lock_or_recover(&status, "ocr::STATUS");
+        assert_eq!(recovered.error.as_deref(), Some("transient panic"));
+        assert!(recovered.loading);
+    }
+
+    #[test]
+    fn ocr_detect_result_err_sets_expected_defaults() {
+        let res = OcrDetectResult::err(42, 320, 160, "test failure");
+        assert!(!res.ok);
+        assert_eq!(res.elapsed_ms, 42);
+        assert!(res.texts.is_empty());
+        assert_eq!(res.resized_image_width, 320);
+        assert_eq!(res.resized_image_height, 160);
+        assert_eq!(res.engine, "rust_ort_paddle");
+        assert_eq!(res.error.as_deref(), Some("test failure"));
+    }
+
+    #[test]
     #[ignore = "requires local screenshot fixtures under ~/.gemini/antigravity/brain"]
     fn native_rust_paddle_ocr_reads_real_fortnite_card() {
         let fixture = PathBuf::from(
@@ -1051,5 +1428,369 @@ mod tests {
                 "Expected SCOURGE token in purple-pass output for {label}, got: {joined}"
             );
         }
+    }
+
+    fn recognize_crop_rgba_for_test(
+        rgba: &[u8],
+        width: usize,
+        height: usize,
+    ) -> Result<(String, f32), String> {
+        if width == 0 || height == 0 || rgba.len() < width * height * 4 {
+            return Err("Truncated or empty RGBA crop".into());
+        }
+        let Some(engine) = ENGINE.get() else {
+            return Err("PaddleOCR still warming up".into());
+        };
+        let rec_w = (((width as f32) * (REC_HEIGHT as f32) / (height.max(1) as f32)).round()
+            as usize)
+            .clamp(16, 2048);
+        let rec_img = resize_rgba_bilinear(rgba, width, height, rec_w, REC_HEIGHT);
+        let rec_vec = rgba_to_rec_bgr_chw(&rec_img, rec_w, REC_HEIGHT);
+        run_rec_single(engine, rec_w, REC_HEIGHT, rec_vec)
+    }
+
+    fn glyph_5x7(ch: char) -> [u8; 7] {
+        match ch {
+            'A' => [0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001],
+            'B' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10001, 0b10001, 0b11110],
+            'C' => [0b01110, 0b10001, 0b10000, 0b10000, 0b10000, 0b10001, 0b01110],
+            'D' => [0b11110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b11110],
+            'E' => [0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b11111],
+            'F' => [0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b10000],
+            'G' => [0b01110, 0b10001, 0b10000, 0b10111, 0b10001, 0b10001, 0b01110],
+            'H' => [0b10001, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001],
+            'I' => [0b01110, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110],
+            'K' => [0b10001, 0b10010, 0b10100, 0b11000, 0b10100, 0b10010, 0b10001],
+            'L' => [0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b11111],
+            'M' => [0b10001, 0b11011, 0b10101, 0b10101, 0b10001, 0b10001, 0b10001],
+            'N' => [0b10001, 0b11001, 0b10101, 0b10011, 0b10001, 0b10001, 0b10001],
+            'O' => [0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110],
+            'P' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10000, 0b10000, 0b10000],
+            'Q' => [0b01110, 0b10001, 0b10001, 0b10001, 0b10101, 0b10010, 0b01101],
+            'R' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10100, 0b10010, 0b10001],
+            'S' => [0b01111, 0b10000, 0b10000, 0b01110, 0b00001, 0b00001, 0b11110],
+            'T' => [0b11111, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100],
+            'U' => [0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110],
+            'V' => [0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01010, 0b00100],
+            'W' => [0b10001, 0b10001, 0b10001, 0b10101, 0b10101, 0b11011, 0b10001],
+            'X' => [0b10001, 0b10001, 0b01010, 0b00100, 0b01010, 0b10001, 0b10001],
+            'Y' => [0b10001, 0b10001, 0b01010, 0b00100, 0b00100, 0b00100, 0b00100],
+            'Z' => [0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b10000, 0b11111],
+            '0' => [0b01110, 0b10011, 0b10101, 0b10101, 0b11001, 0b10001, 0b01110],
+            '1' => [0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110],
+            '2' => [0b01110, 0b10001, 0b00001, 0b00110, 0b01000, 0b10000, 0b11111],
+            '3' => [0b11110, 0b00001, 0b00001, 0b01110, 0b00001, 0b00001, 0b11110],
+            '4' => [0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010],
+            '5' => [0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110],
+            '6' => [0b01110, 0b10000, 0b11110, 0b10001, 0b10001, 0b10001, 0b01110],
+            '7' => [0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000],
+            '8' => [0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110],
+            '9' => [0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00001, 0b01110],
+            '-' => [0b00000, 0b00000, 0b00000, 0b11111, 0b00000, 0b00000, 0b00000],
+            _ => [0; 7],
+        }
+    }
+
+    fn draw_text_rgba(
+        buf: &mut [u8],
+        img_w: usize,
+        img_h: usize,
+        text: &str,
+        start_x: usize,
+        start_y: usize,
+        scale: usize,
+    ) {
+        let mut cursor_x = start_x;
+        for ch in text.chars() {
+            let rows = glyph_5x7(ch);
+            for (gy, bits) in rows.iter().enumerate() {
+                for gx in 0..5 {
+                    if (bits >> (4 - gx)) & 1 == 1 {
+                        for sy in 0..scale {
+                            for sx in 0..scale {
+                                let px = cursor_x + gx * scale + sx;
+                                let py = start_y + gy * scale + sy;
+                                if px < img_w && py < img_h {
+                                    let off = (py * img_w + px) * 4;
+                                    buf[off] = 245;
+                                    buf[off + 1] = 245;
+                                    buf[off + 2] = 245;
+                                    buf[off + 3] = 255;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            cursor_x += 6 * scale;
+        }
+    }
+
+    fn make_synthetic_hud_frame(w: usize, h: usize) -> Vec<u8> {
+        let mut buf = vec![0u8; w * h * 4];
+        for px in buf.chunks_exact_mut(4) {
+            px[0] = 18;
+            px[1] = 22;
+            px[2] = 30;
+            px[3] = 255;
+        }
+        let lines = [
+            (24, 20, "GALACTIC"),
+            (260, 20, "LOW-MO"),
+            (450, 20, "RANK 42"),
+            (24, 72, "SCOURGE"),
+            (260, 72, "POWER 9850"),
+            (510, 72, "TIER 5"),
+            (24, 124, "DROID TYCOON"),
+            (360, 124, "LEVEL 120"),
+            (24, 176, "SHIELD 100"),
+            (290, 176, "ATTACK 880"),
+            (24, 228, "CREDITS 45000"),
+            (370, 228, "REBIRTH OK"),
+            (24, 280, "SECTOR 7G"),
+            (270, 280, "MYTHIC"),
+            (460, 280, "ACTIVE"),
+            (24, 332, "ENERGY 750"),
+            (290, 332, "BOOST 2X"),
+            (500, 332, "ONLINE"),
+        ];
+        for (x, y, txt) in lines {
+            draw_text_rgba(&mut buf, w, h, txt, x, y, 3);
+        }
+        buf
+    }
+
+    fn make_synthetic_keycap_crop(ch: &str) -> (Vec<u8>, usize, usize) {
+        let (w, h) = (64usize, 64usize);
+        let mut buf = vec![0u8; w * h * 4];
+        for px in buf.chunks_exact_mut(4) {
+            px[0] = 20;
+            px[1] = 24;
+            px[2] = 32;
+            px[3] = 255;
+        }
+        draw_text_rgba(&mut buf, w, h, ch, 17, 11, 6);
+        (buf, w, h)
+    }
+
+    fn ensure_test_engine() -> &'static PaddleEngine {
+        let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let models_dir = manifest_dir.join("resources").join("models");
+        let _ = init_engine(&models_dir).expect("init_engine failed");
+        ENGINE.get().expect("ENGINE should be initialized")
+    }
+
+    #[test]
+    fn plan_rec_batches_respects_max_size_and_width_spread() {
+        let similar = vec![100, 102, 105, 108, 110, 112, 115, 118, 120, 122];
+        let batches = plan_rec_batches(&similar);
+        assert_eq!(batches, vec![0..8, 8..10]);
+
+        let spread = vec![40, 56, 70, 180, 210, 600];
+        let batches = plan_rec_batches(&spread);
+        assert_eq!(batches, vec![0..3, 3..5, 5..6]);
+        assert!(plan_rec_batches(&[]).is_empty());
+    }
+
+    #[test]
+    fn pack_rec_batch_chw_zero_pads_right_edge() {
+        let rec_h = 2usize;
+        let b0 = PreparedRecBox {
+            orig_idx: 0,
+            x0: 0,
+            y0: 0,
+            x1: 2,
+            y1: 2,
+            rec_w: 2,
+            chw: vec![
+                1.0, 2.0, 3.0, 4.0, // B
+                5.0, 6.0, 7.0, 8.0, // G
+                9.0, 10.0, 11.0, 12.0, // R
+            ],
+        };
+        let b1 = PreparedRecBox {
+            orig_idx: 1,
+            x0: 0,
+            y0: 0,
+            x1: 4,
+            y1: 2,
+            rec_w: 4,
+            chw: vec![0.5; 3 * rec_h * 4],
+        };
+        let (packed, max_w) = pack_rec_batch_chw(&[b0, b1], rec_h);
+        assert_eq!(max_w, 4);
+        assert_eq!(packed.len(), 2 * 3 * rec_h * max_w);
+        assert_eq!(&packed[0..4], &[1.0, 2.0, 0.0, 0.0]);
+        assert_eq!(&packed[4..8], &[3.0, 4.0, 0.0, 0.0]);
+        assert_eq!(&packed[20..24], &[11.0, 12.0, 0.0, 0.0]);
+        assert!(packed[24..48].iter().all(|&v| (v - 0.5).abs() < 1e-6));
+    }
+
+    #[test]
+    fn batched_rec_matches_batch1_on_multi_box_fixture() {
+        let engine = ensure_test_engine();
+        let labels = [
+            "TIER 5",
+            "WAVE 4",
+            "RANK 42",
+            "SCOURGE",
+            "GALACTIC",
+            "POWER 9850",
+            "ENERGY 750",
+            "ATTACK 880",
+        ];
+        let mut prepared: Vec<PreparedRecBox> = labels
+            .iter()
+            .enumerate()
+            .map(|(idx, text)| {
+                let scale = 4usize;
+                let w = text.len() * 6 * scale + 24;
+                let h = 7 * scale + 20;
+                let mut crop = vec![0u8; w * h * 4];
+                for px in crop.chunks_exact_mut(4) {
+                    px[0] = 18;
+                    px[1] = 22;
+                    px[2] = 30;
+                    px[3] = 255;
+                }
+                draw_text_rgba(&mut crop, w, h, text, 12, 10, scale);
+                let rec_w = (((w as f32) * (REC_HEIGHT as f32) / (h as f32)).round() as usize)
+                    .clamp(8, 2048);
+                let rec_img = resize_rgba_bilinear(&crop, w, h, rec_w, REC_HEIGHT);
+                let chw = rgba_to_rec_bgr_chw(&rec_img, rec_w, REC_HEIGHT);
+                PreparedRecBox {
+                    orig_idx: idx,
+                    x0: 0,
+                    y0: idx * 60,
+                    x1: w,
+                    y1: idx * 60 + h,
+                    rec_w,
+                    chw,
+                }
+            })
+            .collect();
+
+        prepared.sort_by_key(|b| b.rec_w);
+        let widths: Vec<usize> = prepared.iter().map(|b| b.rec_w).collect();
+        let batches = plan_rec_batches(&widths);
+        assert!(
+            batches.iter().any(|r| r.len() > 1),
+            "Expected at least one multi-box micro-batch"
+        );
+
+        let mut exercised_padding = false;
+        for range in batches {
+            let batch = &prepared[range];
+            let min_w = batch.first().unwrap().rec_w;
+            let max_w = batch.last().unwrap().rec_w;
+            if max_w > min_w {
+                exercised_padding = true;
+            }
+            let batched_out = recognize_micro_batch_with_mode(engine, batch, true);
+            let fallback_out = recognize_micro_batch_with_mode(engine, batch, false);
+
+            for (item, (b_opt, s_opt)) in batch
+                .iter()
+                .zip(batched_out.iter().zip(fallback_out.iter()))
+            {
+                let (b_text, b_mean) = b_opt.as_ref().expect("batched rec returned None");
+                let (s_text, s_mean) = s_opt.as_ref().expect("batch-1 fallback returned None");
+                assert_eq!(
+                    b_text, s_text,
+                    "Batched text mismatch for rec_w={} (max_w={}): batched='{}' ({:.4}) vs batch1='{}' ({:.4})",
+                    item.rec_w, max_w, b_text, b_mean, s_text, s_mean
+                );
+                assert!(
+                    (b_mean - s_mean).abs() < 0.03,
+                    "Batched confidence drift for '{}' (rec_w={}, max_w={}): batched={:.4} vs batch1={:.4}",
+                    s_text,
+                    item.rec_w,
+                    max_w,
+                    b_mean,
+                    s_mean
+                );
+            }
+        }
+        assert!(
+            exercised_padding,
+            "Expected at least one micro-batch with right-edge zero padding"
+        );
+    }
+
+    #[test]
+    fn rec_session_does_not_block_on_det_lock() {
+        let engine = ensure_test_engine();
+        let (crop, cw, ch) = make_synthetic_keycap_crop("E");
+
+        let _det_guard = engine.det.lock().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            let res = recognize_crop_rgba_for_test(&crop, cw, ch);
+            let _ = tx.send(res);
+        });
+
+        let res = rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("rec session blocked while det lock was held!")
+            .expect("recognize_crop_rgba_for_test returned error");
+        assert_eq!(res.0.trim().to_uppercase(), "E");
+        drop(_det_guard);
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn concurrent_detect_and_rec_crop_interleave() {
+        let _ = ensure_test_engine();
+        let (fw, fh) = (640usize, 384usize);
+        let frame = make_synthetic_hud_frame(fw, fh);
+        let (crop, cw, ch) = make_synthetic_keycap_crop("E");
+
+        let warm = detect_rgba(&frame, fw, fh);
+        assert!(warm.ok);
+
+        let stop = std::sync::Arc::new(AtomicBool::new(false));
+        let stop_bg = stop.clone();
+        let frame_bg = frame.clone();
+        let bg = std::thread::spawn(move || {
+            let mut count = 0usize;
+            let mut total_ms = 0.0f64;
+            while !stop_bg.load(Ordering::Relaxed) {
+                let t0 = Instant::now();
+                let res = detect_rgba(&frame_bg, fw, fh);
+                assert!(res.ok, "concurrent detect_rgba failed: {:?}", res.error);
+                assert!(!res.texts.is_empty());
+                total_ms += t0.elapsed().as_secs_f64() * 1000.0;
+                count += 1;
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            (count, total_ms / count.max(1) as f64)
+        });
+
+        std::thread::sleep(std::time::Duration::from_millis(20));
+
+        let mut crop_latencies_ms = Vec::new();
+        for _ in 0..8 {
+            let t0 = Instant::now();
+            let (text, mean) = recognize_crop_rgba_for_test(&crop, cw, ch)
+                .expect("recognize_crop_rgba_for_test failed");
+            let dt = t0.elapsed().as_secs_f64() * 1000.0;
+            assert_eq!(text.trim().to_uppercase(), "E");
+            assert!(mean >= 0.5);
+            crop_latencies_ms.push(dt);
+            std::thread::sleep(std::time::Duration::from_millis(15));
+        }
+
+        stop.store(true, Ordering::Relaxed);
+        let (bg_count, bg_mean_ms) = bg.join().unwrap();
+        assert!(bg_count >= 1);
+
+        crop_latencies_ms.sort_by(|a, b| a.total_cmp(b));
+        let median_crop_ms = crop_latencies_ms[crop_latencies_ms.len() / 2];
+        assert!(
+            median_crop_ms < bg_mean_ms * 0.5,
+            "Expected rec crop median ({:.1}ms) to be well below full detect_rgba mean ({:.1}ms)",
+            median_crop_ms,
+            bg_mean_ms
+        );
     }
 }

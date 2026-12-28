@@ -2,9 +2,9 @@ import React, { useEffect, useState } from 'react';
 import { Bug, Copy, Crosshair, Download, FileImage, FolderOpen, RefreshCw, ScanSearch, Trash2 } from 'lucide-react';
 import type { LastScanInfo } from '../../App';
 import { diagLogger, type DiagEntry, type LastOcrDebugSnapshot } from '../../lib/diagnostics';
-import type { TrackerState } from '../../store/useTrackerStore';
+import { useStreamMetrics } from '../../store/telemetryStore';
+import type { ScannerConfigPatch, TrackerState } from '../../store/useTrackerStore';
 import type {
-  CalibrationSummary,
   MonitorOption,
   PaddleStatusResult,
   StreamMetricsEvent,
@@ -17,12 +17,8 @@ interface WatcherStudioViewProps {
   state: TrackerState;
   appVersion?: string;
   monitors: MonitorOption[];
-  hasGeminiKey: boolean;
   lastScanInfo: LastScanInfo | null;
-  streamMetrics: StreamMetricsEvent | null;
-  calibrationSummary: CalibrationSummary;
-  calibratingAnchor: string | null;
-  syncingHudLayout?: boolean;
+  streamMetrics?: StreamMetricsEvent | null;
   updateStatus?: UpdateStatusEvent | null;
   lastCardOcrDebug?: LastOcrDebugSnapshot | null;
   lastHudOcrDebug?: LastOcrDebugSnapshot | null;
@@ -34,39 +30,97 @@ interface WatcherStudioViewProps {
   bugReportNotice?: string | null;
   onScanNow: () => void;
   onTestScreenshot: () => void;
-  onCalibrateAnchor: (anchor: 'droid_card' | 'sell_modal' | 'droid_sold') => void;
-  onResetCalibration: () => void;
-  onAutoSyncHudLayout?: () => void;
-  onResetHudLayout?: () => void;
   onCheckUpdates?: () => void;
   onInstallUpdate?: () => void;
   onExportBugReport?: () => void;
   onCopyDebugLog?: () => void;
   onOpenLogsFolder?: () => void;
-  onSetScannerConfig: (
-    patch: Partial<
-      Pick<
-        TrackerState,
-        | 'overlayOpacity'
-        | 'scanIntervalMs'
-        | 'streamFps'
-        | 'inputTriggersEnabled'
-        | 'autoApplyCardAdds'
-        | 'autoApplyUpgrades'
-        | 'autoRemoveSold'
-        | 'autoSyncRebirthScreen'
-        | 'visitingMode'
-        | 'selectedMonitor'
-        | 'geminiDecisionEnabled'
-        | 'hideFromCapture'
-        | 'floatingCardToast'
-        | 'sandcrawlerAlerts'
-        | 'hudLayout'
-        | 'captureEngine'
-      >
-    >
-  ) => void;
+  onSetScannerConfig: (patch: ScannerConfigPatch) => void;
 }
+
+const WatcherStreamReadout: React.FC<{
+  lastScanInfo: LastScanInfo | null;
+  streamMetricsOverride?: StreamMetricsEvent | null;
+}> = React.memo(({ lastScanInfo, streamMetricsOverride }) => {
+  const streamMetrics = useStreamMetrics(streamMetricsOverride);
+  if (streamMetrics) {
+    return (
+      <div className="glass-tile flex flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs">
+        <span className="font-mono-tabular text-slate-300">
+          <strong className="text-white">{streamMetrics.engine || 'Rust Native'}</strong> ·{' '}
+          {streamMetrics.width ?? 0}×{streamMetrics.height ?? 0}
+        </span>
+        {streamMetrics.screenKind === 'paused_no_game' ? (
+          <span className="font-mono-tabular font-semibold text-amber-300">
+            Auto-Paused · Waiting for Fortnite
+          </span>
+        ) : streamMetrics.screenKind === 'paused_covered' ? (
+          <span className="font-mono-tabular font-semibold text-amber-300">
+            Auto-Paused · Covered on Display
+          </span>
+        ) : streamMetrics.screenKind === 'paused_other_display' ? (
+          <span className="font-mono-tabular font-semibold text-amber-300">
+            Auto-Paused · Wrong Monitor
+          </span>
+        ) : (
+          <span className="font-mono-tabular font-semibold text-emerald-300">
+            {(streamMetrics.fps ?? 0).toFixed(0)} FPS · {(streamMetrics.captureMs ?? 0).toFixed(1)}ms ·{' '}
+            <span className="text-sky-200">{streamMetrics.screenKind}</span>
+          </span>
+        )}
+      </div>
+    );
+  }
+  if (!lastScanInfo) return null;
+  return (
+    <div className="glass-tile flex items-center justify-between rounded-xl px-3 py-2 text-xs text-slate-300">
+      <span className="truncate">
+        Display: <strong className="text-white">{lastScanInfo.monitorLabel}</strong>
+      </span>
+      <span className="font-mono-tabular shrink-0 font-semibold text-sky-300">
+        {lastScanInfo.screenKind} · {lastScanInfo.elapsedMs}ms
+      </span>
+    </div>
+  );
+});
+
+const WatcherProbeDiag: React.FC<{
+  streamMetricsOverride?: StreamMetricsEvent | null;
+}> = React.memo(({ streamMetricsOverride }) => {
+  const streamMetrics = useStreamMetrics(streamMetricsOverride);
+  const probeDiag = streamMetrics?.diagnostics;
+  if (!probeDiag) return null;
+  return (
+    <div className="glass-tile font-mono-tabular rounded-xl px-3 py-2 text-[11px] text-slate-300 space-y-1">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5">
+        <span>
+          Bars <strong className="text-white">{probeDiag.rawBars}</strong> · Aligned{' '}
+          <strong className="text-white">{probeDiag.alignedButtons}</strong> · Dark{' '}
+          <strong className="text-white">{probeDiag.cardDark}</strong>
+        </span>
+        <span>
+          SellRows <strong className="text-white">{probeDiag.sellMatchedRows}</strong>
+        </span>
+      </div>
+      {probeDiag.rejectReason && (
+        <div className="text-amber-300 truncate">Near-miss: {probeDiag.rejectReason}</div>
+      )}
+    </div>
+  );
+});
+
+const WatcherFeedEmptyMessage: React.FC<{
+  streamMetricsOverride?: StreamMetricsEvent | null;
+}> = React.memo(({ streamMetricsOverride }) => {
+  const streamMetrics = useStreamMetrics(streamMetricsOverride);
+  return (
+    <p className="font-display text-sm font-bold text-slate-300">
+      {streamMetrics
+        ? `Watching ${streamMetrics.monitorLabel} (${(streamMetrics.fps ?? 0).toFixed(0)} FPS) — open any Droid Card or press F9`
+        : 'Waiting for frames — check Target Monitor or press F9 to test'}
+    </p>
+  );
+});
 
 export const WatcherStudioView: React.FC<WatcherStudioViewProps> = ({
   state,
@@ -101,8 +155,7 @@ export const WatcherStudioView: React.FC<WatcherStudioViewProps> = ({
     return diagLogger.subscribe(sync);
   }, []);
 
-  const probeDiag = streamMetrics?.diagnostics;
-  const isDesktopApp = typeof window !== 'undefined' && Boolean(window.droidHud?.isElectron);
+  const isDesktopApp = typeof window !== 'undefined' && Boolean(window.droidHud?.isDesktop);
   return (
     <div className="grid grid-cols-12 gap-5 items-start">
       {/* Left 5 Columns: Engine Controls & Calibration */}
@@ -120,43 +173,10 @@ export const WatcherStudioView: React.FC<WatcherStudioViewProps> = ({
           </div>
 
           {/* Real Live Stream Readout */}
-          {streamMetrics ? (
-            <div className="glass-tile flex flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs">
-              <span className="font-mono-tabular text-slate-300">
-                <strong className="text-white">{streamMetrics.engine || 'Rust Native'}</strong> ·{' '}
-                {streamMetrics.width ?? 0}×{streamMetrics.height ?? 0}
-              </span>
-              {streamMetrics.screenKind === 'paused_no_game' ? (
-                <span className="font-mono-tabular font-semibold text-amber-300">
-                  Auto-Paused · Waiting for Fortnite
-                </span>
-              ) : streamMetrics.screenKind === 'paused_covered' ? (
-                <span className="font-mono-tabular font-semibold text-amber-300">
-                  Auto-Paused · Covered on Display
-                </span>
-              ) : streamMetrics.screenKind === 'paused_other_display' ? (
-                <span className="font-mono-tabular font-semibold text-amber-300">
-                  Auto-Paused · Wrong Monitor
-                </span>
-              ) : (
-                <span className="font-mono-tabular font-semibold text-emerald-300">
-                  {(streamMetrics.fps ?? 0).toFixed(0)} FPS · {(streamMetrics.captureMs ?? 0).toFixed(1)}ms ·{' '}
-                  <span className="text-sky-200">{streamMetrics.screenKind}</span>
-                </span>
-              )}
-            </div>
-          ) : (
-            lastScanInfo && (
-              <div className="glass-tile flex items-center justify-between rounded-xl px-3 py-2 text-xs text-slate-300">
-                <span className="truncate">
-                  Display: <strong className="text-white">{lastScanInfo.monitorLabel}</strong>
-                </span>
-                <span className="font-mono-tabular shrink-0 font-semibold text-sky-300">
-                  {lastScanInfo.screenKind} · {lastScanInfo.elapsedMs}ms
-                </span>
-              </div>
-            )
-          )}
+          <WatcherStreamReadout
+            lastScanInfo={lastScanInfo}
+            streamMetricsOverride={streamMetrics}
+          />
 
           {/* Local OCR Engine Status */}
           <div className="glass-tile flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs">
@@ -388,23 +408,7 @@ export const WatcherStudioView: React.FC<WatcherStudioViewProps> = ({
             Open a Droid Card or HUD that isn&apos;t scanning, then export a snapshot bundle or copy the debug trace to share.
           </p>
 
-          {probeDiag && (
-            <div className="glass-tile font-mono-tabular rounded-xl px-3 py-2 text-[11px] text-slate-300 space-y-1">
-              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5">
-                <span>
-                  Bars <strong className="text-white">{probeDiag.rawBars}</strong> · Aligned{' '}
-                  <strong className="text-white">{probeDiag.alignedButtons}</strong> · Dark{' '}
-                  <strong className="text-white">{probeDiag.cardDark}</strong>
-                </span>
-                <span>
-                  SellRows <strong className="text-white">{probeDiag.sellMatchedRows}</strong>
-                </span>
-              </div>
-              {probeDiag.rejectReason && (
-                <div className="text-amber-300 truncate">Near-miss: {probeDiag.rejectReason}</div>
-              )}
-            </div>
-          )}
+          <WatcherProbeDiag streamMetricsOverride={streamMetrics} />
 
           {(lastCardOcrDebug || lastHudOcrDebug) && (
             <div className="glass-tile font-mono-tabular rounded-xl px-3 py-2 text-[11px] text-slate-400 space-y-1">
@@ -601,11 +605,7 @@ export const WatcherStudioView: React.FC<WatcherStudioViewProps> = ({
           <div className="hud-scroll max-h-[680px] divide-y divide-white/[0.07] overflow-y-auto">
             {state.detectionLog.length === 0 ? (
               <div className="flex flex-col items-center justify-center px-6 py-20 text-center">
-                <p className="font-display text-sm font-bold text-slate-300">
-                  {streamMetrics
-                    ? `Watching ${streamMetrics.monitorLabel} (${(streamMetrics.fps ?? 0).toFixed(0)} FPS) — open any Droid Card or press F9`
-                    : 'Waiting for frames — check Target Monitor or press F9 to test'}
-                </p>
+                <WatcherFeedEmptyMessage streamMetricsOverride={streamMetrics} />
               </div>
             ) : (
               state.detectionLog.map((ev) => (

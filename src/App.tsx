@@ -1,27 +1,39 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CommandDeck, type DeckTab } from './components/CommandDeck';
 import { CompactHud } from './components/CompactHud';
 import { MiniHud } from './components/MiniHud';
 import { TopBarHud } from './components/TopBarHud';
-import { FeedbackModal } from './components/FeedbackModal';
-import {
-  CHANGELOG_SEEN_KEY,
-  CURRENT_CHANGELOG_VERSION,
-  ChangelogModal,
-} from './components/ChangelogModal';
-import { RebirthSellModal, type RebirthSellNotice } from './components/RebirthSellModal';
-import { TipCreatorModal } from './components/TipCreatorModal';
-import { TutorialModal } from './components/TutorialModal';
+import { CHANGELOG_SEEN_KEY, CURRENT_CHANGELOG_VERSION } from './components/changelogMeta';
+import type { RebirthSellNotice } from './components/RebirthSellModal';
+
+const FeedbackModal = lazy(() =>
+  import('./components/FeedbackModal').then((m) => ({ default: m.FeedbackModal }))
+);
+const ChangelogModal = lazy(() =>
+  import('./components/ChangelogModal').then((m) => ({ default: m.ChangelogModal }))
+);
+const RebirthSellModal = lazy(() =>
+  import('./components/RebirthSellModal').then((m) => ({ default: m.RebirthSellModal }))
+);
+const TipCreatorModal = lazy(() =>
+  import('./components/TipCreatorModal').then((m) => ({ default: m.TipCreatorModal }))
+);
+const TutorialModal = lazy(() =>
+  import('./components/TutorialModal').then((m) => ({ default: m.TutorialModal }))
+);
 import {
   GAME_DATA,
   VARIANT_RANK,
   VARIANT_STYLES,
+  estimateSellChips,
   formatKyberStatusLabel,
   getNextVariant,
   getPreviousVariant,
   getVariantLabel,
+  normalizeKyberColor,
   parseCompactNumber,
 } from './data';
+import { useRebirthDerivedState } from './lib/hudRebirth';
 import { parseScannerFrame, type OcrScanOutput } from './lib/ocrParser';
 import {
   canReachRequirement,
@@ -32,26 +44,27 @@ import {
   getDroidNeedTimeline,
   getFusionCoveredBaseIds,
   getNewlySafeToSellAfterRebirth,
-  getNextRebirthProgress,
-  getUpcomingNeeds,
   isIconicDroidId,
 } from './lib/sellAdvisor';
 import {
   createInitialSellMachineState,
+  findBestInventoryMatch,
   onDroidCardResolved,
   onInputSignal,
   onModalTransition,
+  onSellHudCurrencyUpdate,
   verifyUpgradeOutcome,
   type SellMachineAction,
   type SellMachineState,
 } from './lib/sellStateMachine';
-import { WgcLiveWatcher } from './lib/wgcWatcher';
+import { resetSuperRebirthTransientRefs } from './lib/superRebirthReset';
 import {
   buildMyFriendSnapshot,
   fetchFriendProfiles,
   findFriendsNeedingDroid,
-  pushMyFriendSnapshot,
-  subscribeFriendProfiles,
+  mergeFriendProfilesIfChanged,
+  scheduleFriendSnapshotPublish,
+  startFriendSyncController,
 } from './lib/friendSync';
 import { getHudRebirthRequiredFrames, parseTextFirstFrame } from './lib/textFirstParser';
 import {
@@ -62,6 +75,7 @@ import {
   type LastOcrDebugSnapshot,
   type LiveProbeSnapshot,
 } from './lib/diagnostics';
+import { telemetryStore } from './store/telemetryStore';
 import { useTrackerStore } from './store/useTrackerStore';
 import type { CycleId, DroidLocation, FriendProfileSnapshot, KyberColor, OwnedDroid, UndoableNotice, VariantId } from './types/game';
 import type {
@@ -69,7 +83,6 @@ import type {
   CardToastFlash,
   PaddleStatusResult,
   ScannerPushEvent,
-  StreamMetricsEvent,
   UpdateStatusEvent,
   VisionInspectionResult,
 } from './types/global';
@@ -80,8 +93,8 @@ function getInitialMode(): 'hud' | 'mini' | 'bar' | 'deck' {
     if (params.get('mode') === 'deck') return 'deck';
     if (params.get('mode') === 'mini') return 'mini';
     if (params.get('mode') === 'bar') return 'bar';
-    // In browser preview (outside Electron), default to full Command Deck on wide viewports
-    if (!window.droidHud?.isElectron && window.innerWidth >= 900) return 'deck';
+    // In browser preview (outside desktop shell), default to full Command Deck on wide viewports
+    if (!window.droidHud?.isDesktop && window.innerWidth >= 900) return 'deck';
   }
   return 'hud';
 }
@@ -96,7 +109,8 @@ export interface LastScanInfo {
 export function App() {
   const {
     state,
-    hydratedFromElectron,
+    hydratedFromDesktop,
+    flushStateNow,
     setCycleId,
     setCurrentRebirth,
     addDroid,
@@ -134,12 +148,8 @@ export function App() {
   const [isClickThrough, setIsClickThrough] = useState(false);
   const [isScanning, setIsScanning] = useState(false);
   const [monitors, setMonitors] = useState<Array<{ index: number; label: string }>>([]);
-  const [hasGeminiKey, setHasGeminiKey] = useState(false);
   const [lastScanInfo, setLastScanInfo] = useState<LastScanInfo | null>(null);
-  const [streamMetrics, setStreamMetrics] = useState<StreamMetricsEvent | null>(null);
   const [calibrationSummary, setCalibrationSummary] = useState<CalibrationSummary>({});
-  const [calibratingAnchor, setCalibratingAnchor] = useState<string | null>(null);
-  const [syncingHudLayout, setSyncingHudLayout] = useState(false);
   const [updateStatus, setUpdateStatus] = useState<UpdateStatusEvent | null>(null);
   const [undoNotice, setUndoNotice] = useState<UndoableNotice | null>(null);
   const [lastCardOcrDebug, setLastCardOcrDebug] = useState<LastOcrDebugSnapshot | null>(null);
@@ -229,7 +239,6 @@ export function App() {
   }, []);
 
   const sellMachineRef = useRef<SellMachineState>(createInitialSellMachineState());
-  const wgcWatcherRef = useRef<WgcLiveWatcher | null>(null);
   const lastCardKeyRef = useRef<string | null>(null);
   const pendingCardAddRef = useRef<{ key: string; count: number; ts: number } | null>(null);
   const recentCardVariantRef = useRef<{ droidId: string; variant: VariantId; ts: number } | null>(null);
@@ -247,6 +256,7 @@ export function App() {
       >
     >
   >({});
+  const latestRawChipsRef = useRef<number | null>(null);
   const pendingUpgradeRef = useRef<{
     droidId: string;
     fromVariant: VariantId;
@@ -262,10 +272,13 @@ export function App() {
   const lastScourgedexLogKeyRef = useRef<string | null>(null);
   const lastDroidexLogKeyRef = useRef<string | null>(null);
   const recentlyRemovedScourgeRef = useRef<Map<string, number>>(new Map());
-  const pendingTurnInRef = useRef<{ droidId: string; variant: VariantId | null; ts: number } | null>(null);
+  const pendingTurnInRef = useRef<{
+    droidId: string;
+    variant: VariantId | null;
+    kyberColor?: KyberColor | null;
+    ts: number;
+  } | null>(null);
   const scanInFlightRef = useRef(false);
-  const decisionInFlightRef = useRef(false);
-  const lastDecisionHashRef = useRef<string | null>(null);
   const lastNativeDeepHashRef = useRef<string | null>(null);
   const loggedFirstHudLockRef = useRef(false);
   const lastOcrDebugRef = useRef<LastOcrDebugSnapshot | null>(null);
@@ -290,19 +303,6 @@ export function App() {
     return () => {
       window.removeEventListener('error', onErr);
       window.removeEventListener('unhandledrejection', onRej);
-    };
-  }, []);
-
-  // Ensure Windows Graphics Capture tracks always release cleanly before Chromium unloads
-  useEffect(() => {
-    const stopWatcher = () => {
-      wgcWatcherRef.current?.stop();
-    };
-    window.addEventListener('beforeunload', stopWatcher);
-    window.addEventListener('pagehide', stopWatcher);
-    return () => {
-      window.removeEventListener('beforeunload', stopWatcher);
-      window.removeEventListener('pagehide', stopWatcher);
     };
   }, []);
 
@@ -342,23 +342,7 @@ export function App() {
     [state.inventory, state.cycleId, state.currentRebirth, state.advisorOptions, state.superRebirth]
   );
 
-  const upcomingNeeds = useMemo(
-    () =>
-      getUpcomingNeeds(
-        state.inventory,
-        state.cycleId,
-        state.currentRebirth,
-        state.advisorOptions.lookaheadScope,
-        state.advisorOptions.targetRebirth
-      ),
-    [
-      state.inventory,
-      state.cycleId,
-      state.currentRebirth,
-      state.advisorOptions.lookaheadScope,
-      state.advisorOptions.targetRebirth,
-    ]
-  );
+  const { nextRb: nextRbProgress, upcomingNeeds } = useRebirthDerivedState(state);
 
   const handleToggleMode = useCallback(() => {
     const prev = modeRef.current;
@@ -388,19 +372,8 @@ export function App() {
   }, [state.currentRebirth]);
 
   const findBestSellMatch = useCallback(
-    (droidId: string, variant: VariantId | null): OwnedDroid | undefined => {
-      if (variant) {
-        return state.inventory.find((i) => i.droidId === droidId && i.variant === variant);
-      }
-      const sameDroid = state.inventory.filter((i) => i.droidId === droidId);
-      if (sameDroid.length <= 1) return sameDroid[0];
-      return [...sameDroid].sort((a, b) => {
-        const aSafe = verdicts[a.uid]?.kind === 'SAFE_TO_SELL' ? 0 : 1;
-        const bSafe = verdicts[b.uid]?.kind === 'SAFE_TO_SELL' ? 0 : 1;
-        if (aSafe !== bSafe) return aSafe - bSafe;
-        return (VARIANT_RANK[a.variant] ?? 1) - (VARIANT_RANK[b.variant] ?? 1);
-      })[0];
-    },
+    (droidId: string, variant: VariantId | null, kyberColor?: KyberColor | null): OwnedDroid | undefined =>
+      findBestInventoryMatch(state.inventory, verdicts, { droidId, variant, kyberColor }),
     [state.inventory, verdicts]
   );
 
@@ -439,17 +412,18 @@ export function App() {
       if (action.type === 'commit_sell' || action.type === 'skip_add_and_commit_sell') {
         setActiveCardToast(null);
         if (!state.autoRemoveSold) return;
-        const match = findBestSellMatch(action.droidId, action.variant);
+        const match = findBestSellMatch(action.droidId, action.variant, action.kyberColor ?? null);
         lastCardKeyRef.current = null;
         if (match) {
           removeDroid(match.uid);
-          recordDiag('info', 'sell', `Committed sale (${action.source}): ${match.droidId} [${match.variant}]`);
+          const matchLabel = getVariantLabel(match.variant, match.kyberColor);
+          recordDiag('info', 'sell', `Committed sale (${action.source}): ${match.droidId} [${matchLabel}]`);
           setUndoNotice({
             id: `${Date.now()}`,
             kind: 'removed',
             titleLabel: 'Sold & Removed',
             source: 'scan',
-            message: `Sold & removed ${match.droidId} (${VARIANT_STYLES[match.variant].label})`,
+            message: `Sold & removed ${match.droidId} (${matchLabel})`,
             droidId: match.droidId,
             variant: match.variant,
             removedItem: match,
@@ -457,7 +431,7 @@ export function App() {
           });
           pushDetection({
             type: 'sell_modal',
-            summary: `Sold & Removed (${action.source}): ${match.droidId} [${match.variant}]`,
+            summary: `Sold & Removed (${action.source}): ${match.droidId} [${matchLabel}]`,
           });
         } else {
           const otherCopies = state.inventory.filter((i) => i.droidId === action.droidId);
@@ -716,7 +690,12 @@ export function App() {
 
       const { next, action } = onDroidCardResolved(
         sellMachineRef.current,
-        { droidId, variant, frameHash },
+        {
+          droidId,
+          variant,
+          kyberColor: variant === 'KYBER' && !isInactiveKyber ? (kyberColor ?? null) : null,
+          frameHash,
+        },
         Date.now()
       );
       sellMachineRef.current = next;
@@ -747,7 +726,12 @@ export function App() {
         });
       }
 
-      const cardKey = `${droidId}:${variant}`;
+      const normScanKyber =
+        variant === 'KYBER' ? (normalizeKyberColor(kyberColor) ?? undefined) : undefined;
+      const cardKey =
+        variant === 'KYBER'
+          ? `${droidId}:${variant}:${normScanKyber ?? (isInactiveKyber ? 'INACTIVE' : '')}`
+          : `${droidId}:${variant}`;
       const nowMs = Date.now();
 
       // If the player just closed an Upgrade Modal for this droid and opens the upgraded card
@@ -814,9 +798,21 @@ export function App() {
         return;
       }
 
-      const alreadyInBase = state.inventory.some(
-        (i) => i.droidId === droidId && i.variant === variant
-      );
+      const alreadyInBase =
+        variant === 'KYBER'
+          ? normScanKyber
+            ? state.inventory.some(
+                (i) =>
+                  i.droidId === droidId &&
+                  i.variant === 'KYBER' &&
+                  (normalizeKyberColor(i.kyberColor) === normScanKyber || i.kyberColor === undefined)
+              )
+            : isInactiveKyber
+              ? state.inventory.some(
+                  (i) => i.droidId === droidId && i.variant === 'KYBER' && i.kyberColor === undefined
+                )
+              : state.inventory.some((i) => i.droidId === droidId && i.variant === 'KYBER')
+          : state.inventory.some((i) => i.droidId === droidId && i.variant === variant);
       const ownsSameDroidDifferentVariant =
         !alreadyInBase && state.inventory.some((i) => i.droidId === droidId);
 
@@ -837,8 +833,10 @@ export function App() {
         if (!lockedOpenVariant) {
           openCardLockedVariantRef.current = { droidId, variant };
         }
-        if (variant === 'KYBER' && kyberColor) {
-          addDroidFromScan(droidId, variant, detectedLocation, 'ocr-card', kyberColor);
+        if (variant === 'KYBER' && normScanKyber) {
+          addDroidFromScan(droidId, variant, detectedLocation, 'ocr-card', normScanKyber, {
+            isInactiveKyber,
+          });
         }
       } else if (state.autoApplyCardAdds && hasOwnerControls) {
         let shouldAdd = true;
@@ -869,21 +867,23 @@ export function App() {
           pendingCardAddRef.current = null;
           recentCardVariantRef.current = { droidId, variant, ts: nowMs };
           openCardLockedVariantRef.current = { droidId, variant };
-          addDroidFromScan(droidId, variant, detectedLocation, 'ocr-card', kyberColor);
-          recordDiag('info', 'parser', `Logged ${droidId} [${formatKyberStatusLabel(variant, kyberColor)}] (${sourceLabel})`);
+          addDroidFromScan(droidId, variant, detectedLocation, 'ocr-card', normScanKyber, {
+            isInactiveKyber,
+          });
+          recordDiag('info', 'parser', `Logged ${droidId} [${formatKyberStatusLabel(variant, normScanKyber)}] (${sourceLabel})`);
           setUndoNotice({
             id: `${nowMs}`,
             kind: 'added',
             titleLabel: 'Logged to Base',
             source: 'scan',
-            message: `Logged ${droidId} (${formatKyberStatusLabel(variant, kyberColor)})`,
+            message: `Logged ${droidId} (${formatKyberStatusLabel(variant, normScanKyber)})`,
             droidId,
             variant,
             timestamp: nowMs,
           });
           pushDetection({
             type: 'droid_card',
-            summary: `${sourceLabel}: ${droidId} [${formatKyberStatusLabel(variant, kyberColor)}]`,
+            summary: `${sourceLabel}: ${droidId} [${formatKyberStatusLabel(variant, normScanKyber)}]`,
             rawLines: rawSummary,
           });
         }
@@ -891,7 +891,7 @@ export function App() {
         pushDetection({
           type: 'droid_card',
           summary: alreadyInBase
-            ? `In Base (${sourceLabel}): ${droidId} [${formatKyberStatusLabel(variant, kyberColor)}]`
+            ? `In Base (${sourceLabel}): ${droidId} [${formatKyberStatusLabel(variant, normScanKyber)}]`
             : `Detected Card (${sourceLabel}): ${droidId} [${variant}]`,
           rawLines: rawSummary,
         });
@@ -910,57 +910,55 @@ export function App() {
     ]
   );
 
-  const triggerDecisionFallback = useCallback(
-    (res: OcrScanOutput, isManual: boolean) => {
-      const wantFallbackImage = Boolean(state.geminiDecisionEnabled && hasGeminiKey);
-      if (
-        !wantFallbackImage ||
-        decisionInFlightRef.current ||
-        !res.ok ||
-        res.screenKind !== 'droid_card' ||
-        !res.cardImageBase64 ||
-        !window.droidHud?.decideCard
-      ) {
-        return;
+  const schedulePendingUpgradeCommit = useCallback(
+    (pending: NonNullable<typeof pendingUpgradeRef.current>) => {
+      const canVerifyChips =
+        pending.preChips != null &&
+        pending.chipCost != null &&
+        pending.chipCost >= Math.max(20, pending.preChips * 0.015) &&
+        Boolean(state.autoScanEnabled && window.droidHud?.triggerHudRefresh && paddleStatus?.ready);
+      pending.closedAt = Date.now();
+      if (canVerifyChips) {
+        void window.droidHud?.triggerHudRefresh?.();
       }
-      if (!isManual && res.frameHash && res.frameHash === lastDecisionHashRef.current) {
-        return;
-      }
-      lastDecisionHashRef.current = res.frameHash ?? null;
-      decisionInFlightRef.current = true;
-      const imgB64 = res.cardImageBase64;
-      void window.droidHud
-        .decideCard({
-          imageBase64: imgB64,
-          droidIds: Object.keys(GAME_DATA.droids),
-        })
-        .then((dec) => {
-          if (dec.ok && dec.isOwnedCard !== false && dec.droidId && dec.variant) {
-            commitDetectedCard(
-              dec.droidId,
-              dec.variant as VariantId,
-              true,
-              isManual,
-              `Gemini Decision (${Math.round((dec.variantConfidence ?? 0) * 100)}%)`,
-              undefined,
-              dec.kyberColor as KyberColor | undefined,
-              'work',
-              res.frameHash
-            );
-          } else if (!dec.ok && dec.error) {
-            pushDetection({
-              type: 'error',
-              summary: `Gemini Decision fallback failed: ${dec.error}`,
-            });
-          }
-        })
-        .finally(() => {
-          decisionInFlightRef.current = false;
-        });
+      // Wait 650ms even when chips aren't verifiable so a 180–400ms upgrade animation
+      // flicker (upgrade_modal -> hud -> upgrade_modal) cancels cleanly without double-promoting!
+      const waitMs = canVerifyChips ? 900 : 450;
+      if (pending.fallbackTimerId) window.clearTimeout(pending.fallbackTimerId);
+      pending.fallbackTimerId = window.setTimeout(() => {
+        const cur = pendingUpgradeRef.current;
+        if (!cur || cur !== pending) return;
+        pendingUpgradeRef.current = null;
+        lastUpgradeLogKeyRef.current = null;
+        if (state.autoApplyUpgrades) {
+          promoteDroidByNameAndVariant(cur.droidId, cur.fromVariant, cur.toVariant);
+          recordDiag('info', 'parser', `Auto-Promoted: ${cur.droidId} (${cur.fromVariant} -> ${cur.toVariant})`);
+          setUndoNotice({
+            id: `${Date.now()}`,
+            kind: 'upgraded',
+            titleLabel: 'Tier Upgraded',
+            source: 'scan',
+            message: `Upgraded ${cur.droidId} to ${VARIANT_STYLES[cur.toVariant].label}`,
+            droidId: cur.droidId,
+            variant: cur.toVariant,
+            prevVariant: cur.fromVariant,
+            timestamp: Date.now(),
+          });
+          pushDetection({
+            type: 'upgrade_modal',
+            summary: `Auto-Promoted: ${cur.droidId} (${cur.fromVariant} -> ${cur.toVariant})`,
+          });
+        }
+      }, waitMs);
     },
-    [commitDetectedCard, hasGeminiKey, pushDetection, state.geminiDecisionEnabled]
+    [
+      paddleStatus?.ready,
+      promoteDroidByNameAndVariant,
+      pushDetection,
+      state.autoApplyUpgrades,
+      state.autoScanEnabled,
+    ]
   );
-
   const processScanResult = useCallback(
     (
       res: OcrScanOutput,
@@ -970,7 +968,7 @@ export function App() {
         mode?: 'raw_gray8' | 'png' | 'native' | 'paddle_onnx';
         stage?: 'fast' | 'deep' | 'hud' | 'manual' | 'text_first';
       }
-    ): { needsDecisionFallback: boolean; cardResolved: boolean; cardDiagnostic: string | null } => {
+    ): { cardResolved: boolean; cardDiagnostic: string | null } => {
       if (!res.ok) {
         recordDiag('error', 'ocr', res.error || 'OCR scan failed', {
           screenKind: res.screenKind,
@@ -979,7 +977,7 @@ export function App() {
         if (isManual && res.error) {
           pushDetection({ type: 'error', summary: `Scan failed: ${res.error}` });
         }
-        return { needsDecisionFallback: false, cardResolved: false, cardDiagnostic: res.error || null };
+        return { cardResolved: false, cardDiagnostic: res.error || null };
       }
 
       setLastScanInfo({
@@ -1114,6 +1112,15 @@ export function App() {
           }
         }
 
+        // Track latest raw parsed chip count alongside guardCurrency so upgrade verification
+        // never uses a stale preChips baseline buffered by the 2-frame spike guard.
+        if (parsed.hud.upgradeChipsText) {
+          const parsedRawChips = parseCompactNumber(parsed.hud.upgradeChipsText);
+          if (parsedRawChips !== null) {
+            latestRawChipsRef.current = parsedRawChips;
+          }
+        }
+
         // Chip-drop verification for a recently closed Upgrade Modal (catches PS5 B-CLOSE cancels!)
         if (parsed.hud.upgradeChipsText && pendingUpgradeRef.current?.closedAt) {
           const pending = pendingUpgradeRef.current;
@@ -1148,6 +1155,26 @@ export function App() {
               summary: `Upgrade Cancelled (Chips unchanged): ${pending.droidId}`,
             });
           }
+        }
+
+        // HUD currency delta verification for a recently dismissed sell_modal (confirms controller sales if DROID SOLD! was missed)
+        if (
+          sellMachineRef.current.pendingSellVerification &&
+          (parsed.hud.creditsText || parsed.hud.upgradeChipsText)
+        ) {
+          const postCredits = parsed.hud.creditsText
+            ? parseCompactNumber(parsed.hud.creditsText)
+            : null;
+          const postChips = parsed.hud.upgradeChipsText
+            ? parseCompactNumber(parsed.hud.upgradeChipsText)
+            : null;
+          const { next, action } = onSellHudCurrencyUpdate(
+            sellMachineRef.current,
+            { postCredits, postChips },
+            Date.now()
+          );
+          sellMachineRef.current = next;
+          executeSellAction(action);
         }
       }
 
@@ -1263,69 +1290,63 @@ export function App() {
           if (pending.fallbackTimerId) window.clearTimeout(pending.fallbackTimerId);
           pendingUpgradeRef.current = null;
         } else if (!pending.closedAt) {
-          const canVerifyChips =
-            pending.preChips != null &&
-            pending.chipCost != null &&
-            pending.chipCost >= Math.max(20, pending.preChips * 0.015) &&
-            Boolean(
-              (wgcWatcherRef.current?.isRunning() && wgcWatcherRef.current?.isPaddleReady()) ||
-                (state.autoScanEnabled && window.droidHud?.triggerHudRefresh && paddleStatus?.ready)
-            );
-          pending.closedAt = Date.now();
-          if (canVerifyChips) {
-            wgcWatcherRef.current?.triggerImmediateHudRefresh();
-            void window.droidHud?.triggerHudRefresh?.();
-          }
-          // Wait 650ms even when chips aren't verifiable so a 180–400ms upgrade animation
-          // flicker (upgrade_modal -> hud -> upgrade_modal) cancels cleanly without double-promoting!
-          const waitMs = canVerifyChips ? 900 : 450;
-          if (pending.fallbackTimerId) window.clearTimeout(pending.fallbackTimerId);
-          pending.fallbackTimerId = window.setTimeout(() => {
-            const cur = pendingUpgradeRef.current;
-            if (!cur || cur !== pending) return;
-            pendingUpgradeRef.current = null;
-            lastUpgradeLogKeyRef.current = null;
-            if (state.autoApplyUpgrades) {
-              promoteDroidByNameAndVariant(cur.droidId, cur.fromVariant, cur.toVariant);
-              recordDiag('info', 'parser', `Auto-Promoted: ${cur.droidId} (${cur.fromVariant} -> ${cur.toVariant})`);
-              setUndoNotice({
-                id: `${Date.now()}`,
-                kind: 'upgraded',
-                titleLabel: 'Tier Upgraded',
-                source: 'scan',
-                message: `Upgraded ${cur.droidId} to ${VARIANT_STYLES[cur.toVariant].label}`,
-                droidId: cur.droidId,
-                variant: cur.toVariant,
-                prevVariant: cur.fromVariant,
-                timestamp: Date.now(),
-              });
-              pushDetection({
-                type: 'upgrade_modal',
-                summary: `Auto-Promoted: ${cur.droidId} (${cur.fromVariant} -> ${cur.toVariant})`,
-              });
-            }
-          }, waitMs);
+          schedulePendingUpgradeCommit(pending);
         }
       }
 
       // For manual / non-stream scans, also drive the sell state machine with the parsed modal kind
       if (!fromPushStream) {
         const kind = parsed.modal?.kind ?? res.screenKind ?? 'hud';
+        const pendingBeforeTransition = sellMachineRef.current.pendingSell;
+        const isExitingSellModal =
+          Boolean(pendingBeforeTransition?.seenSellModal) &&
+          kind !== 'droid_card' &&
+          kind !== 'sell_modal' &&
+          kind !== 'droid_sold';
         const sellInfo =
           parsed.modal?.kind === 'sell_modal'
-            ? { droidId: parsed.modal.droidId, variant: parsed.modal.variant }
-            : undefined;
+            ? { droidId: parsed.modal.droidId, variant: parsed.modal.variant, frameHash: res.frameHash }
+            : isExitingSellModal
+              ? {
+                  frameHash: res.frameHash,
+                  preCredits: parseCompactNumber(state.telemetry.creditsText),
+                  preChips: parseCompactNumber(state.telemetry.upgradeChipsText),
+                  expectedCredits:
+                    pendingBeforeTransition?.droidId && pendingBeforeTransition?.variant
+                      ? (GAME_DATA.droids[pendingBeforeTransition.droidId]?.sellCredits?.[
+                          pendingBeforeTransition.variant
+                        ] ?? null)
+                      : null,
+                  expectedChips:
+                    pendingBeforeTransition?.droidId && pendingBeforeTransition?.variant
+                      ? estimateSellChips(
+                          pendingBeforeTransition.droidId,
+                          pendingBeforeTransition.variant
+                        ) || null
+                      : null,
+                }
+              : { frameHash: res.frameHash };
         const { next, action } = onModalTransition(sellMachineRef.current, kind, Date.now(), sellInfo);
         sellMachineRef.current = next;
         if (isManual && parsed.modal?.kind === 'sell_modal' && state.autoRemoveSold) {
           const targetId = next.pendingSell?.droidId ?? parsed.modal.droidId;
           const targetVar = next.pendingSell?.variant ?? parsed.modal.variant;
+          const targetKyber = next.pendingSell?.kyberColor ?? null;
           if (targetId) {
-            sellMachineRef.current = { ...next, pendingSell: null, activeCard: null, lastCommittedSaleAt: Date.now() };
+            sellMachineRef.current = {
+              ...next,
+              pendingSell: null,
+              pendingSellVerification: null,
+              activeCard: null,
+              lastCommittedSaleAt: Date.now(),
+              lastCommittedCardHash: next.pendingSell?.frameHash ?? res.frameHash ?? null,
+              hasNewSellTransactionSinceLastSale: false,
+            };
             executeSellAction({
               type: 'commit_sell',
               droidId: targetId,
               variant: targetVar,
+              ...(targetKyber ? { kyberColor: targetKyber } : {}),
               source: 'manual_f9',
             });
           } else {
@@ -1617,7 +1638,7 @@ export function App() {
         const preChips =
           sameDroidPending && !advancedStep && sameDroidPending.preChips != null
             ? sameDroidPending.preChips
-            : parseCompactNumber(state.telemetry.upgradeChipsText);
+            : (latestRawChipsRef.current ?? parseCompactNumber(state.telemetry.upgradeChipsText));
 
         pendingUpgradeRef.current = {
           droidId,
@@ -1660,7 +1681,12 @@ export function App() {
           // Still feed into sellMachineRef so fast sells know the droidId even if variant is unclear!
           const { next, action } = onDroidCardResolved(
             sellMachineRef.current,
-            { droidId: card.droidId, variant: null, frameHash: res.frameHash },
+            {
+              droidId: card.droidId,
+              variant: null,
+              kyberColor: card.kyberColor ?? null,
+              frameHash: res.frameHash,
+            },
             Date.now()
           );
           sellMachineRef.current = next;
@@ -1673,7 +1699,6 @@ export function App() {
             });
           }
           return {
-            needsDecisionFallback: true,
             cardResolved: false,
             cardDiagnostic: parsed.cardDiagnostic ?? 'variant_unclear',
           };
@@ -1693,7 +1718,6 @@ export function App() {
           Boolean(card.isInactiveKyber)
         );
         return {
-          needsDecisionFallback: false,
           cardResolved: Boolean(card.hasOwnerControls),
           cardDiagnostic: parsed.cardDiagnostic ?? null,
         };
@@ -1708,7 +1732,6 @@ export function App() {
             });
           }
           return {
-            needsDecisionFallback: Boolean(parsed.cardDiagnostic),
             cardResolved: false,
             cardDiagnostic: parsed.cardDiagnostic ?? null,
           };
@@ -1731,7 +1754,7 @@ export function App() {
         }
       }
 
-      return { needsDecisionFallback: false, cardResolved: false, cardDiagnostic: parsed.cardDiagnostic ?? null };
+      return { cardResolved: false, cardDiagnostic: parsed.cardDiagnostic ?? null };
     },
     [
       addDroidFromScan,
@@ -1741,6 +1764,7 @@ export function App() {
       pushAlert,
       pushDetection,
       removeDroid,
+      schedulePendingUpgradeCommit,
       setCurrentRebirth,
       setCycleId,
       state.autoApplyUpgrades,
@@ -1765,7 +1789,7 @@ export function App() {
   const handleScannerPushEvent = useCallback(
     (ev: ScannerPushEvent) => {
       if (ev.event === 'stream_metrics') {
-        setStreamMetrics(ev);
+        telemetryStore.setStreamMetrics(ev);
         return;
       }
 
@@ -1815,11 +1839,6 @@ export function App() {
         return;
       }
 
-      if (ev.event === 'raw_input') {
-        wgcWatcherRef.current?.handleRawInput(ev);
-        return;
-      }
-
       if (ev.event === 'input_signal') {
         recordDiag('info', 'sell', `Input trigger: ${ev.action} (${ev.source})`, {
           screenKind: ev.screenKind,
@@ -1831,6 +1850,7 @@ export function App() {
             pendingTurnInRef.current = {
               droidId: ev.droidId,
               variant: (ev.variant as VariantId | null) ?? null,
+              kyberColor: (ev.kyberColor as KyberColor | null) ?? null,
               ts: ev.ts || Date.now(),
             };
           }
@@ -1850,23 +1870,23 @@ export function App() {
             state.autoRemoveSold &&
             !state.visitingMode
           ) {
-            const match =
-              (pending.variant
-                ? state.inventory.find(
-                    (i) => i.droidId === pending.droidId && i.variant === pending.variant
-                  )
-                : null) ?? state.inventory.find((i) => i.droidId === pending.droidId);
+            const match = findBestSellMatch(
+              pending.droidId,
+              pending.variant,
+              pending.kyberColor ?? null
+            );
             if (match) {
               if (match.variant === 'SCOURGE') {
                 recentlyRemovedScourgeRef.current.set(match.droidId, nowMs);
               }
               removeDroid(match.uid);
+              const matchLabel = getVariantLabel(match.variant, match.kyberColor);
               setUndoNotice({
                 id: `${nowMs}-${match.uid}`,
                 kind: 'removed',
                 titleLabel: 'Droid Handed In',
                 source: 'scan',
-                message: `Handed in ${match.droidId} (${getVariantLabel(match.variant, match.kyberColor)})`,
+                message: `Handed in ${match.droidId} (${matchLabel})`,
                 droidId: match.droidId,
                 variant: match.variant,
                 removedItem: match,
@@ -1874,7 +1894,7 @@ export function App() {
               });
               pushDetection({
                 type: 'sell_modal',
-                summary: `Turn-in confirmed: removed ${match.droidId} [${match.variant}]`,
+                summary: `Turn-in confirmed: removed ${match.droidId} [${matchLabel}]`,
               });
             }
           }
@@ -1943,53 +1963,45 @@ export function App() {
           ev.screenKind !== 'upgrade_modal' &&
           ev.screenKind !== 'droid_card'
         ) {
-          const pending = pendingUpgradeRef.current;
-          const canVerifyChips =
-            pending.preChips != null &&
-            pending.chipCost != null &&
-            pending.chipCost >= Math.max(20, pending.preChips * 0.015) &&
-            Boolean(
-              (wgcWatcherRef.current?.isRunning() && wgcWatcherRef.current?.isPaddleReady()) ||
-                (state.autoScanEnabled && window.droidHud?.triggerHudRefresh && paddleStatus?.ready)
-            );
-          pending.closedAt = Date.now();
-          if (canVerifyChips) {
-            wgcWatcherRef.current?.triggerImmediateHudRefresh();
-            void window.droidHud?.triggerHudRefresh?.();
-          }
-          const waitMs = canVerifyChips ? 900 : 450;
-          if (pending.fallbackTimerId) window.clearTimeout(pending.fallbackTimerId);
-          pending.fallbackTimerId = window.setTimeout(() => {
-            const cur = pendingUpgradeRef.current;
-            if (!cur || cur !== pending) return;
-            pendingUpgradeRef.current = null;
-            lastUpgradeLogKeyRef.current = null;
-            if (state.autoApplyUpgrades) {
-              promoteDroidByNameAndVariant(cur.droidId, cur.fromVariant, cur.toVariant);
-              recordDiag('info', 'parser', `Auto-Promoted: ${cur.droidId} (${cur.fromVariant} -> ${cur.toVariant})`);
-              setUndoNotice({
-                id: `${Date.now()}`,
-                kind: 'upgraded',
-                titleLabel: 'Tier Upgraded',
-                source: 'scan',
-                message: `Upgraded ${cur.droidId} to ${VARIANT_STYLES[cur.toVariant].label}`,
-                droidId: cur.droidId,
-                variant: cur.toVariant,
-                prevVariant: cur.fromVariant,
-                timestamp: Date.now(),
-              });
-              pushDetection({
-                type: 'upgrade_modal',
-                summary: `Auto-Promoted: ${cur.droidId} (${cur.fromVariant} -> ${cur.toVariant})`,
-              });
+          schedulePendingUpgradeCommit(pendingUpgradeRef.current);
+        }
+
+        const pendingSellBeforeExit = sellMachineRef.current.pendingSell;
+        const isExitingSellModal =
+          Boolean(pendingSellBeforeExit?.seenSellModal) &&
+          ev.screenKind !== 'droid_card' &&
+          ev.screenKind !== 'sell_modal' &&
+          ev.screenKind !== 'droid_sold';
+        const sellTransitionInfo = isExitingSellModal
+          ? {
+              frameHash: ev.frameHash,
+              preCredits: parseCompactNumber(state.telemetry.creditsText),
+              preChips: parseCompactNumber(state.telemetry.upgradeChipsText),
+              expectedCredits:
+                pendingSellBeforeExit?.droidId && pendingSellBeforeExit?.variant
+                  ? (GAME_DATA.droids[pendingSellBeforeExit.droidId]?.sellCredits?.[
+                      pendingSellBeforeExit.variant
+                    ] ?? null)
+                  : null,
+              expectedChips:
+                pendingSellBeforeExit?.droidId && pendingSellBeforeExit?.variant
+                  ? estimateSellChips(
+                      pendingSellBeforeExit.droidId,
+                      pendingSellBeforeExit.variant
+                    ) || null
+                  : null,
             }
-          }, waitMs);
+          : { frameHash: ev.frameHash };
+
+        if (isExitingSellModal) {
+          void window.droidHud?.triggerHudRefresh?.();
         }
 
         const { next, action } = onModalTransition(
           sellMachineRef.current,
           ev.screenKind,
-          ev.ts || Date.now()
+          ev.ts || Date.now(),
+          sellTransitionInfo
         );
         sellMachineRef.current = next;
         executeSellAction(action);
@@ -1997,14 +2009,12 @@ export function App() {
       }
 
       if (ev.event === 'ocr_result') {
-        const { needsDecisionFallback, cardResolved, cardDiagnostic } = processScanResult(ev, false, true, {
+        const { cardResolved, cardDiagnostic } = processScanResult(ev, false, true, {
           mode: ev.ocrMode,
           stage: ev.ocrStage,
         });
         if (ev.screenKind === 'droid_card') {
-          if (wgcWatcherRef.current?.isRunning()) {
-            wgcWatcherRef.current.markCardOcrOutcome(ev.frameHash, cardResolved);
-          } else if (!cardResolved && ev.frameHash && ev.frameHash !== lastNativeDeepHashRef.current) {
+          if (!cardResolved && ev.frameHash && ev.frameHash !== lastNativeDeepHashRef.current) {
             lastNativeDeepHashRef.current = ev.frameHash;
             void window.droidHud?.retryCardDeep?.();
           }
@@ -2020,27 +2030,23 @@ export function App() {
             }
           }
         }
-        if (needsDecisionFallback) {
-          triggerDecisionFallback(ev, false);
-        }
       }
     },
     [
       clearHideCardToastTimer,
       executeSellAction,
-      paddleStatus?.ready,
+      findBestSellMatch,
       processScanResult,
-      promoteDroidByNameAndVariant,
       pushDetection,
       removeDroid,
+      schedulePendingUpgradeCommit,
       setCurrentRebirth,
-      state.autoApplyUpgrades,
       state.autoRemoveSold,
-      state.autoScanEnabled,
       state.currentRebirth,
       state.inventory,
+      state.telemetry.creditsText,
+      state.telemetry.upgradeChipsText,
       state.visitingMode,
-      triggerDecisionFallback,
     ]
   );
 
@@ -2062,32 +2068,19 @@ export function App() {
       scanInFlightRef.current = true;
       setIsScanning(true);
       try {
-        // When live WGC + PaddleOCR ONNX is active, run an immediate color-independent Text-First pass!
-        if (
-          isManual &&
-          wgcWatcherRef.current?.isRunning() &&
-          wgcWatcherRef.current?.isPaddleReady()
-        ) {
-          const handled = await wgcWatcherRef.current.scanNowTextFirst();
-          if (handled) return;
-        }
-        const wantFallbackImage = Boolean(state.geminiDecisionEnabled && hasGeminiKey);
         const res = await window.droidHud.scanScreen(
           state.selectedMonitor,
           isManual,
-          wantFallbackImage,
+          false,
           !isManual
         );
-        const { needsDecisionFallback } = processScanResult(res, isManual, false);
-        if (needsDecisionFallback) {
-          triggerDecisionFallback(res, isManual);
-        }
+        processScanResult(res, isManual, false);
       } finally {
         scanInFlightRef.current = false;
         setIsScanning(false);
       }
     },
-    [hasGeminiKey, processScanResult, pushDetection, state.geminiDecisionEnabled, state.selectedMonitor, triggerDecisionFallback]
+    [processScanResult, pushDetection, state.selectedMonitor]
   );
 
   const runLiveScanRef = useRef(runLiveScan);
@@ -2130,111 +2123,11 @@ export function App() {
     }
   }, [paddleStatus?.ready, processScanResult, pushDetection]);
 
-  const handleCalibrateAnchor = useCallback(
-    async (anchor: 'droid_card' | 'sell_modal' | 'droid_sold') => {
-      if (!window.droidHud?.calibrateAnchor) {
-        pushDetection({
-          type: 'error',
-          summary: 'Live Anchor Calibration is not required in PaddleOCR Text-First mode.',
-        });
-        return;
-      }
-      setCalibratingAnchor(anchor);
-      try {
-        // Prefer calibrating directly from live GPU WGC stream when active!
-        if (wgcWatcherRef.current?.isRunning()) {
-          const wgcRes = await wgcWatcherRef.current.calibrateFromLiveFrames(anchor);
-          if (wgcRes.ok) {
-            const cal = await window.droidHud.getCalibration?.();
-            if (cal) setCalibrationSummary(cal);
-            pushDetection({
-              type: 'hud',
-              summary: `Calibrated ${anchor} via WGC-GPU (${wgcRes.resKey ?? 'display'}, ${wgcRes.activePixels ?? 0} masked static pixels)`,
-            });
-            return;
-          }
-        }
-
-        const res = await window.droidHud.calibrateAnchor({
-          anchor,
-          monitorIndex: state.selectedMonitor,
-        });
-        if (res.ok) {
-          if (res.calibration) setCalibrationSummary(res.calibration);
-          pushDetection({
-            type: 'hud',
-            summary: `Calibrated ${anchor} template (${res.resKey ?? 'display'}, ${res.activePixels ?? 0} masked static UI pixels)`,
-          });
-        } else {
-          pushDetection({
-            type: 'error',
-            summary: `Calibration failed: ${res.error ?? 'unknown error'}`,
-          });
-        }
-      } finally {
-        setCalibratingAnchor(null);
-      }
-    },
-    [pushDetection, state.selectedMonitor]
-  );
-
-  const handleResetCalibration = useCallback(async () => {
-    if (!window.droidHud?.resetCalibration) return;
-    const res = await window.droidHud.resetCalibration();
-    wgcWatcherRef.current?.loadRawTemplates([]);
-    if (res.ok) {
-      setCalibrationSummary(res.calibration ?? {});
-      pushDetection({
-        type: 'hud',
-        summary: 'Reset calibrated templates — using built-in button-stack anchors',
-      });
-    }
-  }, [pushDetection]);
-
-  const handleAutoSyncHudLayout = useCallback(async () => {
-    const watcher = wgcWatcherRef.current;
-    if (!watcher?.isRunning()) {
-      pushDetection({
-        type: 'error',
-        summary: 'Turn Live Watcher ON with the game HUD visible before auto-syncing layout.',
-      });
-      return;
-    }
-    setSyncingHudLayout(true);
-    try {
-      const res = await watcher.autoCalibrateHudLayout();
-      if (res.ok && res.hudLayout) {
-        setScannerConfig({ hudLayout: res.hudLayout });
-        pushDetection({
-          type: 'hud',
-          summary: `Auto-Synced HUD Layout: ${res.hudLayout.summary}`,
-        });
-      } else {
-        pushDetection({
-          type: 'error',
-          summary: res.error || 'Could not auto-detect game HUD positions.',
-        });
-      }
-    } finally {
-      setSyncingHudLayout(false);
-    }
-  }, [pushDetection, setScannerConfig]);
-
-  const handleResetHudLayout = useCallback(() => {
-    setScannerConfig({ hudLayout: null });
-    wgcWatcherRef.current?.setHudLayout(null);
-    pushDetection({
-      type: 'hud',
-      summary: 'Reset HUD scale layout to automatic 80% / 100% defaults',
-    });
-  }, [pushDetection, setScannerConfig]);
-
   const handleCheckUpdates = useCallback(async () => {
     await window.droidHud?.checkForUpdates?.();
   }, []);
 
   const handleInstallUpdate = useCallback(async () => {
-    wgcWatcherRef.current?.stop();
     await new Promise((r) => window.setTimeout(r, 150));
     await window.droidHud?.installUpdate?.();
   }, []);
@@ -2256,44 +2149,27 @@ export function App() {
       }
       return;
     }
-    const watcher = wgcWatcherRef.current;
-    if (!watcher?.isRunning()) {
-      setVisionInspection({
-        ok: false,
-        error: 'Turn Live Watcher ON (with the game visible on Target Monitor) to inspect live bounding boxes.',
-        ts: Date.now(),
-        width: 0,
-        height: 0,
-        elapsedMs: 0,
-        screenKind: 'hud',
-        fullBoxCount: 0,
-        hudBoxCount: 0,
-        modalSummary: null,
-        hudSummary: null,
-        detectedWords: [],
-      });
-      return;
-    }
-    setInspectingVision(true);
-    try {
-      const res = await watcher.inspectLiveVision();
-      setVisionInspection(res);
-      if (res.ok) {
-        pushDetection({
-          type: 'hud',
-          summary: `Vision Check (${res.elapsedMs}ms): ${res.screenKind} · ${res.fullBoxCount} frame / ${res.hudBoxCount} HUD boxes`,
-        });
-      }
-    } finally {
-      setInspectingVision(false);
-    }
+    setVisionInspection({
+      ok: false,
+      error: 'Turn Live Watcher ON (with the game visible on Target Monitor) to inspect live bounding boxes.',
+      ts: Date.now(),
+      width: 0,
+      height: 0,
+      elapsedMs: 0,
+      screenKind: 'hud',
+      fullBoxCount: 0,
+      hudBoxCount: 0,
+      modalSummary: null,
+      hudSummary: null,
+      detectedWords: [],
+    });
   }, [pushDetection, state.selectedMonitor]);
 
   const buildBugReportBundle = useCallback(async (): Promise<BugReportBundle> => {
     let appInfo: BugReportBundle['appInfo'] = {
       version: 'web-preview',
       platform: typeof navigator !== 'undefined' ? navigator.platform : 'unknown',
-      isElectron: Boolean(window.droidHud?.isElectron),
+      isDesktop: Boolean(window.droidHud?.isDesktop),
     };
     if (window.droidHud?.getDiagInfo) {
       try {
@@ -2305,24 +2181,7 @@ export function App() {
     }
 
     let lastProbe: LiveProbeSnapshot | null = null;
-    if (wgcWatcherRef.current?.isRunning()) {
-      lastProbe = wgcWatcherRef.current.captureDebugSnapshot();
-      // Attach crisp PaddleOCR bounding-box highlight overlay to the exported Bug Report when active!
-      if (lastProbe && wgcWatcherRef.current.isPaddleReady()) {
-        try {
-          const vision = await wgcWatcherRef.current.inspectLiveVision();
-          if (vision.ok && vision.annotatedPngDataUrl) {
-            lastProbe = {
-              ...lastProbe,
-              screenKind: vision.screenKind,
-              annotatedProbePngDataUrl: vision.annotatedPngDataUrl,
-            };
-          }
-        } catch {
-          // keep baseline probe snapshot
-        }
-      }
-    } else if (window.droidHud?.captureNativeDebugSnapshot) {
+    if (window.droidHud?.captureNativeDebugSnapshot) {
       try {
         const snap = await window.droidHud.captureNativeDebugSnapshot(state.selectedMonitor);
         if (snap?.ok) {
@@ -2374,7 +2233,6 @@ export function App() {
       generatedAt: new Date().toISOString(),
       appInfo,
       settings: {
-        captureEngine: state.captureEngine,
         selectedMonitor: state.selectedMonitor,
         streamFps: state.streamFps,
         autoScanEnabled: state.autoScanEnabled,
@@ -2384,10 +2242,9 @@ export function App() {
         autoRemoveSold: state.autoRemoveSold,
         visitingMode: state.visitingMode,
         hideFromCapture: Boolean(state.hideFromCapture),
-        hudLayout: state.hudLayout ?? null,
         calibration: calibrationSummary,
       },
-      streamMetrics,
+      streamMetrics: telemetryStore.getStreamMetrics(),
       lastProbe,
       lastOcr: lastOcrDebugRef.current,
       lastCardOcr: lastCardOcrDebug,
@@ -2403,15 +2260,12 @@ export function App() {
     state.autoApplyUpgrades,
     state.autoRemoveSold,
     state.autoScanEnabled,
-    state.captureEngine,
     state.detectionLog,
     state.hideFromCapture,
-    state.hudLayout,
     state.inputTriggersEnabled,
     state.selectedMonitor,
     state.streamFps,
     state.visitingMode,
-    streamMetrics,
   ]);
 
   const handleExportBugReport = useCallback(async () => {
@@ -2491,12 +2345,11 @@ export function App() {
     }
   }, []);
 
-  // Electron IPC listeners, monitor list, calibration status, & server-side Gemini env check
+  // Electron IPC listeners, monitor list, & calibration status
   useEffect(() => {
     const bridge = window.droidHud;
     if (!bridge) return;
     bridge.getMonitors?.().then((m) => setMonitors(m));
-    bridge.hasGeminiKey?.().then((ok) => setHasGeminiKey(Boolean(ok)));
     bridge.getCalibration?.().then((cal) => setCalibrationSummary(cal || {}));
     bridge.getDiagInfo?.().then((info) => {
       if (info?.version) setAppVersion(info.version);
@@ -2559,76 +2412,31 @@ export function App() {
 
     const effectiveFps = state.autoScanEnabled ? state.streamFps : 0;
     const stopAll = () => {
-      if (wgcWatcherRef.current) {
-        wgcWatcherRef.current.stop();
-        wgcWatcherRef.current = null;
-      }
       void bridge.stopStream?.();
       void bridge.stopInputHooks?.();
     };
 
     if (effectiveFps <= 0) {
       streamDesiredRef.current = false;
-      setStreamMetrics(null);
+      telemetryStore.setStreamMetrics(null);
       stopAll();
       return;
     }
 
     streamDesiredRef.current = true;
     let cancelled = false;
-    const includeCardImage = Boolean(state.geminiDecisionEnabled && hasGeminiKey);
 
-    const startNativeFallback = async () => {
+    const boot = async () => {
       if (cancelled || !bridge.startStream) return;
       const res = await bridge.startStream({
         monitorIndex: state.selectedMonitor,
         fps: Math.min(30, effectiveFps),
         inputTriggers: state.inputTriggersEnabled,
-        includeCardImage,
+        includeCardImage: false,
       });
       if (!cancelled && res?.calibration) {
         setCalibrationSummary(res.calibration);
       }
-    };
-
-    const boot = async () => {
-      if (state.captureEngine === 'wgc' && bridge.getDesktopSource && bridge.ocrBandSheet) {
-        const watcher = new WgcLiveWatcher({
-          monitorIndex: state.selectedMonitor,
-          fps: effectiveFps,
-          inputTriggers: state.inputTriggersEnabled,
-          includeCardImage,
-          hudLayout: state.hudLayout ?? null,
-          onHudLayoutSynced: (layout) => {
-            setScannerConfig({ hudLayout: layout });
-            pushDetection({
-              type: 'hud',
-              summary: `Auto-Synced HUD Layout: ${layout.summary}`,
-            });
-          },
-          onEvent: (ev) => handleScannerPushEventRef.current(ev),
-          onFatalError: (err) => {
-            if (cancelled) return;
-            pushDetection({ type: 'error', summary: err });
-            watcher.stop();
-            if (wgcWatcherRef.current === watcher) {
-              wgcWatcherRef.current = null;
-            }
-            void startNativeFallback();
-          },
-        });
-        const wgcStart = await watcher.start();
-        if (cancelled) {
-          watcher.stop();
-          return;
-        }
-        if (wgcStart.ok) {
-          wgcWatcherRef.current = watcher;
-          return;
-        }
-        watcher.stop();
-      }
-      await startNativeFallback();
     };
 
     void boot();
@@ -2645,10 +2453,7 @@ export function App() {
       }, 200);
     };
   }, [
-    hasGeminiKey,
     state.autoScanEnabled,
-    state.captureEngine,
-    state.geminiDecisionEnabled,
     state.inputTriggersEnabled,
     state.selectedMonitor,
     state.streamFps,
@@ -2713,18 +2518,35 @@ export function App() {
 
   const handlePerformSuperRebirth = useCallback(
     (nextCycleId?: CycleId) => {
-      sellMachineRef.current = createInitialSellMachineState();
-      lastCardKeyRef.current = null;
-      lastRebirthKeyRef.current = null;
-      lastSuperKeyRef.current = null;
-      pendingUpgradeRef.current = null;
+      resetSuperRebirthTransientRefs({
+        sellMachineRef,
+        lastCardKeyRef,
+        lastRebirthKeyRef,
+        lastSuperKeyRef,
+        pendingUpgradeRef,
+        pendingCardAddRef,
+        pendingTurnInRef,
+        rbPeakCreditsRef,
+        openCardLockedVariantRef,
+        recentCardVariantRef,
+        lastUpgradeLogKeyRef,
+      });
       performSuperRebirth(nextCycleId);
     },
     [performSuperRebirth]
   );
 
-  const isElectron = typeof window !== 'undefined' && Boolean(window.droidHud?.isElectron);
-  const useFloatingToast = isElectron && state.floatingCardToast !== false;
+  const handleCloseApp = useCallback(async () => {
+    try {
+      await flushStateNow();
+    } catch {
+      // Never block closing the window if persistence fails
+    }
+    await window.droidHud?.close?.();
+  }, [flushStateNow]);
+
+  const isDesktop = typeof window !== 'undefined' && Boolean(window.droidHud?.isDesktop);
+  const useFloatingToast = isDesktop && state.floatingCardToast !== false;
 
   // Auto-dismiss transient floating flash pills (auto-log / auto-sell / upgrade / rebirth ready)
   useEffect(() => {
@@ -2736,7 +2558,7 @@ export function App() {
 
   // Trigger compact floating confirmation pill whenever a live scan logs, removes, or upgrades a droid
   useEffect(() => {
-    if (!isElectron || !undoNotice || undoNotice.source !== 'scan') return;
+    if (!isDesktop || !undoNotice || undoNotice.source !== 'scan') return;
     if (lastFlashNoticeTsRef.current === undoNotice.timestamp) return;
     lastFlashNoticeTsRef.current = undoNotice.timestamp;
     const variantLabel = undoNotice.variant ? VARIANT_STYLES[undoNotice.variant]?.label ?? undoNotice.variant : '';
@@ -2763,13 +2585,7 @@ export function App() {
         subtitle: fromLabel && variantLabel ? `${fromLabel} → ${variantLabel}` : variantLabel || undefined,
       });
     }
-  }, [isElectron, undoNotice]);
-
-  // Trigger Rebirth Ready pill on false -> true transition when all 3/3 droids and Credits are met
-  const nextRbProgress = useMemo(
-    () => getNextRebirthProgress(state.inventory, state.cycleId, state.currentRebirth),
-    [state.inventory, state.cycleId, state.currentRebirth]
-  );
+  }, [isDesktop, undoNotice]);
 
   // Detect forward rebirths (manual OR auto-synced) and pop up newly Safe-to-Sell droids!
   useEffect(() => {
@@ -2799,7 +2615,7 @@ export function App() {
     if (unlocked.length === 0) return;
 
     setRebirthSellNotice({ prevRb: prev.rb, nextRb, items: unlocked });
-    if (isElectron) {
+    if (isDesktop) {
       setFlashToast({
         id: Date.now(),
         kind: 'rebirth_ready',
@@ -2810,10 +2626,10 @@ export function App() {
           .join(', '),
       });
     }
-  }, [isElectron, state.advisorOptions, state.currentRebirth, state.cycleId, state.inventory]);
+  }, [isDesktop, state.advisorOptions, state.currentRebirth, state.cycleId, state.inventory]);
 
   useEffect(() => {
-    if (!isElectron || !nextRbProgress.step) return;
+    if (!isDesktop || !nextRbProgress.step) return;
     const requiredCredits = parseCompactNumber(nextRbProgress.step.credits);
     const liveCredits = parseCompactNumber(state.telemetry.creditsText);
     const hasAllDroids =
@@ -2832,44 +2648,37 @@ export function App() {
     } else if (lastRebirthReadyRef.current === nextRbProgress.step.to && (!hasAllDroids || !hasCredits)) {
       lastRebirthReadyRef.current = null;
     }
-  }, [isElectron, nextRbProgress, state.telemetry.creditsText]);
+  }, [isDesktop, nextRbProgress, state.telemetry.creditsText]);
 
   const refreshFriendProfiles = useCallback(async () => {
     const codes = friendSyncCodesKey ? friendSyncCodesKey.split(',') : [];
     if (codes.length === 0) {
-      setFriendProfiles({});
+      setFriendProfiles((prev) => mergeFriendProfilesIfChanged(prev, {}));
       return;
     }
     const res = await fetchFriendProfiles(codes);
     if (res.ok) {
-      setFriendProfiles(res.profiles);
+      setFriendProfiles((prev) => mergeFriendProfilesIfChanged(prev, res.profiles));
       setFriendSyncError(null);
     } else if (res.error) {
       setFriendSyncError(res.error);
     }
   }, [friendSyncCodesKey]);
 
-  // Live Realtime + 30s fallback refresh for linked friends (strictly read-only; never mutates local state)
+  // Live Realtime + status-gated fallback refresh for linked friends (strictly read-only; never mutates local state)
   useEffect(() => {
     const codes = friendSyncCodesKey ? friendSyncCodesKey.split(',') : [];
     if (codes.length === 0) {
-      setFriendProfiles({});
+      setFriendProfiles((prev) => mergeFriendProfilesIfChanged(prev, {}));
       return;
     }
-    void refreshFriendProfiles();
-    const unsubscribe = subscribeFriendProfiles(codes, (profile) => {
-      setFriendProfiles((prev) => ({
-        ...prev,
-        [profile.shareCode]: profile,
-      }));
+    return startFriendSyncController({
+      shareCodes: codes,
+      refresh: refreshFriendProfiles,
+      onProfileUpdate: (profile) => {
+        setFriendProfiles((prev) => mergeFriendProfilesIfChanged(prev, profile));
+      },
     });
-    const timer = window.setInterval(() => {
-      void refreshFriendProfiles();
-    }, 30000);
-    return () => {
-      unsubscribe();
-      window.clearInterval(timer);
-    };
   }, [friendSyncCodesKey, refreshFriendProfiles]);
 
   const buddyWindowPayload = useMemo(
@@ -2925,7 +2734,7 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (buddyAutoOpenedRef.current || !isElectron || state.friendSync.friends.length === 0) return;
+    if (buddyAutoOpenedRef.current || !isDesktop || state.friendSync.friends.length === 0) return;
     let shouldReopen = false;
     try {
       shouldReopen = localStorage.getItem('droid_hud_buddy_popup_v1') === '1';
@@ -2943,7 +2752,7 @@ export function App() {
       void window.droidHud?.openBuddyWindow?.(buddyWindowPayload);
     }, 900);
     return () => window.clearTimeout(timer);
-  }, [isElectron, state.friendSync.friends.length, buddyWindowPayload]);
+  }, [isDesktop, state.friendSync.friends.length, buddyWindowPayload]);
 
   useEffect(() => {
     if (!buddyWindowOpen || !window.droidHud?.updateBuddyData) return;
@@ -2952,48 +2761,24 @@ export function App() {
 
   // Debounced live publish of my own progress snapshot when Live Share is enabled
   useEffect(() => {
-    if (!hydratedFromElectron) return;
+    if (!hydratedFromDesktop) return;
     if (!state.friendSync.enabled) {
       setFriendSyncStatus('idle');
       return;
     }
-    const snapshot = buildMyFriendSnapshot(state, nextRbProgress, upcomingNeeds);
-    const dedupeKey = JSON.stringify({
-      share_code: snapshot.share_code,
-      display_name: snapshot.display_name,
-      cycle_id: snapshot.cycle_id,
-      current_rebirth: snapshot.current_rebirth,
-      lookahead_scope: snapshot.lookahead_scope,
-      target_rebirth: snapshot.target_rebirth,
-      next_rebirth: snapshot.next_rebirth,
-      upcoming_needs: snapshot.upcoming_needs,
-      inventory_count: snapshot.inventory_count,
+
+    return scheduleFriendSnapshotPublish({
+      buildSnapshot: () => buildMyFriendSnapshot(state, nextRbProgress, upcomingNeeds),
+      getLastDedupeKey: () => lastFriendPushRef.current,
+      setLastDedupeKey: (key) => {
+        lastFriendPushRef.current = key;
+      },
+      writeSecret: state.friendSync.writeSecret,
+      onStatusChange: setFriendSyncStatus,
+      onError: setFriendSyncError,
     });
-    if (dedupeKey === lastFriendPushRef.current) return;
-
-    let cancelled = false;
-    const timer = window.setTimeout(() => {
-      if (cancelled) return;
-      setFriendSyncStatus('syncing');
-      void pushMyFriendSnapshot(state.friendSync.writeSecret, snapshot).then((res) => {
-        if (cancelled) return;
-        if (res.ok) {
-          lastFriendPushRef.current = dedupeKey;
-          setFriendSyncStatus('synced');
-          setFriendSyncError(null);
-        } else {
-          setFriendSyncStatus('error');
-          setFriendSyncError(res.error ?? 'Friend sync failed');
-        }
-      });
-    }, 900);
-
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
   }, [
-    hydratedFromElectron,
+    hydratedFromDesktop,
     state.friendSync.enabled,
     state.friendSync.shareCode,
     state.friendSync.writeSecret,
@@ -3006,10 +2791,10 @@ export function App() {
     upcomingNeeds,
   ]);
 
-  // Sync live Droid Info Panel verdict banner + transient flash pills to the floating top-right overlay window in Electron.
+  // Sync live Droid Info Panel verdict banner + transient flash pills to the floating top-right overlay window on desktop.
   // Guarded with a semantic key so unrelated inventory/verdict ticks never spam IPC or DWM during a toast.
   useEffect(() => {
-    if (!isElectron || !window.droidHud?.showCardToast || !window.droidHud?.hideCardToast) return;
+    if (!isDesktop || !window.droidHud?.showCardToast || !window.droidHud?.hideCardToast) return;
     if (!useFloatingToast || (!activeCardToast && !flashToast)) {
       if (toastVisibleRef.current) {
         toastVisibleRef.current = false;
@@ -3049,7 +2834,7 @@ export function App() {
             ...(activeCardToast.kyberColor ? { kyberColor: activeCardToast.kyberColor } : {}),
             verdict,
             timeline,
-            isIconic: Boolean(activeCardToast.isIconic),
+            isIconic: Boolean(activeCardToast.isIconic || isIconicDroidId(activeCardToast.droidId)),
             friendMatches,
           };
         })()
@@ -3079,7 +2864,7 @@ export function App() {
       state.selectedMonitor
     );
   }, [
-    isElectron,
+    isDesktop,
     useFloatingToast,
     activeCardToast,
     flashToast,
@@ -3093,27 +2878,76 @@ export function App() {
     friendProfiles,
   ]);
 
-  if (mode === 'deck') {
-    return (
-      <div
-        className={`h-screen w-screen ${
-          isElectron
-            ? ''
-            : 'bg-[radial-gradient(ellipse_at_top,#1B2332_0%,#0B0D13_55%,#07080C_100%)] p-2.5'
-        }`}
-      >
+  const webBackdropClass =
+    'bg-[radial-gradient(ellipse_at_top,#1B2332_0%,#0B0D13_55%,#07080C_100%)]';
+
+  const rebirthSellModal = rebirthSellNotice && (
+    <Suspense fallback={null}>
+      <RebirthSellModal
+        notice={rebirthSellNotice}
+        onSellAll={handleSellAllSafe}
+        onDismiss={() => setRebirthSellNotice(null)}
+      />
+    </Suspense>
+  );
+
+  const globalModals = (
+    <Suspense fallback={null}>
+      {showTutorialModal && (
+        <TutorialModal
+          onClose={handleCloseTutorial}
+          onOpenTip={() => setShowTipModal(true)}
+        />
+      )}
+      {!showTutorialModal && showChangelogModal && (
+        <ChangelogModal onClose={handleCloseChangelog} />
+      )}
+      {showTipModal && <TipCreatorModal onClose={() => setShowTipModal(false)} />}
+      {showFeedbackModal && (
+        <FeedbackModal
+          appVersion={appVersion}
+          onClose={() => setShowFeedbackModal(false)}
+          onExportLogs={handleExportBugReport}
+        />
+      )}
+      {rebirthSellModal}
+    </Suspense>
+  );
+
+  const modeLayout =
+    mode === 'deck'
+      ? {
+          outerWebClass: `${webBackdropClass} p-2.5`,
+          innerWebClass: null,
+        }
+      : mode === 'bar'
+        ? {
+            outerWebClass: `flex items-start justify-center ${webBackdropClass} p-3`,
+            innerWebClass: 'h-[68px] w-full max-w-[1400px]',
+          }
+        : mode === 'mini'
+          ? {
+              outerWebClass: `flex items-center justify-center ${webBackdropClass} p-3`,
+              innerWebClass: 'h-[360px] w-[236px]',
+            }
+          : {
+              outerWebClass: `flex items-center justify-center ${webBackdropClass} p-3`,
+              innerWebClass: 'h-full w-full max-w-[420px]',
+            };
+
+  const viewContent =
+    mode === 'deck' ? (
+      <>
         <CommandDeck
           state={state}
           appVersion={appVersion}
           verdicts={verdicts}
+          nextRbProgress={nextRbProgress}
+          upcomingNeeds={upcomingNeeds}
           activeTab={deckTab}
           isScanning={isScanning}
           monitors={monitors}
-          hasGeminiKey={hasGeminiKey}
           lastScanInfo={lastScanInfo}
-          streamMetrics={streamMetrics}
-          calibrationSummary={calibrationSummary}
-          calibratingAnchor={calibratingAnchor}
           undoNotice={undoNotice}
           onUndoNotice={handleUndoNotice}
           onDismissUndo={() => setUndoNotice(null)}
@@ -3121,7 +2955,7 @@ export function App() {
           onTabChange={setDeckTab}
           onToggleMode={handleToggleMode}
           onMinimize={() => window.droidHud?.minimize()}
-          onClose={() => window.droidHud?.close()}
+          onClose={handleCloseApp}
           onChangeCycle={setCycleId}
           onChangeRebirth={setCurrentRebirth}
           onCompleteRebirth={handleCompleteRebirth}
@@ -3138,12 +2972,7 @@ export function App() {
           onUpdateAdvisorOptions={updateAdvisorOptions}
           onScanNow={() => runLiveScan(true)}
           onTestScreenshot={handleTestScreenshot}
-          onCalibrateAnchor={handleCalibrateAnchor}
-          onResetCalibration={handleResetCalibration}
-          syncingHudLayout={syncingHudLayout}
           updateStatus={updateStatus}
-          onAutoSyncHudLayout={handleAutoSyncHudLayout}
-          onResetHudLayout={handleResetHudLayout}
           onCheckUpdates={handleCheckUpdates}
           onInstallUpdate={handleInstallUpdate}
           lastCardOcrDebug={lastCardOcrDebug}
@@ -3182,175 +3011,103 @@ export function App() {
           onOpenBuddyWindow={handleOpenBuddyWindow}
           onCloseBuddyWindow={handleCloseBuddyWindow}
         />
-        {showTutorialModal && (
-          <TutorialModal
-            onClose={handleCloseTutorial}
-            onOpenTip={() => setShowTipModal(true)}
-          />
-        )}
-        {!showTutorialModal && showChangelogModal && (
-          <ChangelogModal onClose={handleCloseChangelog} />
-        )}
-        {showTipModal && <TipCreatorModal onClose={() => setShowTipModal(false)} />}
-        {showFeedbackModal && (
-          <FeedbackModal
-            appVersion={appVersion}
-            onClose={() => setShowFeedbackModal(false)}
-            onExportLogs={handleExportBugReport}
-          />
-        )}
-        {rebirthSellNotice && (
-          <RebirthSellModal
-            notice={rebirthSellNotice}
-            onSellAll={handleSellAllSafe}
-            onDismiss={() => setRebirthSellNotice(null)}
-          />
-        )}
-      </div>
+        {globalModals}
+      </>
+    ) : mode === 'bar' ? (
+      <>
+        <TopBarHud
+          state={state}
+          nextRbProgress={nextRbProgress}
+          upcomingNeeds={upcomingNeeds}
+          isClickThrough={isClickThrough}
+          onToggleMode={handleToggleMode}
+          onToggleClickThrough={handleToggleClickThrough}
+          onChangeRebirth={setCurrentRebirth}
+          onFulfillRebirthReq={handleFulfillRebirthReq}
+          onMinimize={() => window.droidHud?.minimize()}
+          onClose={handleCloseApp}
+        />
+        {rebirthSellModal}
+      </>
+    ) : mode === 'mini' ? (
+      <>
+        <MiniHud
+          state={state}
+          nextRbProgress={nextRbProgress}
+          upcomingNeeds={upcomingNeeds}
+          isClickThrough={isClickThrough}
+          onToggleMode={handleToggleMode}
+          onToggleClickThrough={handleToggleClickThrough}
+          onFulfillRebirthReq={handleFulfillRebirthReq}
+          onMinimize={() => window.droidHud?.minimize()}
+          onClose={handleCloseApp}
+        />
+        {rebirthSellModal}
+      </>
+    ) : (
+      <>
+        <CompactHud
+          state={state}
+          verdicts={verdicts}
+          nextRbProgress={nextRbProgress}
+          upcomingNeeds={upcomingNeeds}
+          isClickThrough={isClickThrough}
+          isScanning={isScanning}
+          lastScanInfo={lastScanInfo}
+          updateStatus={updateStatus}
+          onInstallUpdate={handleInstallUpdate}
+          undoNotice={undoNotice}
+          activeCardToast={useFloatingToast ? null : activeCardToast}
+          onUndoNotice={handleUndoNotice}
+          onDismissUndo={() => setUndoNotice(null)}
+          onDismissAlert={dismissAlert}
+          onToggleMode={handleToggleMode}
+          onToggleClickThrough={handleToggleClickThrough}
+          onScanNow={() => runLiveScan(true)}
+          onToggleAutoScan={() =>
+            setScannerConfig({ autoScanEnabled: !state.autoScanEnabled })
+          }
+          onToggleVisitingMode={() =>
+            setScannerConfig({ visitingMode: !state.visitingMode })
+          }
+          onChangeCycle={setCycleId}
+          onChangeRebirth={setCurrentRebirth}
+          onCompleteRebirth={handleCompleteRebirth}
+          onUpdateAdvisorOptions={updateAdvisorOptions}
+          onAddDroid={(d, v) => handleAddDroidWithNotice(d, v, 'work')}
+          onFulfillRebirthReq={handleFulfillRebirthReq}
+          onUpgradeDroid={handleUpgradeDroidWithNotice}
+          onRemoveDroid={handleRemoveWithUndo}
+          onSellAllSafe={handleSellAllSafe}
+          onMinimize={() => window.droidHud?.minimize()}
+          onClose={handleCloseApp}
+          onOpenTutorial={() => setShowTutorialModal(true)}
+          onOpenTip={() => setShowTipModal(true)}
+          onOpenFeedback={() => setShowFeedbackModal(true)}
+          friendProfiles={friendProfiles}
+          onAddFriend={addFriendLink}
+          onRemoveFriend={removeFriendLink}
+          buddyWindowOpen={buddyWindowOpen}
+          onOpenBuddyWindow={handleOpenBuddyWindow}
+          onCloseBuddyWindow={handleCloseBuddyWindow}
+        />
+        {globalModals}
+      </>
     );
-  }
-
-  if (mode === 'bar') {
-    return (
-      <div
-        className={`h-screen w-screen ${
-          isElectron
-            ? ''
-            : 'flex items-start justify-center bg-[radial-gradient(ellipse_at_top,#1B2332_0%,#0B0D13_55%,#07080C_100%)] p-3'
-        }`}
-      >
-        <div className={isElectron ? 'h-full w-full' : 'h-[68px] w-full max-w-[1400px]'}>
-          <TopBarHud
-            state={state}
-            isClickThrough={isClickThrough}
-            onToggleMode={handleToggleMode}
-            onToggleClickThrough={handleToggleClickThrough}
-            onChangeRebirth={setCurrentRebirth}
-            onFulfillRebirthReq={handleFulfillRebirthReq}
-            onMinimize={() => window.droidHud?.minimize()}
-            onClose={() => window.droidHud?.close()}
-          />
-          {rebirthSellNotice && (
-            <RebirthSellModal
-              notice={rebirthSellNotice}
-              onSellAll={handleSellAllSafe}
-              onDismiss={() => setRebirthSellNotice(null)}
-            />
-          )}
-        </div>
-      </div>
-    );
-  }
-
-  if (mode === 'mini') {
-    return (
-      <div
-        className={`h-screen w-screen ${
-          isElectron
-            ? ''
-            : 'flex items-center justify-center bg-[radial-gradient(ellipse_at_top,#1B2332_0%,#0B0D13_55%,#07080C_100%)] p-3'
-        }`}
-      >
-        <div className={isElectron ? 'h-full w-full' : 'h-[360px] w-[236px]'}>
-          <MiniHud
-            state={state}
-            isClickThrough={isClickThrough}
-            onToggleMode={handleToggleMode}
-            onToggleClickThrough={handleToggleClickThrough}
-            onFulfillRebirthReq={handleFulfillRebirthReq}
-            onMinimize={() => window.droidHud?.minimize()}
-            onClose={() => window.droidHud?.close()}
-          />
-          {rebirthSellNotice && (
-            <RebirthSellModal
-              notice={rebirthSellNotice}
-              onSellAll={handleSellAllSafe}
-              onDismiss={() => setRebirthSellNotice(null)}
-            />
-          )}
-        </div>
-      </div>
-    );
-  }
 
   return (
     <div
       className={`h-screen w-screen ${
-        isElectron
-          ? ''
-          : 'flex items-center justify-center bg-[radial-gradient(ellipse_at_top,#1B2332_0%,#0B0D13_55%,#07080C_100%)] p-3'
+        isDesktop ? '' : modeLayout.outerWebClass
       }`}
     >
-      <div className={isElectron ? 'h-full w-full' : 'h-full w-full max-w-[420px]'}>
-      <CompactHud
-        state={state}
-        verdicts={verdicts}
-        isClickThrough={isClickThrough}
-        isScanning={isScanning}
-        lastScanInfo={lastScanInfo}
-        streamMetrics={streamMetrics}
-        updateStatus={updateStatus}
-        onInstallUpdate={handleInstallUpdate}
-        undoNotice={undoNotice}
-        activeCardToast={useFloatingToast ? null : activeCardToast}
-        onUndoNotice={handleUndoNotice}
-        onDismissUndo={() => setUndoNotice(null)}
-        onDismissAlert={dismissAlert}
-        onToggleMode={handleToggleMode}
-        onToggleClickThrough={handleToggleClickThrough}
-        onScanNow={() => runLiveScan(true)}
-        onToggleAutoScan={() =>
-          setScannerConfig({ autoScanEnabled: !state.autoScanEnabled })
-        }
-        onToggleVisitingMode={() =>
-          setScannerConfig({ visitingMode: !state.visitingMode })
-        }
-        onChangeCycle={setCycleId}
-        onChangeRebirth={setCurrentRebirth}
-        onCompleteRebirth={handleCompleteRebirth}
-        onUpdateAdvisorOptions={updateAdvisorOptions}
-        onAddDroid={(d, v) => handleAddDroidWithNotice(d, v, 'work')}
-        onFulfillRebirthReq={handleFulfillRebirthReq}
-        onUpgradeDroid={handleUpgradeDroidWithNotice}
-        onRemoveDroid={handleRemoveWithUndo}
-        onSellAllSafe={handleSellAllSafe}
-        onMinimize={() => window.droidHud?.minimize()}
-        onClose={() => window.droidHud?.close()}
-        onOpenTutorial={() => setShowTutorialModal(true)}
-        onOpenTip={() => setShowTipModal(true)}
-        onOpenFeedback={() => setShowFeedbackModal(true)}
-        friendProfiles={friendProfiles}
-        onAddFriend={addFriendLink}
-        onRemoveFriend={removeFriendLink}
-        buddyWindowOpen={buddyWindowOpen}
-        onOpenBuddyWindow={handleOpenBuddyWindow}
-        onCloseBuddyWindow={handleCloseBuddyWindow}
-      />
-      {showTutorialModal && (
-        <TutorialModal
-          onClose={handleCloseTutorial}
-          onOpenTip={() => setShowTipModal(true)}
-        />
+      {modeLayout.innerWebClass ? (
+        <div className={isDesktop ? 'h-full w-full' : modeLayout.innerWebClass}>
+          {viewContent}
+        </div>
+      ) : (
+        viewContent
       )}
-      {!showTutorialModal && showChangelogModal && (
-        <ChangelogModal onClose={handleCloseChangelog} />
-      )}
-      {showTipModal && <TipCreatorModal onClose={() => setShowTipModal(false)} />}
-      {showFeedbackModal && (
-        <FeedbackModal
-          appVersion={appVersion}
-          onClose={() => setShowFeedbackModal(false)}
-          onExportLogs={handleExportBugReport}
-        />
-      )}
-      {rebirthSellNotice && (
-        <RebirthSellModal
-          notice={rebirthSellNotice}
-          onSellAll={handleSellAllSafe}
-          onDismiss={() => setRebirthSellNotice(null)}
-        />
-      )}
-      </div>
     </div>
   );
 }

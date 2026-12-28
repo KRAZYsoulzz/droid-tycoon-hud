@@ -1,18 +1,25 @@
 use serde_json::{json, Value};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const MAX_LOG_BYTES: u64 = 2 * 1024 * 1024;
 const BOUNDS_DEBOUNCE: Duration = Duration::from_millis(250);
+const RENAME_MAX_ATTEMPTS: usize = 5;
+const RENAME_RETRY_DELAY: Duration = Duration::from_millis(20);
 
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+static STATE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 static BOUNDS_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 static PENDING_BOUNDS: OnceLock<Mutex<Option<(Value, Instant)>>> = OnceLock::new();
 static BOUNDS_FLUSHER_STARTED: OnceLock<()> = OnceLock::new();
+
+pub fn state_lock() -> &'static Mutex<()> {
+    STATE_LOCK.get_or_init(|| Mutex::new(()))
+}
 
 fn bounds_lock() -> &'static Mutex<()> {
     BOUNDS_LOCK.get_or_init(|| Mutex::new(()))
@@ -68,7 +75,17 @@ pub fn read_json_file(path: &PathBuf) -> Option<Value> {
     serde_json::from_str(&text).ok()
 }
 
-pub fn write_json_atomic(path: &PathBuf, value: &Value) -> bool {
+fn is_transient_rename_error(err: &std::io::Error) -> bool {
+    matches!(
+        err.kind(),
+        std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::WouldBlock
+    ) || matches!(err.raw_os_error(), Some(5 | 32 | 33))
+}
+
+fn write_json_atomic_with_rename<F>(path: &PathBuf, value: &Value, mut rename_fn: F) -> bool
+where
+    F: FnMut(&Path, &Path) -> std::io::Result<()>,
+{
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
     }
@@ -78,13 +95,39 @@ pub fn write_json_atomic(path: &PathBuf, value: &Value) -> bool {
     let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
     let pid = std::process::id();
     let tmp = path.with_extension(format!("json.{pid}.{seq}.tmp"));
-    if fs::write(&tmp, &serialized).is_ok() {
-        if fs::rename(&tmp, path).is_ok() {
-            return true;
-        }
+    if fs::write(&tmp, &serialized).is_err() {
         let _ = fs::remove_file(&tmp);
+        return false;
     }
-    fs::write(path, serialized).is_ok()
+    for attempt in 0..RENAME_MAX_ATTEMPTS {
+        match rename_fn(&tmp, path) {
+            Ok(()) => return true,
+            Err(err) if attempt + 1 < RENAME_MAX_ATTEMPTS && is_transient_rename_error(&err) => {
+                std::thread::sleep(RENAME_RETRY_DELAY);
+            }
+            Err(_) => break,
+        }
+    }
+    let _ = fs::remove_file(&tmp);
+    false
+}
+
+pub fn write_json_atomic(path: &PathBuf, value: &Value) -> bool {
+    write_json_atomic_with_rename(path, value, |src, dst| fs::rename(src, dst))
+}
+
+pub fn read_state_atomic() -> Option<Value> {
+    let _guard = state_lock().lock().unwrap_or_else(|e| e.into_inner());
+    read_json_file(&state_file())
+}
+
+pub fn save_state_to_path(path: &PathBuf, value: &Value) -> bool {
+    let _guard = state_lock().lock().unwrap_or_else(|e| e.into_inner());
+    write_json_atomic(path, value)
+}
+
+pub fn save_state_atomic(value: &Value) -> bool {
+    save_state_to_path(&state_file(), value)
 }
 
 pub fn patch_bounds(patch: Value) {
@@ -202,4 +245,133 @@ pub fn export_bug_report(bundle: &Value) -> Result<(String, String), String> {
         file_path.to_string_lossy().to_string(),
         dir.to_string_lossy().to_string(),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io;
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::Arc;
+
+    fn make_temp_test_dir(name: &str) -> PathBuf {
+        let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "droid-tycoon-storage-test-{name}-{}-{seq}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create temp test dir");
+        dir
+    }
+
+    fn count_tmp_files(dir: &Path) -> usize {
+        fs::read_dir(dir)
+            .expect("read test dir")
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .ends_with(".tmp")
+            })
+            .count()
+    }
+
+    #[test]
+    fn write_json_atomic_writes_valid_json_and_cleans_tmp() {
+        let dir = make_temp_test_dir("basic");
+        let target = dir.join("droid-tycoon-state.json");
+        let payload = json!({ "currentRebirth": 14, "cycleId": "RBC2" });
+
+        assert!(write_json_atomic(&target, &payload));
+        assert_eq!(read_json_file(&target), Some(payload));
+        assert_eq!(count_tmp_files(&dir), 0);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn write_json_atomic_retries_transient_rename_errors() {
+        let dir = make_temp_test_dir("retry");
+        let target = dir.join("droid-tycoon-state.json");
+        let initial = json!({ "currentRebirth": 1 });
+        assert!(write_json_atomic(&target, &initial));
+
+        let updated = json!({ "currentRebirth": 9, "inventory": [{ "droidId": "R2-D2" }] });
+        let attempts = AtomicUsize::new(0);
+        let ok = write_json_atomic_with_rename(&target, &updated, |src, dst| {
+            let n = attempts.fetch_add(1, Ordering::SeqCst);
+            if n == 0 {
+                Err(io::Error::new(io::ErrorKind::PermissionDenied, "locked"))
+            } else if n == 1 {
+                Err(io::Error::from_raw_os_error(32))
+            } else {
+                fs::rename(src, dst)
+            }
+        });
+
+        assert!(ok);
+        assert_eq!(attempts.load(Ordering::SeqCst), 3);
+        assert_eq!(read_json_file(&target), Some(updated));
+        assert_eq!(count_tmp_files(&dir), 0);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn write_json_atomic_preserves_existing_file_when_rename_fails() {
+        let dir = make_temp_test_dir("preserve");
+        let target = dir.join("droid-tycoon-state.json");
+        let original = json!({ "currentRebirth": 25, "inventory": [{ "uid": "keep-me" }] });
+        assert!(write_json_atomic(&target, &original));
+        let original_raw = fs::read_to_string(&target).expect("read original");
+
+        let failed_update = json!({ "currentRebirth": 99 });
+        let attempts = AtomicUsize::new(0);
+        let ok = write_json_atomic_with_rename(&target, &failed_update, |_src, _dst| {
+            attempts.fetch_add(1, Ordering::SeqCst);
+            Err(io::Error::new(io::ErrorKind::PermissionDenied, "persistent lock"))
+        });
+
+        assert!(!ok);
+        assert_eq!(attempts.load(Ordering::SeqCst), RENAME_MAX_ATTEMPTS);
+        assert_eq!(fs::read_to_string(&target).expect("read after fail"), original_raw);
+        assert_eq!(read_json_file(&target), Some(original));
+        assert_eq!(count_tmp_files(&dir), 0);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_state_to_path_serializes_concurrent_writes() {
+        let dir = make_temp_test_dir("concurrent");
+        let target = Arc::new(dir.join("droid-tycoon-state.json"));
+        let mut handles = Vec::new();
+
+        for thread_id in 0..8usize {
+            let target_clone = Arc::clone(&target);
+            handles.push(std::thread::spawn(move || {
+                for iter in 0..20usize {
+                    let payload = json!({
+                        "thread": thread_id,
+                        "iter": iter,
+                        "inventory": vec!["R2-D2", "BB-8", "CHOPPER"],
+                    });
+                    assert!(save_state_to_path(&target_clone, &payload));
+                }
+            }));
+        }
+
+        for h in handles {
+            h.join().expect("thread join");
+        }
+
+        let final_val = read_json_file(&target).expect("final file must be valid JSON");
+        assert!(final_val.get("thread").and_then(|v| v.as_u64()).is_some());
+        assert!(final_val.get("iter").and_then(|v| v.as_u64()).is_some());
+        assert_eq!(count_tmp_files(&dir), 0);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

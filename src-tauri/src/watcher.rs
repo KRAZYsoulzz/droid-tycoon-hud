@@ -1,10 +1,11 @@
 use crate::capture::{
-    capture_rect_rgba, check_fortnite_visibility_on_monitor, compute_game_crop_regions,
-    convert_bgra_subrect_to_rgba, encode_rgba_to_jpeg_data_url, isolate_hud_text_rgba,
-    isolate_purple_tier_rgba, resize_rgba_bilinear, resolve_monitor, sample_grid_bgra_subrect,
-    with_captured_bgra, SafeRect,
+    capture_rect_rgba, check_fortnite_visibility_on_monitor,
+    check_fortnite_visibility_on_monitor_fresh, compute_game_crop_regions,
+    convert_bgra_subrect_to_rgba, encode_rgba_to_jpeg_data_url, invalidate_monitor_cache,
+    isolate_hud_text_rgba, isolate_purple_tier_rgba, resize_rgba_bilinear, resolve_monitor,
+    sample_grid_bgra_subrect, with_captured_bgra, SafeRect,
 };
-use crate::ocr::{detect_rgba, OcrDetectResult, OcrTextBox};
+use crate::ocr::{detect_rgba, detect_rgba_excluding, OcrDetectResult, OcrTextBox};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
@@ -12,55 +13,113 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
 
-/// Last captured center-safe rect in physical screen coords `(x, y, w, h)` so OCR can drop
-/// boxes inside our own visible toast/HUD windows even when `hideFromCapture` is off.
-static LAST_SAFE_X: AtomicI32 = AtomicI32::new(0);
-static LAST_SAFE_Y: AtomicI32 = AtomicI32::new(0);
-static LAST_SAFE_W: AtomicI32 = AtomicI32::new(0);
-static LAST_SAFE_H: AtomicI32 = AtomicI32::new(0);
+const SELF_OVERLAY_PAD_PX: f32 = 6.0;
 
-fn filter_self_overlay_boxes(app: &AppHandle, res: &mut OcrDetectResult) {
-    let sw = LAST_SAFE_W.load(Ordering::Relaxed);
-    let sh = LAST_SAFE_H.load(Ordering::Relaxed);
-    if sw <= 0 || sh <= 0 {
-        return;
+#[derive(Debug, Clone, Copy)]
+struct OverlayWindowBounds {
+    is_main: bool,
+    visible: bool,
+    x: i32,
+    y: i32,
+    w: u32,
+    h: u32,
+}
+
+/// Projects visible compact `toast` and `main` overlay windows into normalized `[0, 1]` skip
+/// rectangles relative to any captured physical-screen `crop_rect`.
+fn project_overlay_skip_rects(
+    windows: &[OverlayWindowBounds],
+    crop_rect: SafeRect,
+) -> Vec<(f32, f32, f32, f32)> {
+    if crop_rect.w <= 0 || crop_rect.h <= 0 {
+        return Vec::new();
     }
-    let sx = LAST_SAFE_X.load(Ordering::Relaxed) as f32;
-    let sy = LAST_SAFE_Y.load(Ordering::Relaxed) as f32;
-    let mut skip_rects: Vec<(f32, f32, f32, f32)> = Vec::with_capacity(2);
+    let sx = crop_rect.x as f32;
+    let sy = crop_rect.y as f32;
+    let sw = crop_rect.w as f32;
+    let sh = crop_rect.h as f32;
+    let mut skip_rects = Vec::with_capacity(windows.len());
+    for win in windows {
+        if !win.visible || win.w == 0 || win.h == 0 {
+            continue;
+        }
+        // Only exclude compact HUD / Mini / Bar / Toast overlays, never large Command Deck
+        if win.is_main && win.w >= 680 && win.h >= 480 {
+            continue;
+        }
+        let x0 = ((win.x as f32) - SELF_OVERLAY_PAD_PX - sx) / sw;
+        let y0 = ((win.y as f32) - SELF_OVERLAY_PAD_PX - sy) / sh;
+        let x1 = ((win.x as f32) + (win.w as f32) + SELF_OVERLAY_PAD_PX - sx) / sw;
+        let y1 = ((win.y as f32) + (win.h as f32) + SELF_OVERLAY_PAD_PX - sy) / sh;
+        if x1 > 0.0 && y1 > 0.0 && x0 < 1.0 && y0 < 1.0 {
+            skip_rects.push((x0.max(0.0), y0.max(0.0), x1.min(1.0), y1.min(1.0)));
+        }
+    }
+    skip_rects
+}
+
+/// Projects normalized `[0, 1]` skip rectangles from a parent crop into a sub-crop defined by
+/// `(sub_x0, sub_y0, sub_w, sub_h)` within `(full_w, full_h)`.
+fn project_skip_rects_to_subcrop(
+    skip_rects: &[(f32, f32, f32, f32)],
+    sub_x0: usize,
+    sub_y0: usize,
+    sub_w: usize,
+    sub_h: usize,
+    full_w: usize,
+    full_h: usize,
+) -> Vec<(f32, f32, f32, f32)> {
+    if skip_rects.is_empty() || sub_w == 0 || sub_h == 0 || full_w == 0 || full_h == 0 {
+        return Vec::new();
+    }
+    let fw = full_w as f32;
+    let fh = full_h as f32;
+    let sx0 = (sub_x0 as f32) / fw;
+    let sy0 = (sub_y0 as f32) / fh;
+    let sw = (sub_w as f32) / fw;
+    let sh = (sub_h as f32) / fh;
+    let mut out = Vec::with_capacity(skip_rects.len());
+    for &(rx0, ry0, rx1, ry1) in skip_rects {
+        let tx0 = (rx0 - sx0) / sw;
+        let ty0 = (ry0 - sy0) / sh;
+        let tx1 = (rx1 - sx0) / sw;
+        let ty1 = (ry1 - sy0) / sh;
+        if tx1 > 0.0 && ty1 > 0.0 && tx0 < 1.0 && ty0 < 1.0 {
+            out.push((tx0.max(0.0), ty0.max(0.0), tx1.min(1.0), ty1.min(1.0)));
+        }
+    }
+    out
+}
+
+/// Collects normalized `[0, 1]` exclusion rectangles for visible compact app overlays (`toast`
+/// and compact `main`) overlapping `crop_rect` in physical screen coordinates.
+fn collect_self_overlay_skip_rects(
+    app: &AppHandle,
+    crop_rect: SafeRect,
+) -> Vec<(f32, f32, f32, f32)> {
+    if crop_rect.w <= 0 || crop_rect.h <= 0 {
+        return Vec::new();
+    }
+    let mut windows = Vec::with_capacity(2);
     for label in ["toast", "main"] {
         if let Some(win) = app.get_webview_window(label) {
-            if !win.is_visible().unwrap_or(false) {
+            let visible = win.is_visible().unwrap_or(false);
+            if !visible {
                 continue;
             }
             if let (Ok(pos), Ok(sz)) = (win.outer_position(), win.outer_size()) {
-                // Only exclude compact HUD / Mini / Bar / Toast overlays, never large Command Deck
-                if label == "main" && sz.width >= 680 && sz.height >= 480 {
-                    continue;
-                }
-                let pad = 6.0f32;
-                let x0 = ((pos.x as f32) - pad - sx) / (sw as f32);
-                let y0 = ((pos.y as f32) - pad - sy) / (sh as f32);
-                let x1 = ((pos.x as f32) + (sz.width as f32) + pad - sx) / (sw as f32);
-                let y1 = ((pos.y as f32) + (sz.height as f32) + pad - sy) / (sh as f32);
-                if x1 > 0.0 && y1 > 0.0 && x0 < 1.0 && y0 < 1.0 {
-                    skip_rects.push((x0, y0, x1, y1));
-                }
+                windows.push(OverlayWindowBounds {
+                    is_main: label == "main",
+                    visible,
+                    x: pos.x,
+                    y: pos.y,
+                    w: sz.width,
+                    h: sz.height,
+                });
             }
         }
     }
-    if skip_rects.is_empty() {
-        return;
-    }
-    let rw = res.resized_image_width.max(1) as f32;
-    let rh = res.resized_image_height.max(1) as f32;
-    res.texts.retain(|tb| {
-        let cx = (tb.bbox[0][0] + tb.bbox[2][0]) * 0.5 / rw;
-        let cy = (tb.bbox[0][1] + tb.bbox[2][1]) * 0.5 / rh;
-        !skip_rects
-            .iter()
-            .any(|&(x0, y0, x1, y1)| cx >= x0 && cx <= x1 && cy >= y0 && cy <= y1)
-    });
+    project_overlay_skip_rects(&windows, crop_rect)
 }
 
 const CENTER_GRID_W: usize = 16;
@@ -160,6 +219,7 @@ enum OcrJob {
         crop: Vec<u8>,
         dw: usize,
         dh: usize,
+        crop_rect: SafeRect,
         header: Option<HeaderSlice>,
         c_hash: String,
         monitor_label: String,
@@ -170,6 +230,7 @@ enum OcrJob {
         hud_sub: Vec<u8>,
         sw: usize,
         sh: usize,
+        hud_rect: SafeRect,
         is_ultrawide: bool,
         h_hash: String,
         monitor_label: String,
@@ -242,11 +303,11 @@ fn slice_header_band(probe_src: &[u8], full_w: usize, full_h: usize) -> Option<H
         return None;
     }
     let x0 = 0usize;
-    let y0 = ((full_h as f64) * 0.12).floor() as usize;
-    let w = (((full_w as f64) * 0.84).ceil() as usize)
+    let y0 = ((full_h as f64) * 0.06).floor() as usize;
+    let w = (((full_w as f64) * 0.94).ceil() as usize)
         .min(full_w.saturating_sub(x0))
         .max(32);
-    let h = (((full_h as f64) * 0.66).ceil() as usize)
+    let h = (((full_h as f64) * 0.86).ceil() as usize)
         .min(full_h.saturating_sub(y0))
         .max(32);
     let mut rgba = vec![0u8; w * h * 4];
@@ -264,6 +325,100 @@ fn slice_header_band(probe_src: &[u8], full_w: usize, full_h: usize) -> Option<H
         full_w,
         full_h,
     })
+}
+
+fn ocr_box_center_norm(tb: &OcrTextBox, img_w: usize, img_h: usize) -> (f64, f64) {
+    let rw = img_w.max(1) as f64;
+    let rh = img_h.max(1) as f64;
+    let mut min_x = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for pt in &tb.bbox {
+        let x = pt[0] as f64;
+        let y = pt[1] as f64;
+        if x < min_x {
+            min_x = x;
+        }
+        if x > max_x {
+            max_x = x;
+        }
+        if y < min_y {
+            min_y = y;
+        }
+        if y > max_y {
+            max_y = y;
+        }
+    }
+    if !min_x.is_finite() || !min_y.is_finite() {
+        return (0.0, 0.0);
+    }
+    (
+        ((min_x + max_x) * 0.5 / rw).clamp(0.0, 1.0),
+        ((min_y + max_y) * 0.5 / rh).clamp(0.0, 1.0),
+    )
+}
+
+fn has_ascii_word(upper: &str, needle: &str) -> bool {
+    upper
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|tok| tok == needle)
+}
+
+/// Detects the active Droidex variant label strictly inside the modal header region
+/// (right of the left sidebar and above the 5x4 grid), ignoring sidebar tabs and Page 6 "SCOURGE PRIME".
+pub fn detect_droidex_header_variant(
+    texts: &[OcrTextBox],
+    img_w: usize,
+    img_h: usize,
+) -> Option<&'static str> {
+    const HX0: f64 = 0.145;
+    const HY0: f64 = 0.120;
+    const HX1: f64 = 0.520;
+    const HY1: f64 = 0.255;
+    const VARIANTS: [(&str, &str); 9] = [
+        ("SCOURGE", "SCOURGE"),
+        ("KYBER", "KYBER"),
+        ("STELLAR", "STELLAR"),
+        ("GALACTIC", "GALACTIC"),
+        ("BESKAR", "BESKAR"),
+        ("RAINBOW", "RAINBOW"),
+        ("DIAMOND", "DIAMOND"),
+        ("GOLD", "GOLD"),
+        ("DEFAULT", "BASE"),
+    ];
+    for tb in texts {
+        let (cx, cy) = ocr_box_center_norm(tb, img_w, img_h);
+        if cx < HX0 || cx > HX1 || cy < HY0 || cy > HY1 {
+            continue;
+        }
+        let u = tb.text.trim().to_uppercase();
+        if u.is_empty() {
+            continue;
+        }
+        let has_prime = has_ascii_word(&u, "PRIME");
+        for &(needle, canonical) in &VARIANTS {
+            if needle == "SCOURGE" && has_prime {
+                continue;
+            }
+            if has_ascii_word(&u, needle) {
+                return Some(canonical);
+            }
+        }
+    }
+    None
+}
+
+/// Resolves the active Droidex tab and mode flags strictly from the active sidebar indicator
+/// and modal header region (never from unanchored full-frame substring checks).
+pub fn resolve_droidex_tab_flags(
+    visual_tab: Option<String>,
+    header_variant: Option<&'static str>,
+) -> (Option<String>, bool, bool) {
+    let effective_tab = visual_tab.or_else(|| header_variant.map(|s| s.to_string()));
+    let is_scourge_tab = effective_tab.as_deref() == Some("SCOURGE");
+    let should_scan_kyber = effective_tab.as_deref() == Some("KYBER");
+    (effective_tab, is_scourge_tab, should_scan_kyber)
 }
 
 fn slice_norm_from_header(
@@ -381,61 +536,19 @@ pub fn scan_scourgedex_grid(hdr: &HeaderSlice) -> Vec<ScourgedexCellScan> {
 
     for &(start, end) in &[(0usize, 11usize), (11usize, 21usize)] {
         let count = end - start;
-        let sheet_w = CELL_W + PAD_X * 2;
-        let sheet_h = count * (CELL_H + PAD_Y) + PAD_Y;
-        let mut sheet = vec![0u8; sheet_w * sheet_h * 4];
-        for px in sheet.chunks_exact_mut(4) {
-            px[3] = 255;
-        }
-        for i in start..end {
-            let r = i / 7;
-            let c = i % 7;
-            let cx = COL_CENTERS[c];
-            if let Some((lbl, lw, lh)) =
+        if let Some(slot_lines) =
+            ocr_vertical_sprite_sheet(count, CELL_W, CELL_H, PAD_X, PAD_Y, |slot| {
+                let i = start + slot;
+                let r = i / 7;
+                let c = i % 7;
+                let cx = COL_CENTERS[c];
                 slice_norm_from_header(hdr, cx - 0.043, ROW_LBL_TOP[r], cx + 0.043, ROW_LBL_BOT[r])
-            {
-                let resized = resize_rgba_bilinear(&lbl, lw, lh, CELL_W, CELL_H);
-                let slot = i - start;
-                blit_rgba_into(
-                    &mut sheet,
-                    sheet_w,
-                    &resized,
-                    CELL_W,
-                    CELL_H,
-                    PAD_X,
-                    PAD_Y + slot * (CELL_H + PAD_Y),
-                );
-            }
-        }
-        let ocr_res = detect_rgba(&sheet, sheet_w, sheet_h);
-        if ocr_res.ok {
-            let y_scale = (sheet_h as f32) / (ocr_res.resized_image_height.max(1) as f32);
-            let mut buckets: Vec<Vec<(f32, String)>> = vec![Vec::new(); count];
-            for tb in ocr_res.texts {
-                let y0 = tb.bbox[0][1].min(tb.bbox[1][1]) * y_scale;
-                let y1 = tb.bbox[2][1].max(tb.bbox[3][1]) * y_scale;
-                let cy = (y0 + y1) * 0.5;
-                let slot_f = (cy - (PAD_Y as f32) * 0.5) / ((CELL_H + PAD_Y) as f32);
-                if slot_f >= 0.0 {
-                    let slot = slot_f as usize;
-                    if slot < count {
-                        let cleaned = tb.text.trim().to_string();
-                        if !cleaned.is_empty() {
-                            buckets[slot].push((y0, cleaned));
-                        }
-                    }
+            })
+        {
+            for (slot, lines) in slot_lines.into_iter().enumerate() {
+                if !lines.is_empty() {
+                    cell_labels[start + slot] = lines.join(" ");
                 }
-            }
-            for (slot, mut parts) in buckets.into_iter().enumerate() {
-                if parts.is_empty() {
-                    continue;
-                }
-                parts.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-                cell_labels[start + slot] = parts
-                    .into_iter()
-                    .map(|(_, s)| s)
-                    .collect::<Vec<_>>()
-                    .join(" ");
             }
         }
     }
@@ -687,6 +800,69 @@ pub fn scan_droidex_kyber_filter(hdr: &HeaderSlice) -> Option<String> {
     Some(label.to_string())
 }
 
+fn ocr_vertical_sprite_sheet(
+    count: usize,
+    cell_w: usize,
+    cell_h: usize,
+    pad_x: usize,
+    pad_y: usize,
+    mut crop_at: impl FnMut(usize) -> Option<(Vec<u8>, usize, usize)>,
+) -> Option<Vec<Vec<String>>> {
+    let sheet_w = cell_w + pad_x * 2;
+    let sheet_h = count * (cell_h + pad_y) + pad_y;
+    let mut sheet = vec![0u8; sheet_w * sheet_h * 4];
+    for px in sheet.chunks_exact_mut(4) {
+        px[3] = 255;
+    }
+
+    for slot in 0..count {
+        if let Some((lbl, lw, lh)) = crop_at(slot) {
+            let resized = resize_rgba_bilinear(&lbl, lw, lh, cell_w, cell_h);
+            blit_rgba_into(
+                &mut sheet,
+                sheet_w,
+                &resized,
+                cell_w,
+                cell_h,
+                pad_x,
+                pad_y + slot * (cell_h + pad_y),
+            );
+        }
+    }
+
+    let ocr_res = detect_rgba(&sheet, sheet_w, sheet_h);
+    if !ocr_res.ok {
+        return None;
+    }
+
+    let y_scale = (sheet_h as f32) / (ocr_res.resized_image_height.max(1) as f32);
+    let mut buckets: Vec<Vec<(f32, String)>> = vec![Vec::new(); count];
+    for tb in ocr_res.texts {
+        let y0 = tb.bbox[0][1].min(tb.bbox[1][1]) * y_scale;
+        let y1 = tb.bbox[2][1].max(tb.bbox[3][1]) * y_scale;
+        let cy = (y0 + y1) * 0.5;
+        let slot_f = (cy - (pad_y as f32) * 0.5) / ((cell_h + pad_y) as f32);
+        if slot_f >= 0.0 {
+            let slot = slot_f as usize;
+            if slot < count {
+                let cleaned = tb.text.trim().to_string();
+                if !cleaned.is_empty() {
+                    buckets[slot].push((y0, cleaned));
+                }
+            }
+        }
+    }
+
+    let sorted = buckets
+        .into_iter()
+        .map(|mut parts| {
+            parts.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+            parts.into_iter().map(|(_, s)| s).collect()
+        })
+        .collect();
+    Some(sorted)
+}
+
 /// Scans all 10 slots of the 5x2 SELECT DROID modal grid (used by Syndicate & Scourgedex turn-ins)
 /// via a single vertical strip OCR pass and returns each card's OCR lines + clickable screen rect.
 pub fn scan_select_droid_grid(hdr: &HeaderSlice) -> Vec<SelectDroidSlotScan> {
@@ -698,67 +874,26 @@ pub fn scan_select_droid_grid(hdr: &HeaderSlice) -> Vec<SelectDroidSlotScan> {
     const PAD_X: usize = 16;
     const PAD_Y: usize = 18;
 
-    let sheet_w = CELL_W + PAD_X * 2;
-    let sheet_h = 10 * (CELL_H + PAD_Y) + PAD_Y;
-    let mut sheet = vec![0u8; sheet_w * sheet_h * 4];
-    for px in sheet.chunks_exact_mut(4) {
-        px[3] = 255;
-    }
-
-    for i in 0..10usize {
+    let Some(slot_lines) = ocr_vertical_sprite_sheet(10, CELL_W, CELL_H, PAD_X, PAD_Y, |i| {
         let r = i / 5;
         let c = i % 5;
         let cx = COLS[c];
-        if let Some((lbl, lw, lh)) =
-            slice_norm_from_header(hdr, cx - 0.062, ROW_LBL[r].0, cx + 0.062, ROW_LBL[r].1)
-        {
-            let resized = resize_rgba_bilinear(&lbl, lw, lh, CELL_W, CELL_H);
-            blit_rgba_into(
-                &mut sheet,
-                sheet_w,
-                &resized,
-                CELL_W,
-                CELL_H,
-                PAD_X,
-                PAD_Y + i * (CELL_H + PAD_Y),
-            );
-        }
-    }
-
-    let ocr_res = detect_rgba(&sheet, sheet_w, sheet_h);
-    if !ocr_res.ok {
+        slice_norm_from_header(hdr, cx - 0.062, ROW_LBL[r].0, cx + 0.062, ROW_LBL[r].1)
+    }) else {
         return Vec::new();
-    }
-    let y_scale = (sheet_h as f32) / (ocr_res.resized_image_height.max(1) as f32);
-    let mut buckets: Vec<Vec<(f32, String)>> = vec![Vec::new(); 10];
-    for tb in ocr_res.texts {
-        let y0 = tb.bbox[0][1].min(tb.bbox[1][1]) * y_scale;
-        let y1 = tb.bbox[2][1].max(tb.bbox[3][1]) * y_scale;
-        let cy = (y0 + y1) * 0.5;
-        let slot_f = (cy - (PAD_Y as f32) * 0.5) / ((CELL_H + PAD_Y) as f32);
-        if slot_f >= 0.0 {
-            let slot = slot_f as usize;
-            if slot < 10 {
-                let cleaned = tb.text.trim().to_string();
-                if !cleaned.is_empty() {
-                    buckets[slot].push((y0, cleaned));
-                }
-            }
-        }
-    }
+    };
 
     let mut out = Vec::new();
-    for (i, mut parts) in buckets.into_iter().enumerate() {
-        if parts.is_empty() {
+    for (i, lines) in slot_lines.into_iter().enumerate() {
+        if lines.is_empty() {
             continue;
         }
-        parts.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
         let r = i / 5;
         let c = i % 5;
         let cx = COLS[c] as f32;
         out.push(SelectDroidSlotScan {
             index: i,
-            lines: parts.into_iter().map(|(_, s)| s).collect(),
+            lines,
             x0: (cx - 0.062).max(0.0),
             y0: ROW_CLICK[r].0 as f32,
             x1: (cx + 0.062).min(1.0),
@@ -965,19 +1100,19 @@ fn maybe_annotate_kyber_card_color(res: &mut OcrDetectResult, hdr: &HeaderSlice)
     }
 }
 
-fn extract_center_boxes(
-    crop: &[u8],
-    dw: usize,
-    dh: usize,
-    header: Option<&HeaderSlice>,
-) -> Option<CenterOcrOutput> {
-    let mut res = detect_rgba(crop, dw, dh);
-    if !res.ok {
-        return None;
-    }
+#[derive(Debug, Default, PartialEq, Eq)]
+struct CenterScreenClassification {
+    looks_like_scourgedex: bool,
+    looks_like_droidex: bool,
+    looks_like_reputation: bool,
+    looks_like_hand_in: bool,
+    looks_like_select_droid: bool,
+    looks_like_card: bool,
+    looks_like_modal: bool,
+}
 
-    let upper_joined: String = res
-        .texts
+fn classify_center_texts(texts: &[OcrTextBox]) -> (String, CenterScreenClassification) {
+    let upper_joined: String = texts
         .iter()
         .map(|t| t.text.to_uppercase())
         .collect::<Vec<_>>()
@@ -1029,16 +1164,55 @@ fn extract_center_boxes(
         || upper_joined.contains("SELLDROID")
         || upper_joined.contains("DROID SOLD");
 
+    (
+        upper_joined,
+        CenterScreenClassification {
+            looks_like_scourgedex,
+            looks_like_droidex,
+            looks_like_reputation,
+            looks_like_hand_in,
+            looks_like_select_droid,
+            looks_like_card,
+            looks_like_modal,
+        },
+    )
+}
+
+fn extract_center_boxes(
+    crop: &[u8],
+    dw: usize,
+    dh: usize,
+    header: Option<&HeaderSlice>,
+    skip_rects: &[(f32, f32, f32, f32)],
+) -> Option<CenterOcrOutput> {
+    let mut res = detect_rgba_excluding(crop, dw, dh, skip_rects);
+    if !res.ok {
+        return None;
+    }
+
+    let (upper_joined, cls) = classify_center_texts(&res.texts);
+    let looks_like_scourgedex = cls.looks_like_scourgedex;
+    let looks_like_droidex = cls.looks_like_droidex;
+    let looks_like_select_droid = cls.looks_like_select_droid;
+    let looks_like_card = cls.looks_like_card;
+    let looks_like_modal = cls.looks_like_modal;
+
     let scourgedex_cells = if looks_like_scourgedex {
         header.map(scan_scourgedex_grid)
     } else {
         None
     };
     let (droidex_cells, droidex_active_tab, droidex_kyber_filter) = if looks_like_droidex {
-        let tab = header.and_then(scan_droidex_active_tab);
-        let is_scourge_tab = tab.as_deref() == Some("SCOURGE") || upper_joined.contains("SCOURGE");
+        let visual_tab = header.and_then(scan_droidex_active_tab);
+        let header_variant = detect_droidex_header_variant(
+            &res.texts,
+            res.resized_image_width,
+            res.resized_image_height,
+        );
+        let (tab, is_scourge_tab, should_scan_kyber) =
+            resolve_droidex_tab_flags(visual_tab, header_variant);
         let cells = header.map(|h| scan_droidex_grid(h, is_scourge_tab));
-        let kfilter = if tab.as_deref() == Some("KYBER") || upper_joined.contains("KYBER") {
+        let kfilter = if should_scan_kyber {
             header.and_then(scan_droidex_kyber_filter)
         } else {
             None
@@ -1138,10 +1312,20 @@ fn extract_center_boxes(
                 let tdh = (((th as f64) * (tdw as f64) / (tw as f64)).round() as usize).max(32);
                 let tier_scaled = resize_rgba_bilinear(&tier_sub, tw, th, tdw, tdh);
 
+                let tier_skip_rects = project_skip_rects_to_subcrop(
+                    skip_rects,
+                    cx0,
+                    cy0,
+                    tw,
+                    th,
+                    hdr.full_w,
+                    hdr.full_h,
+                );
+
                 // Pass A: High-res full-color header crop catches small-scale "R7" + "PURPLE KYBER" /
                 // "GREEN KYBER" / "BLUE KYBER" / "YELLOW KYBER" / "GALACTIC" / "STELLAR" at ~25px+ font height.
                 let mut raw_found_tier = false;
-                let tier_raw_res = detect_rgba(&tier_scaled, tdw, tdh);
+                let tier_raw_res = detect_rgba_excluding(&tier_scaled, tdw, tdh, &tier_skip_rects);
                 if tier_raw_res.ok {
                     let bx_scale = (tw as f32) / (tier_raw_res.resized_image_width.max(1) as f32);
                     let by_scale = (th as f32) / (tier_raw_res.resized_image_height.max(1) as f32);
@@ -1169,7 +1353,7 @@ fn extract_center_boxes(
                 // run the purple-channel contrast isolator.
                 if !raw_found_tier {
                     let tier_iso = isolate_purple_tier_rgba(&tier_scaled);
-                    let tier_res = detect_rgba(&tier_iso, tdw, tdh);
+                    let tier_res = detect_rgba_excluding(&tier_iso, tdw, tdh, &tier_skip_rects);
                     if tier_res.ok {
                         let bx_scale = (tw as f32) / (tier_res.resized_image_width.max(1) as f32);
                         let by_scale = (th as f32) / (tier_res.resized_image_height.max(1) as f32);
@@ -1213,30 +1397,39 @@ fn parse_rank_number(joined: &str) -> Option<u32> {
         let mut i = 0usize;
         while i + needle.len() <= bytes.len() {
             if &bytes[i..i + needle.len()] == needle {
-                let mut j = i + needle.len();
-                while j < bytes.len() && !bytes[j].is_ascii_alphanumeric() {
-                    j += 1;
-                }
-                let start = j;
-                while j < bytes.len() && j < start + 2 && bytes[j].is_ascii_alphanumeric() {
-                    j += 1;
-                }
-                if j > start {
-                    if let Ok(raw) = std::str::from_utf8(&bytes[start..j]) {
-                        let normalized: String = raw
-                            .chars()
-                            .map(|c| match c {
-                                'O' | 'Q' => '0',
-                                'I' | 'L' => '1',
-                                'Z' => '2',
-                                'S' => '5',
-                                'B' => '8',
-                                _ => c,
-                            })
-                            .collect();
-                        if let Ok(n) = normalized.parse::<u32>() {
-                            if (1..=55).contains(&n) {
-                                return Some(n);
+                // Require left word boundary so substrings inside words (e.g. "MO-TRAK 2") never match.
+                let left_ok = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
+                let after = i + needle.len();
+                // Require right boundary: either whitespace/punctuation or a directly glued digit (e.g. "RANK30", "RAK31").
+                let right_ok = after < bytes.len()
+                    && (!bytes[after].is_ascii_alphanumeric() || bytes[after].is_ascii_digit());
+                if left_ok && right_ok {
+                    let mut j = after;
+                    while j < bytes.len() && !bytes[j].is_ascii_alphanumeric() {
+                        j += 1;
+                    }
+                    let start = j;
+                    while j < bytes.len() && j < start + 2 && bytes[j].is_ascii_alphanumeric() {
+                        j += 1;
+                    }
+                    let end_ok = j == bytes.len() || !bytes[j].is_ascii_alphanumeric();
+                    if j > start && end_ok {
+                        if let Ok(raw) = std::str::from_utf8(&bytes[start..j]) {
+                            let normalized: String = raw
+                                .chars()
+                                .map(|c| match c {
+                                    'O' | 'Q' => '0',
+                                    'I' | 'L' => '1',
+                                    'Z' => '2',
+                                    'S' => '5',
+                                    'B' => '8',
+                                    _ => c,
+                                })
+                                .collect();
+                            if let Ok(n) = normalized.parse::<u32>() {
+                                if (1..=55).contains(&n) {
+                                    return Some(n);
+                                }
                             }
                         }
                     }
@@ -1248,20 +1441,44 @@ fn parse_rank_number(joined: &str) -> Option<u32> {
     None
 }
 
-/// Detects either:
-/// 1. The centered green "REBIRTH ACTIVATED" banner (RB 1–10; bumps RB +1), OR
-/// 2. The full "REBIRTH / Rank X / LET'S GO!" completion screen (RB 11–50; exact Rank X).
-/// Emits a debounced (10s) `rebirth_activated` scanner event.
-fn maybe_emit_rebirth_activated(app: &AppHandle, texts: &[OcrTextBox], source: &'static str) {
-    let joined: String = texts
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RebirthDetection {
+    Banner,
+    CompleteScreen(u32),
+}
+
+struct RebirthEvaluation {
+    detection: Option<RebirthDetection>,
+    saw_cues_without_rank: bool,
+    joined: String,
+}
+
+fn normalize_rebirth_words(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut prev_space = true;
+    for c in line.chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c.to_ascii_uppercase());
+            prev_space = false;
+        } else if c.is_whitespace() || matches!(c, '-' | '/' | ':') {
+            if !prev_space {
+                out.push(' ');
+                prev_space = true;
+            }
+        }
+    }
+    out.trim().to_string()
+}
+
+fn has_standalone_word(haystack: &str, word: &str) -> bool {
+    haystack.split_whitespace().any(|tok| tok == word)
+}
+
+fn evaluate_rebirth_activated_lines<S: AsRef<str>>(lines: &[S]) -> RebirthEvaluation {
+    let joined: String = lines
         .iter()
-        .map(|t| {
-            t.text
-                .chars()
-                .filter(|c| c.is_ascii_alphanumeric())
-                .map(|c| c.to_ascii_uppercase())
-                .collect::<String>()
-        })
+        .map(|s| normalize_rebirth_words(s.as_ref()))
+        .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
         .join(" ");
     let compact: String = joined.chars().filter(|c| !c.is_whitespace()).collect();
@@ -1270,13 +1487,30 @@ fn maybe_emit_rebirth_activated(app: &AppHandle, texts: &[OcrTextBox], source: &
         || compact.contains("RE8IRTH")
         || compact.contains("REBIRT");
     if !has_rebirth {
-        return;
+        return RebirthEvaluation {
+            detection: None,
+            saw_cues_without_rank: false,
+            joined,
+        };
     }
 
-    let is_banner = compact.contains("REBIRTHACTIVATED")
-        || compact.contains("REB1RTHACTIVATED")
-        || compact.contains("REBIRTHACT1VATED")
-        || (has_rebirth && joined.contains("ACTIVATED"));
+    let is_negated_activated = compact.contains("NOTACTIVATED")
+        || compact.contains("NOTACT1VATED")
+        || compact.contains("DEACTIVATED")
+        || compact.contains("DEACT1VATED")
+        || compact.contains("UNACTIVATED")
+        || compact.contains("UNACT1VATED")
+        || compact.contains("INACTIVATED")
+        || compact.contains("INACT1VATED");
+
+    let has_activated_word = has_standalone_word(&joined, "ACTIVATED")
+        || has_standalone_word(&joined, "ACT1VATED");
+
+    let is_banner = !is_negated_activated
+        && (compact.contains("REBIRTHACTIVATED")
+            || compact.contains("REB1RTHACTIVATED")
+            || compact.contains("REBIRTHACT1VATED")
+            || (has_rebirth && has_activated_word));
 
     let has_lets_go = compact.contains("LETSGO")
         || compact.contains("LET5GO")
@@ -1300,19 +1534,46 @@ fn maybe_emit_rebirth_activated(app: &AppHandle, texts: &[OcrTextBox], source: &
     } else {
         None
     };
-    let is_complete_screen = parsed_rank.is_some();
 
-    if !is_banner && !is_complete_screen {
-        if has_lets_go && !is_pre_rebirth_modal {
+    let detection = if let Some(rank) = parsed_rank {
+        Some(RebirthDetection::CompleteScreen(rank))
+    } else if is_banner {
+        Some(RebirthDetection::Banner)
+    } else {
+        None
+    };
+
+    RebirthEvaluation {
+        detection,
+        saw_cues_without_rank: detection.is_none() && has_lets_go && !is_pre_rebirth_modal,
+        joined,
+    }
+}
+
+/// Detects either:
+/// 1. The centered green "REBIRTH ACTIVATED" banner (RB 1–10; bumps RB +1), OR
+/// 2. The full "REBIRTH / Rank X / LET'S GO!" completion screen (RB 11–50; exact Rank X).
+/// Emits a debounced (10s) `rebirth_activated` scanner event.
+fn maybe_emit_rebirth_activated(app: &AppHandle, texts: &[OcrTextBox], source: &'static str) {
+    let lines: Vec<&str> = texts.iter().map(|t| t.text.as_str()).collect();
+    let eval = evaluate_rebirth_activated_lines(&lines);
+
+    let Some(detection) = eval.detection else {
+        if eval.saw_cues_without_rank {
             crate::storage::append_diag_log(
                 "info",
                 "rebirth",
                 "Saw REBIRTH completion cues without Rank number",
-                Some(&json!({ "text": joined.chars().take(180).collect::<String>() })),
+                Some(&json!({ "text": eval.joined.chars().take(180).collect::<String>() })),
             );
         }
         return;
-    }
+    };
+
+    let parsed_rank = match detection {
+        RebirthDetection::CompleteScreen(rank) => Some(rank),
+        RebirthDetection::Banner => None,
+    };
 
     let now = now_ms();
     let prev = LAST_REBIRTH_ACTIVATED_MS.load(Ordering::Relaxed);
@@ -1356,16 +1617,17 @@ fn run_center_ocr(
     crop: &[u8],
     dw: usize,
     dh: usize,
+    crop_rect: SafeRect,
     header: Option<&HeaderSlice>,
     c_hash: String,
     monitor_label: String,
     is_manual: bool,
     is_deep: bool,
 ) {
-    let Some(mut out) = extract_center_boxes(crop, dw, dh, header) else {
+    let skip_rects = collect_self_overlay_skip_rects(app, crop_rect);
+    let Some(out) = extract_center_boxes(crop, dw, dh, header, &skip_rects) else {
         return;
     };
-    filter_self_overlay_boxes(app, &mut out.res);
     modal_open.store(out.looks_like_modal, Ordering::Relaxed);
     maybe_emit_rebirth_activated(app, &out.res.texts, "center");
 
@@ -1399,16 +1661,18 @@ fn run_hud_ocr(
     hud_sub: &[u8],
     sw: usize,
     sh: usize,
+    hud_rect: SafeRect,
     is_ultrawide: bool,
     h_hash: String,
     monitor_label: String,
     is_manual: bool,
 ) {
+    let skip_rects = collect_self_overlay_skip_rects(app, hud_rect);
     let max_w = if is_ultrawide { 1080 } else { 840 };
     let dw = max_w.min(sw);
     let dh = (((sh as f64) * (dw as f64) / (sw as f64)).round() as usize).max(32);
     let hud_scaled = resize_rgba_bilinear(hud_sub, sw, sh, dw, dh);
-    let res = detect_rgba(&hud_scaled, dw, dh);
+    let res = detect_rgba_excluding(&hud_scaled, dw, dh, &skip_rects);
     if !res.ok {
         return;
     }
@@ -1443,7 +1707,7 @@ fn run_hud_ocr(
         let dh2 = (((sh as f64) * (dw2 as f64) / (sw as f64)).round() as usize).max(32);
         let scaled2 = resize_rgba_bilinear(hud_sub, sw, sh, dw2, dh2);
         let iso = isolate_hud_text_rgba(&scaled2);
-        let res2 = detect_rgba(&iso, dw2, dh2);
+        let res2 = detect_rgba_excluding(&iso, dw2, dh2, &skip_rects);
         total_elapsed = total_elapsed.saturating_add(res2.elapsed_ms);
         if res2.ok && !res2.texts.is_empty() {
             glare_texts = Some(res2.texts);
@@ -1549,6 +1813,7 @@ impl WatcherController {
                             crop,
                             dw,
                             dh,
+                            crop_rect,
                             header,
                             c_hash,
                             monitor_label,
@@ -1561,6 +1826,7 @@ impl WatcherController {
                                 &crop,
                                 dw,
                                 dh,
+                                crop_rect,
                                 header.as_ref(),
                                 c_hash,
                                 monitor_label,
@@ -1572,6 +1838,7 @@ impl WatcherController {
                             hud_sub,
                             sw,
                             sh,
+                            hud_rect,
                             is_ultrawide,
                             h_hash,
                             monitor_label,
@@ -1583,6 +1850,7 @@ impl WatcherController {
                                 &hud_sub,
                                 sw,
                                 sh,
+                                hud_rect,
                                 is_ultrawide,
                                 h_hash,
                                 monitor_label,
@@ -1703,10 +1971,18 @@ impl WatcherController {
 
                     let (game, safe, hud_rect, is_game_ultrawide) =
                         compute_game_crop_regions(mon.width, mon.height, vis.fortnite_rect);
-                    LAST_SAFE_X.store(mon.x + safe.x, Ordering::Relaxed);
-                    LAST_SAFE_Y.store(mon.y + safe.y, Ordering::Relaxed);
-                    LAST_SAFE_W.store(safe.w, Ordering::Relaxed);
-                    LAST_SAFE_H.store(safe.h, Ordering::Relaxed);
+                    let safe_phys = SafeRect {
+                        x: mon.x + safe.x,
+                        y: mon.y + safe.y,
+                        w: safe.w,
+                        h: safe.h,
+                    };
+                    let hud_phys = SafeRect {
+                        x: mon.x + hud_rect.x,
+                        y: mon.y + hud_rect.y,
+                        w: hud_rect.w,
+                        h: hud_rect.h,
+                    };
                     if last_game_rect != Some(game) {
                         last_game_rect = Some(game);
                         has_prev = false;
@@ -1884,6 +2160,7 @@ impl WatcherController {
                                             crop,
                                             dw,
                                             dh,
+                                            crop_rect: safe_phys,
                                             header,
                                             c_hash,
                                             monitor_label: mon.label.clone(),
@@ -1914,6 +2191,7 @@ impl WatcherController {
                                                 hud_sub,
                                                 sw,
                                                 sh,
+                                                hud_rect: hud_phys,
                                                 is_ultrawide: is_game_ultrawide,
                                                 h_hash,
                                                 monitor_label: mon.label.clone(),
@@ -1956,6 +2234,8 @@ impl WatcherController {
                                 },
                             );
                         }
+                    } else {
+                        invalidate_monitor_cache();
                     }
 
                     let fps_goal = target_fps.load(Ordering::Relaxed).clamp(5, 30);
@@ -2028,9 +2308,10 @@ impl WatcherController {
 /// Captures a single downscaled debug JPEG snapshot of `monitor_index` for Save Bug Report.
 pub fn capture_debug_snapshot(monitor_index: i32) -> Value {
     let mon = resolve_monitor(monitor_index);
-    let vis = check_fortnite_visibility_on_monitor(&mon);
+    let vis = check_fortnite_visibility_on_monitor_fresh(&mon);
     let t0 = Instant::now();
     let Some(rgba) = capture_rect_rgba(mon.x, mon.y, mon.width, mon.height) else {
+        invalidate_monitor_cache();
         return json!({
             "ok": false,
             "error": "Failed to capture display frame via Win32 GDI",
@@ -2059,9 +2340,10 @@ pub fn capture_debug_snapshot(monitor_index: i32) -> Value {
 /// Runs an on-demand native Rust Vision Inspector snapshot (Center + HUD + Glare + JPEG previews).
 pub fn inspect_vision_snapshot(monitor_index: i32) -> Value {
     let mon = resolve_monitor(monitor_index);
-    let vis = check_fortnite_visibility_on_monitor(&mon);
+    let vis = check_fortnite_visibility_on_monitor_fresh(&mon);
     let t_cap = Instant::now();
     let Some(full_rgba) = capture_rect_rgba(mon.x, mon.y, mon.width, mon.height) else {
+        invalidate_monitor_cache();
         return json!({
             "ok": false,
             "error": "Failed to capture monitor via Win32 GDI",
@@ -2094,7 +2376,7 @@ pub fn inspect_vision_snapshot(monitor_index: i32) -> Value {
     let ch = (((safe.h as f64) * (cw as f64) / (safe.w.max(1) as f64)).round() as usize).max(64);
     let center_crop = resize_rgba_bilinear(probe_src, safe.w as usize, safe.h as usize, cw, ch);
     let header = slice_header_band(probe_src, safe.w as usize, safe.h as usize);
-    let center_res = extract_center_boxes(&center_crop, cw, ch, header.as_ref());
+    let center_res = extract_center_boxes(&center_crop, cw, ch, header.as_ref(), &[]);
     let center_preview_url = encode_rgba_to_jpeg_data_url(&center_crop, cw, ch, 82);
 
     let sx = hud_rect.x as usize;
@@ -2435,6 +2717,54 @@ mod tests {
         assert_eq!(parse_rank_number("CREBIRTH RARNK31 HFFLANE LETSGOY"), Some(31));
         assert_eq!(parse_rank_number("CREBIRTH RAK31 OIT8VLN LETSGOY"), Some(31));
         assert_eq!(parse_rank_number("CREBIRTH RNK 26"), Some(26));
+        assert_eq!(parse_rank_number("REBIRTH RANX 12 LETSGO"), Some(12));
+        // Reject unanchored substrings inside words and trailing letters/extra digits
+        assert_eq!(parse_rank_number("MO-TRAK 2"), None);
+        assert_eq!(parse_rank_number("MOTRAK 2"), None);
+        assert_eq!(parse_rank_number("DRINK 5"), None);
+        assert_eq!(parse_rank_number("RANKS 2"), None);
+        assert_eq!(parse_rank_number("RANK 123"), None);
+    }
+
+    #[test]
+    fn evaluate_rebirth_activated_rejects_negated_banners_and_preserves_real_screens() {
+        // Real banner & completion screens must still match
+        assert_eq!(
+            evaluate_rebirth_activated_lines(&["REBIRTH ACTIVATED"]).detection,
+            Some(RebirthDetection::Banner)
+        );
+        assert_eq!(
+            evaluate_rebirth_activated_lines(&["REBIRTH", "ACTIVATED"]).detection,
+            Some(RebirthDetection::Banner)
+        );
+        assert_eq!(
+            evaluate_rebirth_activated_lines(&["REBIRTH", "RANX 12", "LET'S GO!"]).detection,
+            Some(RebirthDetection::CompleteScreen(12))
+        );
+
+        // Negated banners must never match
+        assert_eq!(
+            evaluate_rebirth_activated_lines(&["REBIRTH NOT ACTIVATED"]).detection,
+            None
+        );
+        assert_eq!(
+            evaluate_rebirth_activated_lines(&["REBIRTH", "NOT", "ACTIVATED"]).detection,
+            None
+        );
+        assert_eq!(
+            evaluate_rebirth_activated_lines(&["REBIRTH DEACTIVATED"]).detection,
+            None
+        );
+        assert_eq!(
+            evaluate_rebirth_activated_lines(&["REBIRTH", "UNACTIVATED"]).detection,
+            None
+        );
+
+        // Droid name substring MO-TRAK 2 must not trigger completion screen
+        let motrak_eval = evaluate_rebirth_activated_lines(&["REBIRTH", "MO-TRAK 2", "LET'S GO!"]);
+        assert_eq!(motrak_eval.detection, None);
+        assert!(motrak_eval.saw_cues_without_rank);
+        assert!(motrak_eval.joined.contains("MOTRAK") || motrak_eval.joined.contains("MO TRAK"));
     }
 
     #[test]
@@ -2462,5 +2792,220 @@ mod tests {
                 || compact.contains("SLOT");
             assert!(!has_lets_go && is_pre_rebirth_modal, "sample not blocked: {s}");
         }
+    }
+
+    fn make_ocr_box(text: &str, x0: f32, y0: f32, x1: f32, y1: f32) -> OcrTextBox {
+        OcrTextBox {
+            text: text.to_string(),
+            mean: 0.95,
+            bbox: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]],
+        }
+    }
+
+    #[test]
+    fn project_overlay_skip_rects_respects_command_deck_visibility_and_bounds() {
+        let center_crop = SafeRect {
+            x: 0,
+            y: 0,
+            w: 1920,
+            h: 1080,
+        };
+        let windows = [
+            // Large Command Deck main window (>= 680x480) must NOT be excluded.
+            OverlayWindowBounds {
+                is_main: true,
+                visible: true,
+                x: 200,
+                y: 120,
+                w: 960,
+                h: 640,
+            },
+            // Hidden toast must NOT be excluded.
+            OverlayWindowBounds {
+                is_main: false,
+                visible: false,
+                x: 1500,
+                y: 40,
+                w: 360,
+                h: 90,
+            },
+            // Visible compact toast overlapping top-right of center crop MUST be excluded.
+            OverlayWindowBounds {
+                is_main: false,
+                visible: true,
+                x: 1500,
+                y: 40,
+                w: 360,
+                h: 90,
+            },
+            // Compact overlay outside crop must NOT be included.
+            OverlayWindowBounds {
+                is_main: true,
+                visible: true,
+                x: 2100,
+                y: 40,
+                w: 320,
+                h: 120,
+            },
+        ];
+
+        let rects = project_overlay_skip_rects(&windows, center_crop);
+        assert_eq!(rects.len(), 1);
+        let (x0, y0, x1, y1) = rects[0];
+        assert!((x0 - (1494.0 / 1920.0)).abs() < 1e-4);
+        assert!((y0 - (34.0 / 1080.0)).abs() < 1e-4);
+        assert!((x1 - (1866.0 / 1920.0)).abs() < 1e-4);
+        assert!((y1 - (136.0 / 1080.0)).abs() < 1e-4);
+    }
+
+    #[test]
+    fn center_modal_classification_excludes_overlay_text_before_classification() {
+        let center_crop = SafeRect {
+            x: 0,
+            y: 0,
+            w: 1000,
+            h: 1000,
+        };
+        let overlay = [OverlayWindowBounds {
+            is_main: false,
+            visible: true,
+            x: 700,
+            y: 80,
+            w: 260,
+            h: 120,
+        }];
+        let skip_rects = project_overlay_skip_rects(&overlay, center_crop);
+
+        // Raw OCR contains normal world text on the left and a toast overlay mentioning
+        // "REBIRTH" and "CUSTOMIZE" on the same horizontal midline on the right.
+        let raw_boxes = vec![
+            make_ocr_box("DROID TYCOON", 100.0, 110.0, 320.0, 140.0),
+            make_ocr_box("REBIRTH CUSTOMIZE", 720.0, 110.0, 940.0, 140.0),
+        ];
+
+        // Unfiltered boxes would falsely classify the screen as an open modal.
+        let (_, unfiltered_cls) = classify_center_texts(&raw_boxes);
+        assert!(unfiltered_cls.looks_like_modal);
+        assert!(unfiltered_cls.looks_like_card);
+
+        // Filtering before row merge and classification strips the overlay box cleanly.
+        let filtered = crate::ocr::filter_and_group_boxes(raw_boxes, 1000, 1000, &skip_rects);
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].text, "DROID TYCOON");
+        let (_, filtered_cls) = classify_center_texts(&filtered);
+        assert!(!filtered_cls.looks_like_modal);
+        assert!(!filtered_cls.looks_like_card);
+    }
+
+    #[test]
+    fn hud_crop_overlay_exclusion_drops_docked_overlay_and_keeps_adjacent_game_hud() {
+        // Secondary monitor at x=1920, HUD crop at bottom-left of 1920x1080 display.
+        let hud_crop = SafeRect {
+            x: 1920,
+            y: 712,
+            w: 768,
+            h: 368,
+        };
+        // Compact HUD overlay docked in the right half of the HUD crop.
+        let overlay = [OverlayWindowBounds {
+            is_main: true,
+            visible: true,
+            x: 2304, // 384px into hud_crop -> 0.50 normalized
+            y: 896,  // 184px into hud_crop -> 0.50 normalized
+            w: 320,
+            h: 140,
+        }];
+        let skip_rects = project_overlay_skip_rects(&overlay, hud_crop);
+        assert_eq!(skip_rects.len(), 1);
+
+        // Live game HUD digits sit to the left of the padded overlay rect; stale overlay
+        // values sit inside the overlay rect on the same horizontal midline.
+        let raw_hud_boxes = vec![
+            make_ocr_box("42.5M", 60.0, 220.0, 200.0, 255.0),
+            make_ocr_box("RB 29", 410.0, 220.0, 560.0, 255.0),
+            make_ocr_box("18.1M", 410.0, 270.0, 560.0, 305.0),
+        ];
+
+        let filtered = crate::ocr::filter_and_group_boxes(
+            raw_hud_boxes,
+            hud_crop.w as usize,
+            hud_crop.h as usize,
+            &skip_rects,
+        );
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].text, "42.5M");
+    }
+
+    #[test]
+    fn slice_header_band_covers_widened_modal_bounds() {
+        let w = 1920usize;
+        let h = 1080usize;
+        let frame = vec![0u8; w * h * 4];
+        let hdr = slice_header_band(&frame, w, h).expect("header slice");
+        assert_eq!(hdr.x0, 0);
+        assert_eq!(hdr.y0, 64); // floor(1080 * 0.06)
+        assert_eq!(hdr.w, 1805); // ceil(1920 * 0.94)
+        assert_eq!(hdr.h, 929); // ceil(1080 * 0.86)
+        assert_eq!(hdr.y0 + hdr.h, 993);
+    }
+
+    #[test]
+    fn droidex_page6_scourge_prime_and_sidebar_kyber_do_not_false_trigger_variant_tabs() {
+        let img_w = 1000usize;
+        let img_h = 1000usize;
+        let make_centered = |cx: f32, cy: f32, bw: f32, bh: f32, text: &str| {
+            make_ocr_box(
+                text,
+                (cx - bw * 0.5) * img_w as f32,
+                (cy - bh * 0.5) * img_h as f32,
+                (cx + bw * 0.5) * img_w as f32,
+                (cy + bh * 0.5) * img_h as f32,
+            )
+        };
+
+        // Page 6 on Default tab: sidebar lists KYBER/SCOURGE at cx=0.07 and grid contains "SCOURGE PRIME"
+        let page6_texts = vec![
+            make_centered(0.17, 0.09, 0.16, 0.05, "DROIDEX"),
+            make_centered(0.26, 0.19, 0.18, 0.04, "DEFAULT 82/115"),
+            make_centered(0.07, 0.63, 0.08, 0.03, "KYBER"),
+            make_centered(0.07, 0.68, 0.08, 0.03, "SCOURGE"),
+            make_centered(0.45, 0.55, 0.14, 0.03, "SCOURGE PRIME"),
+        ];
+        let header_var = detect_droidex_header_variant(&page6_texts, img_w, img_h);
+        assert_eq!(header_var, Some("BASE"));
+
+        let (tab1, is_scourge1, scan_kyber1) =
+            resolve_droidex_tab_flags(Some("BASE".to_string()), header_var);
+        assert_eq!(tab1.as_deref(), Some("BASE"));
+        assert!(!is_scourge1);
+        assert!(!scan_kyber1);
+
+        // Even when visual tab misses and header omits DEFAULT, sidebar KYBER + grid SCOURGE PRIME must NOT trigger!
+        let texts_no_hdr_var = vec![
+            make_centered(0.26, 0.19, 0.10, 0.04, "82/115"),
+            make_centered(0.07, 0.63, 0.08, 0.03, "KYBER"),
+            make_centered(0.07, 0.68, 0.08, 0.03, "SCOURGE"),
+            make_centered(0.28, 0.20, 0.14, 0.03, "SCOURGE PRIME"),
+        ];
+        let hv_none = detect_droidex_header_variant(&texts_no_hdr_var, img_w, img_h);
+        assert_eq!(hv_none, None);
+        let (_, is_scourge2, scan_kyber2) = resolve_droidex_tab_flags(None, hv_none);
+        assert!(!is_scourge2);
+        assert!(!scan_kyber2);
+
+        // Genuine SCOURGE and KYBER header labels DO trigger their respective tabs
+        let scourge_texts = vec![make_centered(0.26, 0.19, 0.16, 0.04, "SCOURGE 55/101")];
+        let hv_sc = detect_droidex_header_variant(&scourge_texts, img_w, img_h);
+        assert_eq!(hv_sc, Some("SCOURGE"));
+        let (_, is_scourge3, scan_kyber3) = resolve_droidex_tab_flags(None, hv_sc);
+        assert!(is_scourge3);
+        assert!(!scan_kyber3);
+
+        let kyber_texts = vec![make_centered(0.26, 0.19, 0.16, 0.04, "KYBER 40/101")];
+        let hv_ky = detect_droidex_header_variant(&kyber_texts, img_w, img_h);
+        assert_eq!(hv_ky, Some("KYBER"));
+        let (_, is_scourge4, scan_kyber4) = resolve_droidex_tab_flags(None, hv_ky);
+        assert!(!is_scourge4);
+        assert!(scan_kyber4);
     }
 }

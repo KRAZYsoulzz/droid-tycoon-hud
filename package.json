@@ -6,7 +6,8 @@
   "description": "Sleek transparent tactical HUD overlay and live screen-watching companion for Star Wars: Droid Tycoon",
   "scripts": {
     "dev": "vite --port=3000 --host=0.0.0.0",
-    "build": "vite build",
+    "build": "vite build && node scripts/verify-bundle-split.mjs",
+    "verify:bundle": "node scripts/verify-bundle-split.mjs",
     "preview": "vite preview",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
@@ -18,7 +19,6 @@
   "dependencies": {
     "@supabase/supabase-js": "^2.120.1",
     "@tauri-apps/api": "^2.13.0",
-    "framer-motion": "^12.4.7",
     "lucide-react": "^0.475.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"

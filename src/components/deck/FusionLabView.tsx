@@ -21,21 +21,36 @@ export const FusionLabView: React.FC<FusionLabViewProps> = ({ state }) => {
 
   const evaluated = useMemo(() => {
     const targetRank = VARIANT_RANK[targetVariant];
+    const byDroid = new Map<string, typeof state.inventory>();
+    for (const item of state.inventory) {
+      const list = byDroid.get(item.droidId);
+      if (list) list.push(item);
+      else byDroid.set(item.droidId, [item]);
+    }
+
     return Object.entries(GAME_DATA.fusionRecipes).map(([resultId, ingredients]) => {
       const meta = GAME_DATA.droids[resultId];
       const shortcut = GAME_DATA.fusionShortcuts[resultId];
-      const tempPool = state.inventory.map((i) => ({ ...i }));
+      const consumedByDroid = new Map<string, Set<number>>();
 
       const ingStatus = ingredients.map((ing) => {
-        const matchIdx = tempPool.findIndex(
-          (p) => p.droidId === ing && VARIANT_RANK[p.variant] >= targetRank
-        );
-        if (matchIdx !== -1) {
-          const matched = tempPool.splice(matchIdx, 1)[0];
-          return { ing, met: true, ownedVariant: matched.variant };
+        const copies = byDroid.get(ing);
+        if (!copies || copies.length === 0) {
+          return { ing, met: false, ownedVariant: null };
         }
-        const anyOwned = tempPool.find((p) => p.droidId === ing);
-        return { ing, met: false, ownedVariant: anyOwned?.variant ?? null };
+        const consumed = consumedByDroid.get(ing);
+        let firstUnconsumed: (typeof copies)[number] | null = null;
+        for (let idx = 0; idx < copies.length; idx++) {
+          if (consumed?.has(idx)) continue;
+          const copy = copies[idx];
+          if (!firstUnconsumed) firstUnconsumed = copy;
+          if (VARIANT_RANK[copy.variant] >= targetRank) {
+            if (consumed) consumed.add(idx);
+            else consumedByDroid.set(ing, new Set([idx]));
+            return { ing, met: true, ownedVariant: copy.variant };
+          }
+        }
+        return { ing, met: false, ownedVariant: firstUnconsumed?.variant ?? null };
       });
 
       const allReady = ingStatus.every((s) => s.met);

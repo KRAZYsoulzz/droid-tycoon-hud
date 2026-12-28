@@ -5,15 +5,19 @@ pub mod storage;
 pub mod watcher;
 pub mod window_mgr;
 
-use base64::Engine as _;
-use capture::{list_monitors, resolve_monitor};
-use ocr::{detect_file, detect_rgba, get_status, init_engine, OcrDetectResult, PaddleEngineStatus};
+use capture::{
+    invalidate_monitor_cache, invalidate_visibility_cache, list_monitors, list_monitors_fresh,
+    resolve_monitor,
+};
+use ocr::{detect_file, get_status, init_engine, OcrDetectResult, PaddleEngineStatus};
 use serde_json::{json, Value};
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Condvar, Mutex, MutexGuard};
+use std::time::Duration;
 use storage::{
-    append_diag_log, diag_log_file, export_bug_report, logs_dir, read_json_file, state_file,
-    templates_file, write_json_atomic,
+    append_diag_log, diag_log_file, export_bug_report, logs_dir, read_json_file,
+    read_state_atomic, save_state_atomic, templates_file, write_json_atomic,
 };
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
@@ -33,6 +37,20 @@ pub struct AppState {
     pub win_mgr: Mutex<WindowManagerState>,
     pub watcher: WatcherController,
     pub pending_update: Mutex<Option<(tauri_plugin_updater::Update, Vec<u8>)>>,
+    pub close_in_progress: AtomicBool,
+    pub close_flush_done: (Mutex<bool>, Condvar),
+}
+
+pub(crate) fn lock_or_recover<'a, T>(mutex: &'a Mutex<T>, lock_name: &str) -> MutexGuard<'a, T> {
+    mutex.lock().unwrap_or_else(|e| {
+        append_diag_log(
+            "warn",
+            "mutex",
+            &format!("Recovered poisoned mutex lock: {lock_name}"),
+            None,
+        );
+        e.into_inner()
+    })
 }
 
 fn resolve_models_dir(app: &AppHandle) -> PathBuf {
@@ -58,12 +76,20 @@ fn resolve_models_dir(app: &AppHandle) -> PathBuf {
 
 #[tauri::command]
 fn state_load() -> Option<Value> {
-    read_json_file(&state_file())
+    read_state_atomic()
 }
 
 #[tauri::command]
 fn state_save(state: Value) -> bool {
-    write_json_atomic(&state_file(), &state)
+    save_state_atomic(&state)
+}
+
+#[tauri::command]
+fn app_flush_complete(app_state: State<'_, AppState>) {
+    let (lock, cvar) = &app_state.close_flush_done;
+    let mut done = lock.lock().unwrap_or_else(|e| e.into_inner());
+    *done = true;
+    cvar.notify_all();
 }
 
 #[tauri::command]
@@ -87,7 +113,7 @@ fn window_resize_hud(
 #[tauri::command]
 fn window_set_click_through(app: AppHandle, app_state: State<'_, AppState>, enabled: bool) -> bool {
     let opacity = {
-        let mut st = app_state.win_mgr.lock().unwrap();
+        let mut st = lock_or_recover(&app_state.win_mgr, "win_mgr");
         st.click_through = enabled;
         st.last_opacity
     };
@@ -109,7 +135,7 @@ fn window_set_always_on_top(app: AppHandle, enabled: bool) {
 #[tauri::command]
 fn window_set_opacity(app: AppHandle, app_state: State<'_, AppState>, opacity: f64) -> f64 {
     let clamped = opacity.clamp(0.35, 1.0);
-    app_state.win_mgr.lock().unwrap().last_opacity = clamped;
+    lock_or_recover(&app_state.win_mgr, "win_mgr").last_opacity = clamped;
     if let Some(win) = app.get_webview_window("main") {
         return set_window_opacity(&win, clamped);
     }
@@ -122,7 +148,7 @@ fn window_set_capture_protection(
     app_state: State<'_, AppState>,
     enabled: bool,
 ) -> bool {
-    app_state.win_mgr.lock().unwrap().capture_protected = enabled;
+    lock_or_recover(&app_state.win_mgr, "win_mgr").capture_protected = enabled;
     if let Some(toast) = app.get_webview_window("toast") {
         let _ = set_window_capture_protection(&toast, enabled);
     }
@@ -144,6 +170,9 @@ fn window_minimize(app: AppHandle) {
 
 #[tauri::command]
 fn window_close(app: AppHandle, app_state: State<'_, AppState>) {
+    // Wait for any in-flight state_save write to finish before exiting
+    let _state_guard = storage::state_lock().lock().unwrap_or_else(|e| e.into_inner());
+    drop(_state_guard);
     save_buddy_bounds(&app);
     storage::flush_pending_bounds();
     app_state.watcher.stop();
@@ -215,7 +244,7 @@ fn buddy_mark_ready(app: AppHandle, app_state: State<'_, AppState>) -> Option<Va
 
 #[tauri::command]
 fn scanner_monitors() -> Vec<Value> {
-    list_monitors()
+    list_monitors_fresh()
         .into_iter()
         .map(|m| {
             json!({
@@ -327,30 +356,6 @@ fn scanner_paddle_status() -> PaddleEngineStatus {
 }
 
 #[tauri::command]
-async fn scanner_ocr_paddle_raw(
-    rgba_base64: String,
-    width: usize,
-    height: usize,
-) -> Result<OcrDetectResult, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        match base64::engine::general_purpose::STANDARD.decode(&rgba_base64) {
-            Ok(bytes) => detect_rgba(&bytes, width, height),
-            Err(e) => OcrDetectResult {
-                ok: false,
-                elapsed_ms: 0,
-                texts: vec![],
-                resized_image_width: width,
-                resized_image_height: height,
-                engine: "rust_ort_paddle".into(),
-                error: Some(format!("Invalid base64 RGBA: {e}")),
-            },
-        }
-    })
-    .await
-    .map_err(|e| format!("Paddle OCR worker failed: {e}"))
-}
-
-#[tauri::command]
 async fn scanner_ocr_paddle_file(
     file_path: String,
     max_width: usize,
@@ -410,7 +415,7 @@ fn diag_get_info(app: AppHandle) -> Value {
     json!({
         "version": app.package_info().version.to_string(),
         "platform": format!("win32 (Rust/Tauri v2)"),
-        "isElectron": false,
+        "isDesktop": true,
         "displays": displays,
         "logPath": diag_log_file().to_string_lossy().to_string()
     })
@@ -508,7 +513,8 @@ async fn run_updater_check_internal(app: &AppHandle, silent_errors: bool) -> Val
 
             match res {
                 Ok(bytes) => {
-                    *app.state::<AppState>().pending_update.lock().unwrap() = Some((update, bytes));
+                    *lock_or_recover(&app.state::<AppState>().pending_update, "pending_update") =
+                        Some((update, bytes));
                     let _ = app.emit(
                         "updater:status",
                         json!({ "state": "downloaded", "version": next_ver }),
@@ -556,7 +562,7 @@ async fn updater_check(app: AppHandle) -> Value {
 
 #[tauri::command]
 async fn updater_install(app: AppHandle, app_state: State<'_, AppState>) -> Result<(), String> {
-    let pending = app_state.pending_update.lock().unwrap().take();
+    let pending = lock_or_recover(&app_state.pending_update, "pending_update").take();
     let Some((update, bytes)) = pending else {
         return Err("No downloaded update is ready to install".into());
     };
@@ -613,7 +619,7 @@ pub(crate) fn trigger_hotkey(app: &AppHandle, key: &str) {
         "F8" => {
             let st_handle = app.state::<AppState>();
             let (next, opacity) = {
-                let mut st = st_handle.win_mgr.lock().unwrap();
+                let mut st = lock_or_recover(&st_handle.win_mgr, "win_mgr");
                 st.click_through = !st.click_through;
                 (st.click_through, st.last_opacity)
             };
@@ -669,6 +675,8 @@ pub fn run() {
             win_mgr: Mutex::new(WindowManagerState::default()),
             watcher: WatcherController::default(),
             pending_update: Mutex::new(None),
+            close_in_progress: AtomicBool::new(false),
+            close_flush_done: (Mutex::new(false), Condvar::new()),
         })
         .setup(|app| {
             let handle = app.handle().clone();
@@ -679,11 +687,12 @@ pub fn run() {
                 let app_for_ev = handle.clone();
                 main_win.on_window_event(move |ev| match ev {
                     tauri::WindowEvent::Moved(pos) => {
+                        invalidate_visibility_cache();
                         if pos.x <= -10000 || pos.y <= -10000 {
                             return;
                         }
                         let st_handle = app_for_ev.state::<AppState>();
-                        let mut st = st_handle.win_mgr.lock().unwrap();
+                        let mut st = lock_or_recover(&st_handle.win_mgr, "win_mgr");
                         let mode = st.mode;
                         if matches!(mode, HudMode::Hud | HudMode::Mini) {
                             st.last_hud_pos = Some((pos.x, pos.y));
@@ -718,6 +727,7 @@ pub fn run() {
                         }
                     }
                     tauri::WindowEvent::Resized(size) => {
+                        invalidate_visibility_cache();
                         if size.width > 0 && size.height > 0 {
                             apply_rounded_corners_for_size(
                                 &win_for_ev,
@@ -727,13 +737,49 @@ pub fn run() {
                             );
                         }
                     }
-                    tauri::WindowEvent::CloseRequested { .. } => {
+                    tauri::WindowEvent::ScaleFactorChanged { .. } => {
+                        invalidate_monitor_cache();
+                        invalidate_visibility_cache();
+                    }
+                    tauri::WindowEvent::CloseRequested { api, .. } => {
+                        api.prevent_close();
+                        let st_handle = app_for_ev.state::<AppState>();
+                        if st_handle.close_in_progress.swap(true, Ordering::SeqCst) {
+                            return;
+                        }
+                        {
+                            let (lock, _) = &st_handle.close_flush_done;
+                            let mut done = lock_or_recover(lock, "close_flush_done");
+                            *done = false;
+                        }
                         save_buddy_bounds(&app_for_ev);
                         storage::flush_pending_bounds();
-                        let st_handle = app_for_ev.state::<AppState>();
-                        st_handle.watcher.stop();
-                        input_hooks::stop_input_hooks();
-                        app_for_ev.exit(0);
+                        let _ = app_for_ev.emit("app:flush-state-before-close", ());
+                        let app_for_close = app_for_ev.clone();
+                        let spawned = std::thread::Builder::new()
+                            .name("close-flush-wait".into())
+                            .spawn(move || {
+                                let st = app_for_close.state::<AppState>();
+                                let (lock, cvar) = &st.close_flush_done;
+                                let done = lock_or_recover(lock, "close_flush_done");
+                                let _ = cvar.wait_timeout_while(
+                                    done,
+                                    Duration::from_millis(500),
+                                    |is_done| !*is_done,
+                                );
+                                // Wait for any in-flight state_save write to finish before exiting
+                                let _state_guard =
+                                    lock_or_recover(storage::state_lock(), "storage::STATE_LOCK");
+                                drop(_state_guard);
+                                st.watcher.stop();
+                                input_hooks::stop_input_hooks();
+                                app_for_close.exit(0);
+                            });
+                        if spawned.is_err() {
+                            st_handle.watcher.stop();
+                            input_hooks::stop_input_hooks();
+                            app_for_ev.exit(0);
+                        }
                     }
                     _ => {}
                 });
@@ -800,6 +846,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             state_load,
             state_save,
+            app_flush_complete,
             window_set_mode,
             window_resize_hud,
             window_set_click_through,
@@ -830,7 +877,6 @@ pub fn run() {
             scanner_start_input_hooks,
             scanner_stop_input_hooks,
             scanner_paddle_status,
-            scanner_ocr_paddle_raw,
             scanner_ocr_paddle_file,
             scanner_pick_file,
             scanner_get_calibration,

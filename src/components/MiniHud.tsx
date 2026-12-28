@@ -1,13 +1,17 @@
-import React, { useMemo } from 'react';
-import { Check, Lock, Maximize2, Minus, Plus, Unlock, X } from 'lucide-react';
+import React from 'react';
+import { Check, Plus } from 'lucide-react';
 import { formatChipCost, getVariantLabel, getVariantTextClass } from '../data';
-import { getNextRebirthProgress, getUpcomingNeeds } from '../lib/sellAdvisor';
+import { deriveRebirthSlotView, useRebirthDerivedState } from '../lib/hudRebirth';
+import type { NextRebirthProgress } from '../lib/sellAdvisor';
 import type { TrackerState } from '../store/useTrackerStore';
-import type { VariantId } from '../types/game';
+import type { UpcomingNeed, VariantId } from '../types/game';
+import { HudWindowControls } from './HudWindowControls';
 import { WindowResizeHandles } from './WindowResizeHandles';
 
 interface MiniHudProps {
   state: TrackerState;
+  nextRbProgress?: NextRebirthProgress;
+  upcomingNeeds?: UpcomingNeed[];
   isClickThrough: boolean;
   onToggleMode: () => void;
   onToggleClickThrough: () => void;
@@ -18,6 +22,8 @@ interface MiniHudProps {
 
 export const MiniHud: React.FC<MiniHudProps> = ({
   state,
+  nextRbProgress,
+  upcomingNeeds: upcomingNeedsProp,
   isClickThrough,
   onToggleMode,
   onToggleClickThrough,
@@ -25,47 +31,17 @@ export const MiniHud: React.FC<MiniHudProps> = ({
   onMinimize,
   onClose,
 }) => {
-  const isElectron = typeof window !== 'undefined' && Boolean(window.droidHud?.isElectron);
+  const isDesktop = typeof window !== 'undefined' && Boolean(window.droidHud?.isDesktop);
 
-  const nextRb = useMemo(
-    () => getNextRebirthProgress(state.inventory, state.cycleId, state.currentRebirth),
-    [state.inventory, state.cycleId, state.currentRebirth]
-  );
-
-  const upcomingNeeds = useMemo(
-    () =>
-      getUpcomingNeeds(
-        state.inventory,
-        state.cycleId,
-        state.currentRebirth,
-        state.advisorOptions.lookaheadScope,
-        state.advisorOptions.targetRebirth
-      ).filter((n) => n.status !== 'READY'),
-    [
-      state.inventory,
-      state.cycleId,
-      state.currentRebirth,
-      state.advisorOptions.lookaheadScope,
-      state.advisorOptions.targetRebirth,
-    ]
-  );
-
-  const goalRbLabel = useMemo(() => {
-    const scope = state.advisorOptions.lookaheadScope;
-    if (scope === 'all') return 'RB 50';
-    if (scope === 'next5') return `RB ${Math.min(50, state.currentRebirth + 5)}`;
-    if (scope === 'next10') return `RB ${Math.min(50, state.currentRebirth + 10)}`;
-    return `RB ${Math.max(state.currentRebirth + 1, Math.min(50, state.advisorOptions.targetRebirth))}`;
-  }, [
-    state.advisorOptions.lookaheadScope,
-    state.advisorOptions.targetRebirth,
-    state.currentRebirth,
-  ]);
+  const { nextRb, pendingNeeds: upcomingNeeds, goalRbLabel } = useRebirthDerivedState(state, {
+    nextRbProgress,
+    upcomingNeeds: upcomingNeedsProp,
+  });
 
   return (
     <div
       className="glass-shell-solid relative flex h-full w-full flex-col overflow-hidden rounded-[18px] border border-white/[0.15] text-slate-100"
-      style={isElectron ? undefined : { opacity: state.overlayOpacity }}
+      style={isDesktop ? undefined : { opacity: state.overlayOpacity }}
     >
       {/* Ultra-compact Drag Header */}
       <header className="app-drag flex shrink-0 items-center justify-between gap-1 border-b border-white/[0.08] px-2.5 py-1.5">
@@ -86,42 +62,17 @@ export const MiniHud: React.FC<MiniHudProps> = ({
           )}
         </div>
 
-        <div className="app-no-drag flex items-center gap-0.5 shrink-0">
-          <button
-            type="button"
-            onClick={onToggleClickThrough}
-            title="Click-through lock (F8)"
-            className={`rounded p-0.5 transition-colors ${
-              isClickThrough ? 'bg-sky-400/20 text-sky-200' : 'text-slate-400 hover:bg-white/[0.09] hover:text-white'
-            }`}
-          >
-            {isClickThrough ? <Lock className="h-3 w-3" /> : <Unlock className="h-3 w-3" />}
-          </button>
-          <button
-            type="button"
-            onClick={onToggleMode}
-            title="Cycle Mode: HUD → Mini → Bar → Deck (F10)"
-            className="rounded p-0.5 text-slate-400 transition-colors hover:bg-white/[0.09] hover:text-sky-200"
-          >
-            <Maximize2 className="h-3 w-3" />
-          </button>
-          <button
-            type="button"
-            onClick={onMinimize}
-            title="Minimize"
-            className="rounded p-0.5 text-slate-400 transition-colors hover:bg-white/[0.09] hover:text-white"
-          >
-            <Minus className="h-3 w-3" />
-          </button>
-          <button
-            type="button"
-            onClick={onClose}
-            title="Close"
-            className="rounded p-0.5 text-slate-400 transition-colors hover:bg-rose-500/20 hover:text-rose-200"
-          >
-            <X className="h-3 w-3" />
-          </button>
-        </div>
+        <HudWindowControls
+          isClickThrough={isClickThrough}
+          onToggleClickThrough={onToggleClickThrough}
+          onToggleMode={onToggleMode}
+          onMinimize={onMinimize}
+          onClose={onClose}
+          size="sm"
+          unlockedVariant="subtle"
+          modeHoverTone="sky"
+          className="gap-0.5"
+        />
       </header>
 
       {/* Current RB Requirements */}
@@ -133,12 +84,8 @@ export const MiniHud: React.FC<MiniHudProps> = ({
           </div>
           <div className="space-y-1">
             {nextRb.slots.map((slot) => {
-              const needLabel = getVariantLabel(slot.requiredTier, slot.requiredColour);
-              const needText = getVariantTextClass(slot.requiredTier, slot.requiredColour);
-              const isReady = slot.status === 'MET';
-              const isUpgrade = slot.status === 'UPGRADE_OWNED';
-              const fulfillTargetId =
-                isUpgrade && slot.fulfilledViaShortcut ? slot.fulfilledViaShortcut : slot.droid;
+              const { needLabel, needText, isReady, isUpgrade, fulfillTargetId } =
+                deriveRebirthSlotView(slot);
               return (
                 <button
                   key={slot.droid}
@@ -251,7 +198,7 @@ export const MiniHud: React.FC<MiniHudProps> = ({
       </div>
 
       {/* All-edge + corner resize handles (horizontal + vertical) */}
-      {isElectron && (
+      {isDesktop && (
         <WindowResizeHandles
           minWidth={200}
           maxWidth={520}

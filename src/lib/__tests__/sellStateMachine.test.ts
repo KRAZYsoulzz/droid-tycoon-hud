@@ -1,12 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
   createInitialSellMachineState,
+  findBestInventoryMatch,
   onDroidCardResolved,
   onInputSignal,
   onModalTransition,
+  onSellHudCurrencyUpdate,
+  verifySellCurrencyDelta,
   verifyUpgradeOutcome,
 } from '../sellStateMachine';
 import { getPreviousVariant, parseCompactNumber } from '../../data';
+import type { OwnedDroid, SellVerdict } from '../../types/game';
 
 describe('sellStateMachine', () => {
   it('commits instant sale on Card -> F key -> click SELL confirm without waiting for modal dismiss', () => {
@@ -108,18 +112,119 @@ describe('sellStateMachine', () => {
     });
   });
 
-  it('commits sale on sell_modal -> hud dismissal even if input triggers are turned off', () => {
+  it('does NOT auto-commit on bare sell_modal -> hud dismissal (controller cancel / OCR flicker), and requires droid_sold, confirm_sell, or HUD currency delta', () => {
     let st = createInitialSellMachineState();
 
+    // 1. Controller player opens IG GALACTIC sell modal and cancels with gamepad B/Circle (no keyboard/mouse cancel_sell hook)
     st = onDroidCardResolved(st, { droidId: 'IG', variant: 'GALACTIC' }, 5000).next;
     st = onModalTransition(st, 'sell_modal', 5150).next;
-    const r = onModalTransition(st, 'hud', 5400);
-    expect(r.action).toEqual({
+    let r = onModalTransition(st, 'hud', 5400, {
+      preCredits: 100_000,
+      preChips: 500,
+      expectedCredits: 10_000,
+      expectedChips: 180,
+    });
+    st = r.next;
+    expect(r.action.type).toBe('none');
+    expect(st.pendingSell).toBeNull();
+    expect(st.pendingSellVerification).not.toBeNull();
+
+    // HUD currencies unchanged -> still no commit!
+    r = onSellHudCurrencyUpdate(st, { postCredits: 100_000, postChips: 500 }, 5650);
+    st = r.next;
+    expect(r.action.type).toBe('none');
+
+    // 2. OCR HUD flicker (sell_modal -> hud -> sell_modal) must NOT commit, and later confirm_sell still works
+    let stFlicker = createInitialSellMachineState();
+    stFlicker = onDroidCardResolved(stFlicker, { droidId: 'IG', variant: 'GALACTIC' }, 6000).next;
+    stFlicker = onModalTransition(stFlicker, 'sell_modal', 6100).next;
+    const flickHud = onModalTransition(stFlicker, 'hud', 6160);
+    expect(flickHud.action.type).toBe('none');
+    const flickBack = onModalTransition(flickHud.next, 'sell_modal', 6220);
+    expect(flickBack.action.type).toBe('none');
+    expect(flickBack.next.pendingSell?.droidId).toBe('IG');
+    const confirmAfterFlicker = onInputSignal(
+      flickBack.next,
+      { action: 'confirm_sell', source: 'mouse_confirm', screenKind: 'sell_modal' },
+      6300
+    );
+    expect(confirmAfterFlicker.action).toEqual({
       type: 'commit_sell',
       droidId: 'IG',
       variant: 'GALACTIC',
-      source: 'sell_modal_dismiss',
+      source: 'mouse_confirm',
     });
+
+    // 3. Controller player actually confirms sale and DROID SOLD! banner arrives after brief HUD transition -> commits!
+    let stBanner = createInitialSellMachineState();
+    stBanner = onDroidCardResolved(stBanner, { droidId: 'IG', variant: 'GALACTIC' }, 7000).next;
+    stBanner = onModalTransition(stBanner, 'sell_modal', 7100).next;
+    stBanner = onModalTransition(stBanner, 'hud', 7250).next;
+    const soldBanner = onModalTransition(stBanner, 'droid_sold', 7350);
+    expect(soldBanner.action).toEqual({
+      type: 'commit_sell',
+      droidId: 'IG',
+      variant: 'GALACTIC',
+      source: 'droid_sold_banner',
+    });
+
+    // 4. Controller player confirms sale, DROID SOLD! is missed, but HUD Upgrade Chips increase confirms it!
+    let stDelta = createInitialSellMachineState();
+    stDelta = onDroidCardResolved(stDelta, { droidId: 'IG', variant: 'GALACTIC' }, 8000).next;
+    stDelta = onModalTransition(stDelta, 'sell_modal', 8100).next;
+    stDelta = onModalTransition(stDelta, 'hud', 8250, {
+      preCredits: 100_000,
+      preChips: 500,
+      expectedCredits: 10_000,
+      expectedChips: 180,
+    }).next;
+    const confirmedByChips = onSellHudCurrencyUpdate(
+      stDelta,
+      { postCredits: 100_000, postChips: 680 },
+      8500
+    );
+    expect(confirmedByChips.action).toEqual({
+      type: 'commit_sell',
+      droidId: 'IG',
+      variant: 'GALACTIC',
+      source: 'sell_hud_chips_delta',
+    });
+  });
+
+  it('verifies sell currency delta safely without false positives from passive credit ticks', () => {
+    expect(
+      verifySellCurrencyDelta({
+        preCredits: 1_000,
+        postCredits: 1_500,
+        expectedCredits: 500,
+        preChips: 100,
+        postChips: 100,
+        expectedChips: 0,
+      })
+    ).toBe('confirmed_credits');
+
+    // Tiny expectedCredits on a massive 50M balance is not visibly detectable -> unverifiable
+    expect(
+      verifySellCurrencyDelta({
+        preCredits: 50_000_000,
+        postCredits: 50_001_000,
+        expectedCredits: 500,
+        preChips: 100,
+        postChips: 100,
+        expectedChips: 0,
+      })
+    ).toBe('unverifiable');
+
+    expect(
+      verifySellCurrencyDelta({
+        preCredits: 50_000_000,
+        postCredits: 50_000_000,
+        expectedCredits: 500,
+        preChips: 1000,
+        postChips: 1240,
+        expectedChips: 240,
+      })
+    ).toBe('confirmed_chips');
   });
 
   it('verifies upgrade confirmation vs PS5 B-CLOSE cancel using live Upgrade Chips delta', () => {
@@ -276,5 +381,207 @@ describe('sellStateMachine', () => {
       variant: 'KYBER',
       source: 'droid_sold_after_cancel',
     });
+  });
+
+  it('commits two consecutive rapid sales 1.5s apart (even before second card OCR settles) while duplicate droid_sold frames commit only once', () => {
+    let st = createInitialSellMachineState();
+
+    // Sale 1 at t=1200 (with frameHash 'card-1')
+    st = onDroidCardResolved(st, { droidId: 'MOUSE', variant: 'BASE', frameHash: 'card-1' }, 1000).next;
+    st = onInputSignal(st, { action: 'click_sell', source: 'key_f', screenKind: 'droid_card' }, 1100).next;
+    st = onModalTransition(st, 'sell_modal', 1150, { frameHash: 'card-1' }).next;
+    let r = onInputSignal(st, { action: 'confirm_sell', source: 'mouse_confirm', screenKind: 'sell_modal' }, 1200);
+    st = r.next;
+    expect(r.action).toEqual({
+      type: 'commit_sell',
+      droidId: 'MOUSE',
+      variant: 'BASE',
+      source: 'mouse_confirm',
+    });
+
+    // Duplicate lingering droid_sold frames from Sale 1 must NOT commit or arm backfill
+    r = onModalTransition(st, 'droid_sold', 1350);
+    st = r.next;
+    expect(r.action.type).toBe('none');
+    r = onModalTransition(st, 'droid_sold', 1550);
+    st = r.next;
+    expect(r.action.type).toBe('none');
+
+    // Sale 2 starts 1.5s after Sale 1 via explicit droid_card modal re-entry BEFORE Thread 2 OCR resolves Card 2
+    st = onModalTransition(st, 'droid_card', 2500, { frameHash: 'card-2' }).next;
+    r = onInputSignal(st, { action: 'click_sell', source: 'key_f', screenKind: 'droid_card' }, 2580);
+    st = r.next;
+    expect(r.action.type).toBe('armed');
+    st = onModalTransition(st, 'sell_modal', 2620, { frameHash: 'card-2' }).next;
+    r = onInputSignal(st, { action: 'confirm_sell', source: 'mouse_confirm', screenKind: 'sell_modal' }, 2700);
+    st = r.next;
+    expect(r.action).toEqual({ type: 'awaiting_card_for_sell', source: 'mouse_confirm' });
+
+    // Stale OCR frame for Card 1 must NOT hijack Card 2's backfill!
+    r = onDroidCardResolved(st, { droidId: 'MOUSE', variant: 'BASE', frameHash: 'card-1' }, 2720);
+    st = r.next;
+    expect(r.action.type).toBe('none');
+
+    // Card 2 OCR arrives 40ms later -> commits Sale 2 cleanly!
+    r = onDroidCardResolved(st, { droidId: 'GONK', variant: 'GOLD', frameHash: 'card-2' }, 2740);
+    st = r.next;
+    expect(r.action).toEqual({
+      type: 'skip_add_and_commit_sell',
+      droidId: 'GONK',
+      variant: 'GOLD',
+      source: 'mouse_confirm+backfill',
+    });
+
+    // Controller rapid back-to-back sales 1.5s apart via droid_sold banners
+    let stCtrl = createInitialSellMachineState();
+    stCtrl = onDroidCardResolved(stCtrl, { droidId: 'R5', variant: 'GOLD', frameHash: 'c1' }, 10_000).next;
+    stCtrl = onModalTransition(stCtrl, 'sell_modal', 10_100, { frameHash: 'c1' }).next;
+    let rc = onModalTransition(stCtrl, 'droid_sold', 10_200);
+    stCtrl = rc.next;
+    expect(rc.action).toEqual({
+      type: 'commit_sell',
+      droidId: 'R5',
+      variant: 'GOLD',
+      source: 'droid_sold_banner',
+    });
+
+    // Duplicate droid_sold frame 200ms later commits nothing
+    rc = onModalTransition(stCtrl, 'droid_sold', 10_400);
+    stCtrl = rc.next;
+    expect(rc.action.type).toBe('none');
+
+    // Second sale 1.5s later via droid_card -> sell_modal -> droid_sold commits!
+    stCtrl = onModalTransition(stCtrl, 'droid_card', 11_300, { frameHash: 'c2' }).next;
+    stCtrl = onDroidCardResolved(stCtrl, { droidId: 'R5', variant: 'DIAMOND', frameHash: 'c2' }, 11_400).next;
+    stCtrl = onModalTransition(stCtrl, 'sell_modal', 11_550, { frameHash: 'c2' }).next;
+    rc = onModalTransition(stCtrl, 'droid_sold', 11_700);
+    expect(rc.action).toEqual({
+      type: 'commit_sell',
+      droidId: 'R5',
+      variant: 'DIAMOND',
+      source: 'droid_sold_banner',
+    });
+  });
+
+  it('propagates kyberColor across armed, commit_sell, backfill, and HUD-delta commits', () => {
+    // 1. Standard confirm_sell with KYBER BLUE
+    let st = createInitialSellMachineState();
+    st = onDroidCardResolved(st, { droidId: 'R5', variant: 'KYBER', kyberColor: 'BLUE', frameHash: 'k1' }, 1000).next;
+    let r = onInputSignal(st, { action: 'click_sell', source: 'key_f', screenKind: 'droid_card' }, 1100);
+    st = r.next;
+    expect(r.action).toEqual({
+      type: 'armed',
+      droidId: 'R5',
+      variant: 'KYBER',
+      kyberColor: 'BLUE',
+      source: 'key_f',
+    });
+    st = onModalTransition(st, 'sell_modal', 1150).next;
+    r = onInputSignal(st, { action: 'confirm_sell', source: 'mouse_confirm', screenKind: 'sell_modal' }, 1250);
+    expect(r.action).toEqual({
+      type: 'commit_sell',
+      droidId: 'R5',
+      variant: 'KYBER',
+      kyberColor: 'BLUE',
+      source: 'mouse_confirm',
+    });
+
+    // 2. Fast-sell backfill with KYBER GREEN
+    let stFast = createInitialSellMachineState();
+    stFast = onModalTransition(stFast, 'droid_card', 2000).next;
+    stFast = onInputSignal(stFast, { action: 'click_sell', source: 'key_f', screenKind: 'droid_card' }, 2040).next;
+    stFast = onInputSignal(stFast, { action: 'confirm_sell', source: 'mouse_confirm' }, 2100).next;
+    r = onDroidCardResolved(stFast, { droidId: 'R5', variant: 'KYBER', kyberColor: 'GREEN', frameHash: 'k2' }, 2150);
+    expect(r.action).toEqual({
+      type: 'skip_add_and_commit_sell',
+      droidId: 'R5',
+      variant: 'KYBER',
+      kyberColor: 'GREEN',
+      source: 'mouse_confirm+backfill',
+    });
+
+    // 3. Post-dismiss HUD chips delta commit with KYBER PURPLE
+    let stDelta = createInitialSellMachineState();
+    stDelta = onDroidCardResolved(stDelta, { droidId: 'R5', variant: 'KYBER', kyberColor: 'PURPLE', frameHash: 'k3' }, 3000).next;
+    stDelta = onModalTransition(stDelta, 'sell_modal', 3100).next;
+    stDelta = onModalTransition(stDelta, 'hud', 3200, {
+      preCredits: 500_000,
+      preChips: 1000,
+      expectedCredits: 50_000,
+      expectedChips: 240,
+    }).next;
+    r = onSellHudCurrencyUpdate(stDelta, { postCredits: 500_000, postChips: 1240 }, 3400);
+    expect(r.action).toEqual({
+      type: 'commit_sell',
+      droidId: 'R5',
+      variant: 'KYBER',
+      kyberColor: 'PURPLE',
+      source: 'sell_hud_chips_delta',
+    });
+  });
+
+  it('findBestInventoryMatch matches exact kyberColor and prefers SAFE_TO_SELL lowest-tier copies for sales and hand-ins', () => {
+    const mkDroid = (
+      uid: string,
+      droidId: string,
+      variant: OwnedDroid['variant'],
+      kyberColor?: OwnedDroid['kyberColor']
+    ): OwnedDroid => ({
+      uid,
+      droidId,
+      variant,
+      ...(kyberColor ? { kyberColor } : {}),
+      location: 'work',
+      addedAt: 1000,
+      updatedAt: 1000,
+      source: 'ocr-card',
+    });
+
+    const mkVerdict = (uid: string, kind: SellVerdict['kind']): SellVerdict => ({
+      uid,
+      kind,
+      headline: kind,
+      detail: '',
+      estimatedChips: 0,
+      estimatedCredits: 0,
+    });
+
+    const inv: OwnedDroid[] = [
+      mkDroid('kyber-yellow', 'R5', 'KYBER', 'YELLOW'),
+      mkDroid('kyber-green', 'R5', 'KYBER', 'GREEN'),
+      mkDroid('beskar-keep', 'R5', 'BESKAR'),
+      mkDroid('beskar-safe', 'R5', 'BESKAR'),
+      mkDroid('gold-safe', 'R5', 'GOLD'),
+      mkDroid('base-safe', 'R5', 'BASE'),
+    ];
+
+    const verdicts: Record<string, SellVerdict> = {
+      'kyber-yellow': mkVerdict('kyber-yellow', 'KEEP_CURRENT_RB'),
+      'kyber-green': mkVerdict('kyber-green', 'SAFE_TO_SELL'),
+      'beskar-keep': mkVerdict('beskar-keep', 'KEEP_FUTURE_RB'),
+      'beskar-safe': mkVerdict('beskar-safe', 'SAFE_TO_SELL'),
+      'gold-safe': mkVerdict('gold-safe', 'SAFE_TO_SELL'),
+      'base-safe': mkVerdict('base-safe', 'SAFE_TO_SELL'),
+    };
+
+    // Selling or handing in KYBER GREEN removes exact KYBER GREEN copy (not KYBER YELLOW)
+    expect(
+      findBestInventoryMatch(inv, verdicts, { droidId: 'R5', variant: 'KYBER', kyberColor: 'GREEN' })?.uid
+    ).toBe('kyber-green');
+
+    // Selling a non-owned KYBER RED returns undefined (never deletes protected KYBER YELLOW)
+    expect(
+      findBestInventoryMatch(inv, verdicts, { droidId: 'R5', variant: 'KYBER', kyberColor: 'RED' })
+    ).toBeUndefined();
+
+    // Selling BESKAR when two BESKAR copies exist prefers the SAFE_TO_SELL copy over KEEP_FUTURE_RB
+    expect(
+      findBestInventoryMatch(inv, verdicts, { droidId: 'R5', variant: 'BESKAR' })?.uid
+    ).toBe('beskar-safe');
+
+    // Null-variant hand-in prefers SAFE_TO_SELL and lowest VARIANT_RANK (BASE before GOLD/BESKAR/KYBER)
+    expect(
+      findBestInventoryMatch(inv, verdicts, { droidId: 'R5', variant: null, kyberColor: null })?.uid
+    ).toBe('base-safe');
   });
 });

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { Suspense, lazy, useMemo, useState } from 'react';
 import { Eye, EyeOff, Minus, Radar, ScanSearch, X } from 'lucide-react';
 import type { LastScanInfo } from '../App';
 import {
@@ -8,8 +8,10 @@ import {
   VARIANT_RANK,
   VARIANT_STYLES,
 } from '../data';
-import { getNextRebirthProgress, getUpcomingNeeds } from '../lib/sellAdvisor';
-import type { TrackerState } from '../store/useTrackerStore';
+import { useRebirthDerivedState } from '../lib/hudRebirth';
+import type { NextRebirthProgress } from '../lib/sellAdvisor';
+import { useStreamMetrics } from '../store/telemetryStore';
+import type { ScannerConfigPatch, TrackerState } from '../store/useTrackerStore';
 import type {
   AdvisorOptions,
   CycleId,
@@ -18,10 +20,10 @@ import type {
   SellVerdict,
   SuperRebirthGoal,
   UndoableNotice,
+  UpcomingNeed,
   VariantId,
 } from '../types/game';
 import type {
-  CalibrationSummary,
   MonitorOption,
   PaddleStatusResult,
   StreamMetricsEvent,
@@ -30,15 +32,30 @@ import type {
 } from '../types/global';
 import type { LastOcrDebugSnapshot } from '../lib/diagnostics';
 import { ActionAlertBanner } from './ActionAlertBanner';
-import { CycleFinderModal } from './deck/CycleFinderModal';
 import { WindowResizeHandles } from './WindowResizeHandles';
 import { DeckSidebar, type DeckTab } from './deck/DeckSidebar';
-import { DroidexView } from './deck/DroidexView';
-import { FriendsView } from './deck/FriendsView';
-import { FusionLabView } from './deck/FusionLabView';
-import { OverviewWorkspace } from './deck/OverviewWorkspace';
-import { RebirthRoadmapView } from './deck/RebirthRoadmapView';
-import { WatcherStudioView } from './deck/WatcherStudioView';
+
+const CycleFinderModal = lazy(() =>
+  import('./deck/CycleFinderModal').then((m) => ({ default: m.CycleFinderModal }))
+);
+const DroidexView = lazy(() =>
+  import('./deck/DroidexView').then((m) => ({ default: m.DroidexView }))
+);
+const FriendsView = lazy(() =>
+  import('./deck/FriendsView').then((m) => ({ default: m.FriendsView }))
+);
+const FusionLabView = lazy(() =>
+  import('./deck/FusionLabView').then((m) => ({ default: m.FusionLabView }))
+);
+const OverviewWorkspace = lazy(() =>
+  import('./deck/OverviewWorkspace').then((m) => ({ default: m.OverviewWorkspace }))
+);
+const RebirthRoadmapView = lazy(() =>
+  import('./deck/RebirthRoadmapView').then((m) => ({ default: m.RebirthRoadmapView }))
+);
+const WatcherStudioView = lazy(() =>
+  import('./deck/WatcherStudioView').then((m) => ({ default: m.WatcherStudioView }))
+);
 
 export type { DeckTab };
 
@@ -46,14 +63,13 @@ interface CommandDeckProps {
   state: TrackerState;
   appVersion?: string;
   verdicts: Record<string, SellVerdict>;
+  nextRbProgress?: NextRebirthProgress;
+  upcomingNeeds?: UpcomingNeed[];
   activeTab: DeckTab;
   isScanning: boolean;
   monitors: MonitorOption[];
-  hasGeminiKey: boolean;
   lastScanInfo: LastScanInfo | null;
-  streamMetrics: StreamMetricsEvent | null;
-  calibrationSummary: CalibrationSummary;
-  calibratingAnchor: string | null;
+  streamMetrics?: StreamMetricsEvent | null;
   undoNotice: UndoableNotice | null;
   onUndoNotice: () => void;
   onDismissUndo: () => void;
@@ -78,12 +94,7 @@ interface CommandDeckProps {
   onUpdateAdvisorOptions: (patch: Partial<AdvisorOptions>) => void;
   onScanNow: () => void;
   onTestScreenshot: () => void;
-  onCalibrateAnchor: (anchor: 'droid_card' | 'sell_modal' | 'droid_sold') => void;
-  onResetCalibration: () => void;
-  syncingHudLayout?: boolean;
   updateStatus?: UpdateStatusEvent | null;
-  onAutoSyncHudLayout?: () => void;
-  onResetHudLayout?: () => void;
   onCheckUpdates?: () => void;
   onInstallUpdate?: () => void;
   lastCardOcrDebug?: LastOcrDebugSnapshot | null;
@@ -99,29 +110,7 @@ interface CommandDeckProps {
   onOpenLogsFolder?: () => void;
   onToggleAutoScan: () => void;
   onToggleVisitingMode: () => void;
-  onSetScannerConfig: (
-    patch: Partial<
-      Pick<
-        TrackerState,
-        | 'overlayOpacity'
-        | 'scanIntervalMs'
-        | 'streamFps'
-        | 'inputTriggersEnabled'
-        | 'autoApplyCardAdds'
-        | 'autoApplyUpgrades'
-        | 'autoRemoveSold'
-        | 'autoSyncRebirthScreen'
-        | 'visitingMode'
-        | 'selectedMonitor'
-        | 'geminiDecisionEnabled'
-        | 'hideFromCapture'
-        | 'floatingCardToast'
-        | 'sandcrawlerAlerts'
-        | 'hudLayout'
-        | 'captureEngine'
-      >
-    >
-  ) => void;
+  onSetScannerConfig: (patch: ScannerConfigPatch) => void;
   onLoadDemo: () => void;
   onClearInventory: () => void;
   onOpenTutorial: () => void;
@@ -150,18 +139,68 @@ const TAB_TITLES: Record<DeckTab, string> = {
   scanner: 'Watcher',
 };
 
+interface CommandDeckLiveButtonProps {
+  autoScanEnabled: boolean;
+  onToggleAutoScan: () => void;
+  streamMetricsOverride?: StreamMetricsEvent | null;
+}
+
+const CommandDeckLiveButton: React.FC<CommandDeckLiveButtonProps> = React.memo(
+  ({ autoScanEnabled, onToggleAutoScan, streamMetricsOverride }) => {
+    const streamMetrics = useStreamMetrics(streamMetricsOverride);
+    return (
+      <button
+        type="button"
+        onClick={onToggleAutoScan}
+        title={
+          autoScanEnabled
+            ? streamMetrics
+              ? `${streamMetrics.engine || 'Live'} · ${streamMetrics.fps.toFixed(0)} FPS (${streamMetrics.captureMs.toFixed(1)}ms) — click to pause`
+              : 'Watcher Active — click to pause'
+            : 'Watcher Paused — click to start'
+        }
+        className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold whitespace-nowrap transition-colors ${
+          autoScanEnabled
+            ? 'border-white/[0.16] bg-white/[0.08] text-slate-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.2)] hover:bg-white/[0.14]'
+            : 'border-white/[0.09] bg-white/[0.03] text-slate-400 hover:bg-white/[0.08] hover:text-white'
+        }`}
+      >
+        <span
+          className={`h-1.5 w-1.5 rounded-full ${
+            autoScanEnabled ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'
+          }`}
+          aria-hidden="true"
+        />
+        {autoScanEnabled ? (
+          <Eye className="h-3.5 w-3.5 text-slate-300" />
+        ) : (
+          <EyeOff className="h-3.5 w-3.5" />
+        )}
+        <span>
+          {autoScanEnabled
+            ? streamMetrics
+              ? streamMetrics.screenKind.startsWith('paused_')
+                ? 'Auto-Paused'
+                : `Live · ${streamMetrics.fps.toFixed(0)} fps`
+              : 'Live'
+            : 'Paused'}
+        </span>
+      </button>
+    );
+  }
+);
+
 export const CommandDeck: React.FC<CommandDeckProps> = ({
   state,
   appVersion,
   verdicts,
+  nextRbProgress,
+  upcomingNeeds: upcomingNeedsProp,
   activeTab,
   isScanning,
   monitors,
-  hasGeminiKey,
   lastScanInfo,
   streamMetrics,
-  calibrationSummary,
-  calibratingAnchor,
   undoNotice,
   onUndoNotice,
   onDismissUndo,
@@ -186,12 +225,7 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
   onUpdateAdvisorOptions,
   onScanNow,
   onTestScreenshot,
-  onCalibrateAnchor,
-  onResetCalibration,
-  syncingHudLayout,
   updateStatus,
-  onAutoSyncHudLayout,
-  onResetHudLayout,
   onCheckUpdates,
   onInstallUpdate,
   lastCardOcrDebug,
@@ -226,33 +260,10 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
 }) => {
   const [showCycleFinder, setShowCycleFinder] = useState(false);
 
-  const nextRb = useMemo(
-    () => getNextRebirthProgress(state.inventory, state.cycleId, state.currentRebirth),
-    [state.inventory, state.cycleId, state.currentRebirth]
-  );
-
-  const upcomingNeeds = useMemo(
-    () =>
-      getUpcomingNeeds(
-        state.inventory,
-        state.cycleId,
-        state.currentRebirth,
-        state.advisorOptions.lookaheadScope,
-        state.advisorOptions.targetRebirth
-      ),
-    [
-      state.inventory,
-      state.cycleId,
-      state.currentRebirth,
-      state.advisorOptions.lookaheadScope,
-      state.advisorOptions.targetRebirth,
-    ]
-  );
-
-  const remainingNeeds = useMemo(
-    () => upcomingNeeds.filter((n) => n.status !== 'READY'),
-    [upcomingNeeds]
-  );
+  const { nextRb, pendingNeeds: remainingNeeds } = useRebirthDerivedState(state, {
+    nextRbProgress,
+    upcomingNeeds: upcomingNeedsProp,
+  });
 
   const safeToSell = useMemo(
     () => state.inventory.filter((i) => verdicts[i.uid]?.kind === 'SAFE_TO_SELL'),
@@ -278,13 +289,19 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
   }, [state.droidex]);
 
   const readyFusionCount = useMemo(() => {
+    const eligibleCounts = new Map<string, number>();
+    for (const item of state.inventory) {
+      if ((VARIANT_RANK[item.variant] ?? 1) >= 1) {
+        eligibleCounts.set(item.droidId, (eligibleCounts.get(item.droidId) ?? 0) + 1);
+      }
+    }
     let count = 0;
     for (const ingredients of Object.values(GAME_DATA.fusionRecipes)) {
-      const pool = state.inventory.map((i) => ({ ...i }));
+      const used = new Map<string, number>();
       const ready = ingredients.every((ing) => {
-        const idx = pool.findIndex((p) => p.droidId === ing && (VARIANT_RANK[p.variant] ?? 1) >= 1);
-        if (idx === -1) return false;
-        pool.splice(idx, 1);
+        const nextUsed = (used.get(ing) ?? 0) + 1;
+        if (nextUsed > (eligibleCounts.get(ing) ?? 0)) return false;
+        used.set(ing, nextUsed);
         return true;
       });
       if (ready) count++;
@@ -327,43 +344,11 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
           </h1>
 
           <div className="app-no-drag flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={onToggleAutoScan}
-              title={
-                state.autoScanEnabled
-                  ? streamMetrics
-                    ? `${streamMetrics.engine || 'Live'} · ${streamMetrics.fps.toFixed(0)} FPS (${streamMetrics.captureMs.toFixed(1)}ms) — click to pause`
-                    : 'Watcher Active — click to pause'
-                  : 'Watcher Paused — click to start'
-              }
-              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold whitespace-nowrap transition-colors ${
-                state.autoScanEnabled
-                  ? 'border-white/[0.16] bg-white/[0.08] text-slate-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.2)] hover:bg-white/[0.14]'
-                  : 'border-white/[0.09] bg-white/[0.03] text-slate-400 hover:bg-white/[0.08] hover:text-white'
-              }`}
-            >
-              <span
-                className={`h-1.5 w-1.5 rounded-full ${
-                  state.autoScanEnabled ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'
-                }`}
-                aria-hidden="true"
-              />
-              {state.autoScanEnabled ? (
-                <Eye className="h-3.5 w-3.5 text-slate-300" />
-              ) : (
-                <EyeOff className="h-3.5 w-3.5" />
-              )}
-              <span>
-                {state.autoScanEnabled
-                  ? streamMetrics
-                    ? streamMetrics.screenKind.startsWith('paused_')
-                      ? 'Auto-Paused'
-                      : `Live · ${streamMetrics.fps.toFixed(0)} fps`
-                    : 'Live'
-                  : 'Paused'}
-              </span>
-            </button>
+            <CommandDeckLiveButton
+              autoScanEnabled={state.autoScanEnabled}
+              onToggleAutoScan={onToggleAutoScan}
+              streamMetricsOverride={streamMetrics}
+            />
 
             <button
               type="button"
@@ -462,114 +447,116 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
         {/* Scrollable Workspace Content */}
         <main className="hud-scroll flex-1 overflow-y-auto px-5 py-5">
           <div className="mx-auto max-w-[1360px]">
-            {activeTab === 'inventory' && (
-              <OverviewWorkspace
-                state={state}
-                verdicts={verdicts}
-                nextRb={nextRb}
-                remainingNeeds={remainingNeeds}
-                safeToSell={safeToSell}
-                safeSellChips={safeSellChips}
-                onCompleteRebirth={onCompleteRebirth}
-                onFulfillRebirthReq={onFulfillRebirthReq}
-                onAddDroid={onAddDroid}
-                onUpdateVariant={onUpdateVariant}
-                onUpdateLocation={onUpdateLocation}
-                onUpgradeDroid={onUpgradeDroid}
-                onRemoveDroid={onRemoveDroid}
-                onSellAllSafe={onSellAllSafe}
-                onUpdateAdvisorOptions={onUpdateAdvisorOptions}
-                onLoadDemo={onLoadDemo}
-                onClearInventory={onClearInventory}
-              />
-            )}
+            <Suspense
+              fallback={
+                <div className="flex min-h-[240px] items-center justify-center text-xs text-slate-400">
+                  Loading view…
+                </div>
+              }
+            >
+              {activeTab === 'inventory' && (
+                <OverviewWorkspace
+                  state={state}
+                  verdicts={verdicts}
+                  nextRb={nextRb}
+                  remainingNeeds={remainingNeeds}
+                  safeToSell={safeToSell}
+                  safeSellChips={safeSellChips}
+                  onCompleteRebirth={onCompleteRebirth}
+                  onFulfillRebirthReq={onFulfillRebirthReq}
+                  onAddDroid={onAddDroid}
+                  onUpdateVariant={onUpdateVariant}
+                  onUpdateLocation={onUpdateLocation}
+                  onUpgradeDroid={onUpgradeDroid}
+                  onRemoveDroid={onRemoveDroid}
+                  onSellAllSafe={onSellAllSafe}
+                  onUpdateAdvisorOptions={onUpdateAdvisorOptions}
+                  onLoadDemo={onLoadDemo}
+                  onClearInventory={onClearInventory}
+                />
+              )}
 
-            {activeTab === 'rebirths' && (
-              <RebirthRoadmapView
-                state={state}
-                remainingNeeds={remainingNeeds}
-                onChangeCycle={onChangeCycle}
-                onChangeRebirth={onChangeRebirth}
-                onFulfillRebirthReq={onFulfillRebirthReq}
-                onUpdateSuperRebirth={onUpdateSuperRebirth}
-                onPerformSuperRebirth={onPerformSuperRebirth}
-                onOpenCycleFinder={() => setShowCycleFinder(true)}
-              />
-            )}
+              {activeTab === 'rebirths' && (
+                <RebirthRoadmapView
+                  state={state}
+                  remainingNeeds={remainingNeeds}
+                  onChangeCycle={onChangeCycle}
+                  onChangeRebirth={onChangeRebirth}
+                  onFulfillRebirthReq={onFulfillRebirthReq}
+                  onUpdateSuperRebirth={onUpdateSuperRebirth}
+                  onPerformSuperRebirth={onPerformSuperRebirth}
+                  onOpenCycleFinder={() => setShowCycleFinder(true)}
+                />
+              )}
 
-            {activeTab === 'droidex' && (
-              <DroidexView state={state} onToggleDroidex={onToggleDroidex} />
-            )}
+              {activeTab === 'droidex' && (
+                <DroidexView state={state} onToggleDroidex={onToggleDroidex} />
+              )}
 
-            {activeTab === 'fusion' && <FusionLabView state={state} />}
+              {activeTab === 'fusion' && <FusionLabView state={state} />}
 
-            {activeTab === 'friends' && (
-              <FriendsView
-                state={state}
-                friendProfiles={friendProfiles}
-                syncStatus={friendSyncStatus}
-                syncError={friendSyncError}
-                onUpdateFriendSync={onUpdateFriendSync}
-                onAddFriend={onAddFriend}
-                onRemoveFriend={onRemoveFriend}
-                onRefreshFriends={onRefreshFriends}
-                buddyWindowOpen={buddyWindowOpen}
-                onOpenBuddyWindow={onOpenBuddyWindow}
-                onCloseBuddyWindow={onCloseBuddyWindow}
-              />
-            )}
+              {activeTab === 'friends' && (
+                <FriendsView
+                  state={state}
+                  friendProfiles={friendProfiles}
+                  syncStatus={friendSyncStatus}
+                  syncError={friendSyncError}
+                  onUpdateFriendSync={onUpdateFriendSync}
+                  onAddFriend={onAddFriend}
+                  onRemoveFriend={onRemoveFriend}
+                  onRefreshFriends={onRefreshFriends}
+                  buddyWindowOpen={buddyWindowOpen}
+                  onOpenBuddyWindow={onOpenBuddyWindow}
+                  onCloseBuddyWindow={onCloseBuddyWindow}
+                />
+              )}
 
-            {activeTab === 'scanner' && (
-              <WatcherStudioView
-                state={state}
-                appVersion={appVersion}
-                monitors={monitors}
-                hasGeminiKey={hasGeminiKey}
-                lastScanInfo={lastScanInfo}
-                streamMetrics={streamMetrics}
-                calibrationSummary={calibrationSummary}
-                calibratingAnchor={calibratingAnchor}
-                syncingHudLayout={syncingHudLayout}
-                updateStatus={updateStatus}
-                onScanNow={onScanNow}
-                onTestScreenshot={onTestScreenshot}
-                onCalibrateAnchor={onCalibrateAnchor}
-                onResetCalibration={onResetCalibration}
-                onAutoSyncHudLayout={onAutoSyncHudLayout}
-                onResetHudLayout={onResetHudLayout}
-                onCheckUpdates={onCheckUpdates}
-                onInstallUpdate={onInstallUpdate}
-                lastCardOcrDebug={lastCardOcrDebug}
-                lastHudOcrDebug={lastHudOcrDebug}
-                paddleStatus={paddleStatus}
-                visionInspection={visionInspection}
-                inspectingVision={inspectingVision}
-                onInspectVision={onInspectVision}
-                exportingBugReport={exportingBugReport}
-                bugReportNotice={bugReportNotice}
-                onExportBugReport={onExportBugReport}
-                onCopyDebugLog={onCopyDebugLog}
-                onOpenLogsFolder={onOpenLogsFolder}
-                onSetScannerConfig={onSetScannerConfig}
-              />
-            )}
+              {activeTab === 'scanner' && (
+                <WatcherStudioView
+                  state={state}
+                  appVersion={appVersion}
+                  monitors={monitors}
+                  lastScanInfo={lastScanInfo}
+                  streamMetrics={streamMetrics}
+                  updateStatus={updateStatus}
+                  onScanNow={onScanNow}
+                  onTestScreenshot={onTestScreenshot}
+                  onCheckUpdates={onCheckUpdates}
+                  onInstallUpdate={onInstallUpdate}
+                  lastCardOcrDebug={lastCardOcrDebug}
+                  lastHudOcrDebug={lastHudOcrDebug}
+                  paddleStatus={paddleStatus}
+                  visionInspection={visionInspection}
+                  inspectingVision={inspectingVision}
+                  onInspectVision={onInspectVision}
+                  exportingBugReport={exportingBugReport}
+                  bugReportNotice={bugReportNotice}
+                  onExportBugReport={onExportBugReport}
+                  onCopyDebugLog={onCopyDebugLog}
+                  onOpenLogsFolder={onOpenLogsFolder}
+                  onSetScannerConfig={onSetScannerConfig}
+                />
+              )}
+            </Suspense>
           </div>
         </main>
       </div>
 
       {/* Gonk-Style Discover My Path Modal */}
       {showCycleFinder && (
-        <CycleFinderModal
-          currentCycleId={state.cycleId}
-          currentRebirth={state.currentRebirth}
-          onSelectCycle={(cycleId, rb) => {
-            onChangeCycle(cycleId);
-            if (typeof rb === 'number') onChangeRebirth(rb);
-          }}
-          onClose={() => setShowCycleFinder(false)}
-        />
+        <Suspense fallback={null}>
+          <CycleFinderModal
+            currentCycleId={state.cycleId}
+            currentRebirth={state.currentRebirth}
+            onSelectCycle={(cycleId, rb) => {
+              onChangeCycle(cycleId);
+              if (typeof rb === 'number') onChangeRebirth(rb);
+            }}
+            onClose={() => setShowCycleFinder(false)}
+          />
+        </Suspense>
       )}
-      {typeof window !== 'undefined' && Boolean(window.droidHud?.isElectron) && (
+      {typeof window !== 'undefined' && Boolean(window.droidHud?.isDesktop) && (
         <WindowResizeHandles
           minWidth={780}
           maxWidth={3840}

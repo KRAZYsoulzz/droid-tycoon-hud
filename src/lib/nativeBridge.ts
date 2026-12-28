@@ -1,8 +1,12 @@
-import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
-import { getCurrentWindow } from '@tauri-apps/api/window';
+import { invoke, isTauri } from '@tauri-apps/api/core';
 import { getModalSafeRect, resolveRawInputToAction } from './frameDetector';
 import {
+  createOverlayBridgeMethods,
+  installDragRegionListener,
+  subscribeTauriEvent,
+} from './overlayBridge';
+import {
+  HUD_METRIC_SUFFIX_RE,
   hudUpdateToRois,
   mergeHudUpdates,
   parseHudCropFromTextBoxes,
@@ -14,7 +18,6 @@ import {
 } from './textFirstParser';
 import type { ParsedHudUpdate, ParsedSelectDroidCard } from './ocrParser';
 import type {
-  CardToastPayload,
   DroidHudBridge,
   RawInputEvent,
   ScannerPushEvent,
@@ -73,11 +76,11 @@ interface NativeVisionInspectPayload {
   hudPreviewUrl?: string;
 }
 
-function scoreHudCompleteness(h: ParsedHudUpdate): number {
+export function scoreHudCompleteness(h: ParsedHudUpdate): number {
   let score = 0;
   if (h.creditsText) {
     score += 2;
-    if (/[KMBTQA]$/i.test(h.creditsText)) score += 2;
+    if (HUD_METRIC_SUFFIX_RE.test(h.creditsText)) score += 2;
   }
   if (h.upgradeChipsText) score += 1;
   if (h.novaCrystalsText) score += 1;
@@ -100,6 +103,44 @@ function combineHudPasses(
   return scoreHudCompleteness(p2) > scoreHudCompleteness(p1)
     ? mergeHudUpdates(p2, p1)
     : mergeHudUpdates(p1, p2);
+}
+
+function parseVisionInspectPayload(raw: NativeVisionInspectPayload) {
+  const centerTexts = raw.centerTexts ?? [];
+  const centerW = raw.centerW || 768;
+  const centerH = raw.centerH || 432;
+  const hudTexts = raw.hudTexts ?? [];
+  const hudW = raw.hudW || 840;
+  const hudH = raw.hudH || 218;
+
+  const parsedCenter = parseTextFirstFrame(centerTexts, centerW, centerH, {
+    elapsedMs: raw.ocrMs ?? 0,
+    monitorLabel: raw.monitorLabel,
+    scourgedexCells: raw.scourgedexCells,
+    droidexCells: raw.droidexCells,
+    droidexActiveTab: raw.droidexActiveTab,
+    droidexKyberFilter: raw.droidexKyberFilter,
+    selectDroidSlots: raw.selectDroidSlots,
+  });
+  const hud = combineHudPasses(
+    hudTexts,
+    hudW,
+    hudH,
+    raw.hudGlareTexts,
+    raw.hudGlareW,
+    raw.hudGlareH
+  );
+
+  return {
+    centerTexts,
+    centerW,
+    centerH,
+    hudTexts,
+    hudW,
+    hudH,
+    parsedCenter,
+    hud,
+  };
 }
 
 async function renderAnnotatedVisionPreview(
@@ -174,36 +215,16 @@ async function renderAnnotatedVisionPreview(
   });
 }
 
-function bytesToBase64(bytes: Uint8Array): string {
-  let binary = '';
-  const chunk = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunk) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
-  }
-  return btoa(binary);
-}
-
 /**
  * Installs a drop-in `window.droidHud` bridge backed by Tauri v2 + native Rust
- * whenever the app is running inside the Tauri shell (leaves Electron untouched).
+ * whenever the app is running inside the Tauri shell.
  */
 export function installTauriBridgeIfPresent(): void {
   if (typeof window === 'undefined') return;
-  if (window.droidHud?.isElectron) return;
-  const isTauri = Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__);
-  if (!isTauri) return;
+  if (window.droidHud?.isDesktop) return;
+  if (!isTauri()) return;
 
-  // Enable native frameless window dragging on `.app-drag` regions in WebView2
-  // (Electron handles `-webkit-app-region: drag`, while Tauri uses `startDragging()`).
-  document.addEventListener('mousedown', (ev) => {
-    if (ev.button !== 0) return;
-    const target = ev.target as HTMLElement | null;
-    if (!target) return;
-    if (target.closest('.app-no-drag, button, input, select, textarea, a')) return;
-    if (target.closest('.app-drag')) {
-      void getCurrentWindow().startDragging();
-    }
-  });
+  installDragRegionListener();
 
   let lastCenterKind = 'hud';
   let prevCenterKind = 'hud';
@@ -249,7 +270,7 @@ export function installTauriBridgeIfPresent(): void {
     .catch(() => {});
 
   const bridge: DroidHudBridge = {
-    isElectron: true, // Signals desktop overlay shell capabilities to React UI
+    isDesktop: true, // Signals desktop overlay shell capabilities to React UI
     loadState: () => invoke('state_load'),
     saveState: (state) => invoke('state_save', { state }),
     setMode: (mode) => invoke('window_set_mode', { mode }),
@@ -273,26 +294,7 @@ export function installTauriBridgeIfPresent(): void {
           rois: {},
         };
       }
-      const cTexts = raw.centerTexts ?? [];
-      const cw = raw.centerW || 768;
-      const ch = raw.centerH || 432;
-      const parsedCenter = parseTextFirstFrame(cTexts, cw, ch, {
-        elapsedMs: raw.ocrMs ?? 0,
-        monitorLabel: raw.monitorLabel,
-        scourgedexCells: raw.scourgedexCells,
-        droidexCells: raw.droidexCells,
-        droidexActiveTab: raw.droidexActiveTab,
-        droidexKyberFilter: raw.droidexKyberFilter,
-        selectDroidSlots: raw.selectDroidSlots,
-      });
-      const hud = combineHudPasses(
-        raw.hudTexts ?? [],
-        raw.hudW || 840,
-        raw.hudH || 218,
-        raw.hudGlareTexts,
-        raw.hudGlareW,
-        raw.hudGlareH
-      );
+      const { parsedCenter, hud } = parseVisionInspectPayload(raw);
       const hudRois = hudUpdateToRois(hud);
       return {
         ...parsedCenter.scan,
@@ -339,30 +341,16 @@ export function installTauriBridgeIfPresent(): void {
           detectedWords: [],
         };
       }
-      const cTexts = raw.centerTexts ?? [];
-      const cw = raw.centerW || 768;
-      const ch = raw.centerH || 432;
-      const hTexts = raw.hudTexts ?? [];
-      const hw = raw.hudW || 840;
-      const hh = raw.hudH || 218;
-
-      const parsedCenter = parseTextFirstFrame(cTexts, cw, ch, {
-        elapsedMs: raw.ocrMs ?? 0,
-        monitorLabel: raw.monitorLabel,
-        scourgedexCells: raw.scourgedexCells,
-        droidexCells: raw.droidexCells,
-        droidexActiveTab: raw.droidexActiveTab,
-        droidexKyberFilter: raw.droidexKyberFilter,
-        selectDroidSlots: raw.selectDroidSlots,
-      });
-      const hud = combineHudPasses(
-        hTexts,
-        hw,
-        hh,
-        raw.hudGlareTexts,
-        raw.hudGlareW,
-        raw.hudGlareH
-      );
+      const {
+        centerTexts: cTexts,
+        centerW: cw,
+        centerH: ch,
+        hudTexts: hTexts,
+        hudW: hw,
+        hudH: hh,
+        parsedCenter,
+        hud,
+      } = parseVisionInspectPayload(raw);
 
       let modalSummary: string | null = null;
       const m = parsedCenter.parsed.modal;
@@ -417,17 +405,6 @@ export function installTauriBridgeIfPresent(): void {
       };
     },
     getPaddleStatus: () => invoke('scanner_paddle_status'),
-    ocrPaddleRaw: (payload) => {
-      const bytes =
-        payload.rgbaBytes instanceof Uint8Array
-          ? payload.rgbaBytes
-          : new Uint8Array(payload.rgbaBytes);
-      return invoke('scanner_ocr_paddle_raw', {
-        rgbaBase64: bytesToBase64(bytes),
-        width: payload.width,
-        height: payload.height,
-      });
-    },
     ocrPaddleFile: (filePath, maxWidth = 960) =>
       invoke('scanner_ocr_paddle_file', { filePath, maxWidth }),
     retryCardDeep: () => invoke('scanner_retry_card_deep'),
@@ -435,8 +412,6 @@ export function installTauriBridgeIfPresent(): void {
     stopInputHooks: () => invoke('scanner_stop_input_hooks'),
     getCalibration: () => invoke('scanner_get_calibration'),
     resetCalibration: () => invoke('scanner_reset_calibration'),
-    hasGeminiKey: async () => false,
-    decideCard: async () => ({ ok: false, error: 'Local Rust PaddleOCR active' }),
     scanFile: async (filePath) => {
       const res = await bridge.ocrPaddleFile!(filePath, 960);
       if (!res.ok || !res.texts) {
@@ -453,12 +428,7 @@ export function installTauriBridgeIfPresent(): void {
     pickScreenshot: () => invoke('scanner_pick_file'),
     getMonitors: () => invoke('scanner_monitors'),
     onScannerEvent: (cb) => {
-      const unsubs: Array<() => void> = [];
-      let disposed = false;
-
-      void listen<ScannerPushEvent>('scanner:event', (ev) => {
-        if (disposed) return;
-        const payload = ev.payload;
+      const unsubScanner = subscribeTauriEvent<ScannerPushEvent>('scanner:event', (payload) => {
         if (payload.event === 'raw_input') {
           const raw = payload as RawInputEvent;
 
@@ -487,6 +457,7 @@ export function installTauriBridgeIfPresent(): void {
                 screenKind: lastCenterKind,
                 droidId: hit.droidId,
                 variant: hit.variant,
+                kyberColor: hit.kyberColor ?? null,
                 ts: raw.ts || Date.now(),
               });
               return;
@@ -559,14 +530,9 @@ export function installTauriBridgeIfPresent(): void {
           return;
         }
         cb(payload);
-      }).then((u) => {
-        if (disposed) u();
-        else unsubs.push(u);
       });
 
-      void listen<NativeBoxesEvent>('tauri:paddle-boxes', (ev) => {
-        if (disposed) return;
-        const msg = ev.payload;
+      const unsubBoxes = subscribeTauriEvent<NativeBoxesEvent>('tauri:paddle-boxes', (msg) => {
         if (msg.kind === 'center') {
           const parsed = parseTextFirstFrame(msg.texts, msg.imgW, msg.imgH, {
             elapsedMs: msg.elapsedMs,
@@ -658,58 +624,17 @@ export function installTauriBridgeIfPresent(): void {
             });
           }
         }
-      }).then((u) => {
-        if (disposed) u();
-        else unsubs.push(u);
       });
 
       return () => {
-        disposed = true;
-        for (const u of unsubs) u();
+        unsubScanner();
+        unsubBoxes();
       };
     },
-    onClickThroughChanged: (cb) => {
-      let unsub: (() => void) | null = null;
-      let disposed = false;
-      void listen<boolean>('hud:click-through-changed', (ev) => {
-        if (!disposed) cb(Boolean(ev.payload));
-      }).then((u) => {
-        if (disposed) u();
-        else unsub = u;
-      });
-      return () => {
-        disposed = true;
-        unsub?.();
-      };
-    },
-    onTriggerScan: (cb) => {
-      let unsub: (() => void) | null = null;
-      let disposed = false;
-      void listen('hud:trigger-scan', () => {
-        if (!disposed) cb();
-      }).then((u) => {
-        if (disposed) u();
-        else unsub = u;
-      });
-      return () => {
-        disposed = true;
-        unsub?.();
-      };
-    },
-    onToggleMode: (cb) => {
-      let unsub: (() => void) | null = null;
-      let disposed = false;
-      void listen('hud:toggle-mode', () => {
-        if (!disposed) cb();
-      }).then((u) => {
-        if (disposed) u();
-        else unsub = u;
-      });
-      return () => {
-        disposed = true;
-        unsub?.();
-      };
-    },
+    onClickThroughChanged: (cb) =>
+      subscribeTauriEvent<boolean>('hud:click-through-changed', (payload) => cb(Boolean(payload))),
+    onTriggerScan: (cb) => subscribeTauriEvent('hud:trigger-scan', () => cb()),
+    onToggleMode: (cb) => subscribeTauriEvent('hud:toggle-mode', () => cb()),
     writeDiagLog: (entry) => invoke('diag_log', { entry }),
     getDiagInfo: () => invoke('diag_get_info'),
     exportBugReport: (bundle) => invoke('diag_export_bundle', { bundle }),
@@ -741,74 +666,12 @@ export function installTauriBridgeIfPresent(): void {
     },
     checkForUpdates: () => invoke('updater_check'),
     installUpdate: () => invoke('updater_install'),
-    onUpdaterStatus: (cb) => {
-      let unsub: (() => void) | null = null;
-      let disposed = false;
-      void listen<Parameters<typeof cb>[0]>('updater:status', (ev) => {
-        if (!disposed) cb(ev.payload);
-      }).then((u) => {
-        if (disposed) u();
-        else unsub = u;
-      });
-      return () => {
-        disposed = true;
-        unsub?.();
-      };
-    },
-    showCardToast: (payload, monitorIndex = -1) =>
-      invoke('toast_show', { payload, monitorIndex }),
-    markToastReady: () => invoke<CardToastPayload | null>('toast_ready'),
-    resizeCardToast: (height, monitorIndex = -1) =>
-      invoke('toast_resize', { height, monitorIndex }),
-    hideCardToast: () => invoke('toast_hide'),
-    onCardToastData: (cb) => {
-      let unsub: (() => void) | null = null;
-      let disposed = false;
-      void listen<Parameters<typeof cb>[0]>('toast:data', (ev) => {
-        if (!disposed) cb(ev.payload);
-      }).then((u) => {
-        if (disposed) u();
-        else unsub = u;
-      });
-      return () => {
-        disposed = true;
-        unsub?.();
-      };
-    },
-    openBuddyWindow: (payload) => invoke('buddy_open', { payload }),
-    updateBuddyData: (payload) => invoke('buddy_update', { payload }),
-    closeBuddyWindow: () => invoke('buddy_close'),
-    resizeBuddyWindow: (width, height, finalize = false, x, y) =>
-      invoke('buddy_resize', { width, height, finalize, x, y }),
-    markBuddyReady: () => invoke('buddy_mark_ready'),
-    onBuddyData: (cb) => {
-      let unsub: (() => void) | null = null;
-      let disposed = false;
-      void listen<Parameters<typeof cb>[0]>('buddy:data', (ev) => {
-        if (!disposed) cb(ev.payload);
-      }).then((u) => {
-        if (disposed) u();
-        else unsub = u;
-      });
-      return () => {
-        disposed = true;
-        unsub?.();
-      };
-    },
-    onBuddyWindowClosed: (cb) => {
-      let unsub: (() => void) | null = null;
-      let disposed = false;
-      void listen('hud:buddy-window-closed', () => {
-        if (!disposed) cb();
-      }).then((u) => {
-        if (disposed) u();
-        else unsub = u;
-      });
-      return () => {
-        disposed = true;
-        unsub?.();
-      };
-    },
+    onUpdaterStatus: (cb) =>
+      subscribeTauriEvent<Parameters<typeof cb>[0]>('updater:status', cb),
+    ...createOverlayBridgeMethods(),
+    onFlushStateRequest: (cb) =>
+      subscribeTauriEvent('app:flush-state-before-close', () => cb()),
+    notifyFlushComplete: () => invoke('app_flush_complete'),
   };
 
   window.droidHud = bridge;

@@ -6,15 +6,11 @@ import {
   ExternalLink,
   Heart,
   HelpCircle,
-  Lock,
-  Maximize2,
-  Minus,
   Plus,
   Radar,
   ScanSearch,
   Search,
   Trash2,
-  Unlock,
   UserPlus,
   Users,
   X,
@@ -22,10 +18,8 @@ import {
 import type { LastScanInfo } from '../App';
 import {
   GAME_DATA,
-  KYBER_COLOR_STYLES,
   RARITY_STYLES,
   VARIANT_ORDER,
-  VARIANT_RANK,
   VARIANT_STYLES,
   formatChipCost,
   getNextVariant,
@@ -33,12 +27,13 @@ import {
   getVariantTextClass,
 } from '../data';
 import { findFriendsNeedingDroid, isValidShareCode, normalizeShareCode } from '../lib/friendSync';
+import { useRebirthDerivedState } from '../lib/hudRebirth';
 import {
   evaluateScannedCardVerdict,
   getDroidNeedTimeline,
-  getNextRebirthProgress,
-  getUpcomingNeeds,
+  type NextRebirthProgress,
 } from '../lib/sellAdvisor';
+import { useStreamMetrics } from '../store/telemetryStore';
 import type { TrackerState } from '../store/useTrackerStore';
 import type {
   AdvisorOptions,
@@ -48,21 +43,27 @@ import type {
   OwnedDroid,
   SellVerdict,
   UndoableNotice,
+  UpcomingNeed,
   VariantId,
 } from '../types/game';
 import type { StreamMetricsEvent, UpdateStatusEvent } from '../types/global';
 import { ActionAlertBanner } from './ActionAlertBanner';
 import { BrandMark, RarityBadge, VariantBadge, VerdictBadge } from './Badges';
+import { HudWindowControls } from './HudWindowControls';
 import { LiveCardToast } from './LiveCardToast';
+import { UpcomingNeedRow } from './UpcomingNeedRow';
+import { UpgradeDiffLine } from './UpgradeDiffLine';
 import { WindowResizeHandles } from './WindowResizeHandles';
 
 interface CompactHudProps {
   state: TrackerState;
   verdicts: Record<string, SellVerdict>;
+  nextRbProgress?: NextRebirthProgress;
+  upcomingNeeds?: UpcomingNeed[];
   isClickThrough: boolean;
   isScanning: boolean;
   lastScanInfo: LastScanInfo | null;
-  streamMetrics: StreamMetricsEvent | null;
+  streamMetrics?: StreamMetricsEvent | null;
   updateStatus?: UpdateStatusEvent | null;
   onInstallUpdate?: () => void;
   undoNotice: UndoableNotice | null;
@@ -106,9 +107,56 @@ type FilterTab = 'sell' | 'all' | 'keep' | 'needed' | 'friends';
 
 const ALL_DROIDS = Object.values(GAME_DATA.droids).sort((a, b) => a.name.localeCompare(b.name));
 
+interface CompactHudLivePillProps {
+  autoScanEnabled: boolean;
+  lastScanInfo: LastScanInfo | null;
+  onToggleAutoScan: () => void;
+  streamMetricsOverride?: StreamMetricsEvent | null;
+}
+
+const CompactHudLivePill: React.FC<CompactHudLivePillProps> = React.memo(
+  ({ autoScanEnabled, lastScanInfo, onToggleAutoScan, streamMetricsOverride }) => {
+    const streamMetrics = useStreamMetrics(streamMetricsOverride);
+    return (
+      <button
+        type="button"
+        onClick={onToggleAutoScan}
+        title={
+          autoScanEnabled
+            ? streamMetrics
+              ? `${streamMetrics.engine || 'Live'} · ${streamMetrics.fps.toFixed(0)} FPS (${streamMetrics.captureMs.toFixed(1)}ms)`
+              : `Watcher Active${lastScanInfo ? ` · ${lastScanInfo.elapsedMs}ms` : ''}`
+            : 'Watcher Paused — click to start'
+        }
+        className={`mr-0.5 inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10.5px] font-semibold whitespace-nowrap transition-colors ${
+          autoScanEnabled
+            ? 'border-white/[0.16] bg-white/[0.08] text-slate-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.2)] hover:bg-white/[0.14]'
+            : 'border-white/[0.09] bg-white/[0.03] text-slate-400 hover:text-slate-200'
+        }`}
+      >
+        <span
+          className={`h-1.5 w-1.5 rounded-full ${
+            autoScanEnabled ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'
+          }`}
+          aria-hidden="true"
+        />
+        <span>
+          {autoScanEnabled
+            ? streamMetrics
+              ? `Live · ${streamMetrics.fps.toFixed(0)}`
+              : 'Live'
+            : 'Paused'}
+        </span>
+      </button>
+    );
+  }
+);
+
 export const CompactHud: React.FC<CompactHudProps> = ({
   state,
   verdicts,
+  nextRbProgress,
+  upcomingNeeds: upcomingNeedsProp,
   isClickThrough,
   isScanning,
   lastScanInfo,
@@ -164,28 +212,10 @@ export const CompactHud: React.FC<CompactHudProps> = ({
     }, 1800);
   };
 
-  const nextRb = useMemo(
-    () => getNextRebirthProgress(state.inventory, state.cycleId, state.currentRebirth),
-    [state.inventory, state.cycleId, state.currentRebirth]
-  );
-
-  const upcomingNeeds = useMemo(
-    () =>
-      getUpcomingNeeds(
-        state.inventory,
-        state.cycleId,
-        state.currentRebirth,
-        state.advisorOptions.lookaheadScope,
-        state.advisorOptions.targetRebirth
-      ),
-    [
-      state.inventory,
-      state.cycleId,
-      state.currentRebirth,
-      state.advisorOptions.lookaheadScope,
-      state.advisorOptions.targetRebirth,
-    ]
-  );
+  const { nextRb, upcomingNeeds, pendingNeeds } = useRebirthDerivedState(state, {
+    nextRbProgress,
+    upcomingNeeds: upcomingNeedsProp,
+  });
 
   const safeToSellItems = useMemo(
     () => state.inventory.filter((item) => verdicts[item.uid]?.kind === 'SAFE_TO_SELL'),
@@ -208,10 +238,7 @@ export const CompactHud: React.FC<CompactHudProps> = ({
 
   const latestAlert = state.alerts[0];
 
-  const missingNeedCount = useMemo(
-    () => upcomingNeeds.filter((n) => n.status !== 'READY').length,
-    [upcomingNeeds]
-  );
+  const missingNeedCount = pendingNeeds.length;
 
   const handleQuickAddSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -345,12 +372,12 @@ export const CompactHud: React.FC<CompactHudProps> = ({
 
   const activeCycle = GAME_DATA.cycles.find((c) => c.id === state.cycleId);
 
-  const isElectron = typeof window !== 'undefined' && Boolean(window.droidHud?.isElectron);
+  const isDesktop = typeof window !== 'undefined' && Boolean(window.droidHud?.isDesktop);
 
   return (
     <div
       className="glass-shell-solid relative flex h-full w-full flex-col overflow-hidden rounded-[18px] border border-white/[0.15] text-slate-100"
-      style={isElectron ? undefined : { opacity: state.overlayOpacity }}
+      style={isDesktop ? undefined : { opacity: state.overlayOpacity }}
     >
       {/* Top Frosted Glass Header + 4-Tile Telemetry */}
       <div className="relative shrink-0 px-3 pt-2.5 pb-2">
@@ -368,87 +395,36 @@ export const CompactHud: React.FC<CompactHudProps> = ({
             </div>
           </div>
 
-          <div className="app-no-drag flex items-center gap-0 shrink-0">
-            <button
-              type="button"
-              onClick={onToggleAutoScan}
-              title={
-                state.autoScanEnabled
-                  ? streamMetrics
-                    ? `${streamMetrics.engine || 'Live'} · ${streamMetrics.fps.toFixed(0)} FPS (${streamMetrics.captureMs.toFixed(1)}ms)`
-                    : `Watcher Active${lastScanInfo ? ` · ${lastScanInfo.elapsedMs}ms` : ''}`
-                  : 'Watcher Paused — click to start'
-              }
-              className={`mr-0.5 inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10.5px] font-semibold whitespace-nowrap transition-colors ${
-                state.autoScanEnabled
-                  ? 'border-white/[0.16] bg-white/[0.08] text-slate-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.2)] hover:bg-white/[0.14]'
-                  : 'border-white/[0.09] bg-white/[0.03] text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              <span
-                className={`h-1.5 w-1.5 rounded-full ${
-                  state.autoScanEnabled ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'
-                }`}
-                aria-hidden="true"
-              />
-              <span>
-                {state.autoScanEnabled
-                  ? streamMetrics
-                    ? `Live · ${streamMetrics.fps.toFixed(0)}`
-                    : 'Live'
-                  : 'Paused'}
-              </span>
-            </button>
+          <HudWindowControls
+            isClickThrough={isClickThrough}
+            onToggleClickThrough={onToggleClickThrough}
+            onToggleMode={onToggleMode}
+            onMinimize={onMinimize}
+            onClose={onClose}
+            size="md"
+            unlockedVariant="amber"
+            modeHoverTone="white"
+            className="gap-0"
+            leadingActions={
+              <>
+                <CompactHudLivePill
+                  autoScanEnabled={state.autoScanEnabled}
+                  lastScanInfo={lastScanInfo}
+                  onToggleAutoScan={onToggleAutoScan}
+                  streamMetricsOverride={streamMetrics}
+                />
 
-            <button
-              type="button"
-              onClick={onScanNow}
-              title="Scan screen now (F9)"
-              className="rounded-lg p-1 text-sky-300 transition-colors hover:bg-sky-400/15 hover:text-sky-200"
-            >
-              <ScanSearch className={`h-3.5 w-3.5 ${isScanning ? 'animate-spin' : ''}`} />
-            </button>
-
-            <button
-              type="button"
-              onClick={onToggleClickThrough}
-              title={isClickThrough ? 'Locked (click-through) · F8 to Unlock' : 'Unlocked — press F8 to lock click-through'}
-              className={`rounded-lg p-1 transition-colors ${
-                isClickThrough
-                  ? 'bg-sky-400/20 text-sky-200'
-                  : 'border border-amber-400/30 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20'
-              }`}
-            >
-              {isClickThrough ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
-            </button>
-
-            <button
-              type="button"
-              onClick={onToggleMode}
-              title="Cycle Mode: HUD → Mini → Bar → Deck (F10)"
-              className="rounded-lg p-1 text-slate-400 transition-colors hover:bg-white/[0.09] hover:text-white"
-            >
-              <Maximize2 className="h-3.5 w-3.5" />
-            </button>
-
-            <button
-              type="button"
-              onClick={onMinimize}
-              title="Minimize"
-              className="rounded-lg p-1 text-slate-400 transition-colors hover:bg-white/[0.09] hover:text-white"
-            >
-              <Minus className="h-3.5 w-3.5" />
-            </button>
-
-            <button
-              type="button"
-              onClick={onClose}
-              title="Close"
-              className="rounded-lg p-1 text-slate-400 transition-colors hover:bg-rose-500/20 hover:text-rose-200"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
+                <button
+                  type="button"
+                  onClick={onScanNow}
+                  title="Scan screen now (F9)"
+                  className="rounded-lg p-1 text-sky-300 transition-colors hover:bg-sky-400/15 hover:text-sky-200"
+                >
+                  <ScanSearch className={`h-3.5 w-3.5 ${isScanning ? 'animate-spin' : ''}`} />
+                </button>
+              </>
+            }
+          />
         </header>
 
         {/* 4-Tile Liquid Glass Telemetry Bar (Chips highlighted in signature Glacial Ice Glass) */}
@@ -590,7 +566,9 @@ export const CompactHud: React.FC<CompactHudProps> = ({
           verdict={activeCardVerdict}
           timeline={activeCardTimeline}
           friendMatches={activeCardFriendMatches}
-          isIconic={Boolean(activeCardToast.isIconic)}
+          isIconic={Boolean(
+            activeCardToast.isIconic || GAME_DATA.droids[activeCardToast.droidId]?.rarity === 'ICONIC'
+          )}
         />
       )}
 
@@ -978,164 +956,14 @@ export const CompactHud: React.FC<CompactHudProps> = ({
           upcomingNeeds
             .filter((n) => n.status !== 'READY')
             .slice(0, 35)
-            .map((need) => {
-              const meta = GAME_DATA.droids[need.droidId];
-              const isUpgradeNeed = need.status === 'NEEDS_UPGRADE' && Boolean(need.bestOwnedVariant);
-              const primaryDroidId =
-                isUpgradeNeed && need.bestOwnedDroidId ? need.bestOwnedDroidId : need.droidId;
-              const isPrimaryFusion = Boolean(
-                isUpgradeNeed && need.bestOwnedDroidId && need.bestOwnedDroidId !== need.droidId
-              );
-              const secondaryOptions =
-                isUpgradeNeed && need.upgradeOptions ? need.upgradeOptions.slice(1) : [];
-              return (
-                <div
-                  key={need.droidId}
-                  className="py-1.5 transition-colors hover:bg-white/[0.03] rounded-lg px-1"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5 leading-tight">
-                        <span className="font-display truncate text-[12px] font-bold text-white">
-                          {need.droidId}
-                        </span>
-                        {meta && <RarityBadge rarity={meta.rarity} />}
-                        <span className="font-mono-tabular text-[10.5px] font-semibold text-sky-300">
-                          RB {need.firstNeededRb}
-                        </span>
-                      </div>
-                      {isUpgradeNeed && need.bestOwnedVariant ? (
-                        <div className="mt-0.5 flex flex-wrap items-center gap-x-1 text-[10.5px] leading-tight">
-                          {isPrimaryFusion && (
-                            <span className="rounded bg-fuchsia-500/20 px-1 py-0 text-[9.5px] font-semibold text-fuchsia-300">
-                              Via {need.bestOwnedDroidId}
-                            </span>
-                          )}
-                          <span
-                            className={`font-semibold ${getVariantTextClass(
-                              need.bestOwnedVariant,
-                              need.bestOwnedKyberColor
-                            )}`}
-                          >
-                            {getVariantLabel(need.bestOwnedVariant, need.bestOwnedKyberColor)}
-                          </span>
-                          <span className="text-slate-500" aria-hidden="true">→</span>
-                          <span
-                            className={`font-semibold ${getVariantTextClass(
-                              need.nextRequiredVariant,
-                              need.nextRequiredColour
-                            )}`}
-                          >
-                            {getVariantLabel(need.nextRequiredVariant, need.nextRequiredColour)}
-                          </span>
-                          {typeof need.upgradeChipsNeeded === 'number' && (
-                            <>
-                              <span className="text-white/25" aria-hidden="true">·</span>
-                              <span
-                                className="font-mono-tabular font-semibold text-sky-300"
-                                title={`${need.upgradeChipsNeeded.toLocaleString()} upgrade chips needed`}
-                              >
-                                {formatChipCost(need.upgradeChipsNeeded)}
-                              </span>
-                            </>
-                          )}
-                        </div>
-                      ) : (
-                        need.forFusionOf.length > 0 && (
-                          <div className="mt-1 truncate text-[11px] text-fuchsia-300">
-                            Fuse to {need.forFusionOf.join(', ')}
-                          </div>
-                        )
-                      )}
-                      {isUpgradeNeed && need.forFusionOf.length > 0 && (
-                        <div className="mt-0.5 truncate text-[11px] text-fuchsia-300">
-                          Fuse to {need.forFusionOf.join(', ')}
-                        </div>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      {!isUpgradeNeed && (
-                        <VariantBadge
-                          variant={need.nextRequiredVariant}
-                          kyberColor={need.nextRequiredColour}
-                        />
-                      )}
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onFulfillRebirthReq(
-                            primaryDroidId,
-                            need.nextRequiredVariant,
-                            need.nextRequiredColour
-                          )
-                        }
-                        title={
-                          isUpgradeNeed && need.bestOwnedVariant
-                            ? `${isPrimaryFusion ? `Upgrade ${need.bestOwnedDroidId}: ` : 'Upgrade '}${getVariantLabel(need.bestOwnedVariant, need.bestOwnedKyberColor)} → ${getVariantLabel(need.nextRequiredVariant, need.nextRequiredColour)}${
-                                typeof need.upgradeChipsNeeded === 'number'
-                                  ? ` (${need.upgradeChipsNeeded.toLocaleString()} chips)`
-                                  : ''
-                              }`
-                            : 'Mark owned'
-                        }
-                        className={`rounded-lg border p-1.5 transition-colors ${
-                          isUpgradeNeed
-                            ? 'border-sky-300/40 bg-sky-400/15 text-sky-200 hover:bg-sky-400/25'
-                            : 'border-white/[0.12] bg-white/[0.05] text-slate-300 hover:border-sky-300/50 hover:text-sky-200'
-                        }`}
-                      >
-                        {need.status === 'NEEDS_UPGRADE' ? (
-                          <ArrowUp className="h-3.5 w-3.5" />
-                        ) : (
-                          <Plus className="h-3.5 w-3.5" />
-                        )}
-                      </button>
-                    </div>
-                  </div>
-                  {secondaryOptions.length > 0 && (
-                    <div className="mt-1.5 ml-2.5 border-l-2 border-white/[0.14] pl-2.5 space-y-1">
-                      {secondaryOptions.map((opt) => (
-                        <div
-                          key={opt.ownedUid}
-                          className="flex items-center justify-between gap-2 text-[10.5px] text-slate-400"
-                        >
-                          <div className="flex flex-wrap items-center gap-1 min-w-0">
-                            <span className="text-slate-500">or</span>
-                            <span className="font-semibold text-slate-300">
-                              {opt.isFusion ? `Via ${opt.droidId}` : opt.droidId}
-                            </span>
-                            <VariantBadge
-                              variant={opt.currentVariant}
-                              kyberColor={opt.currentKyberColor}
-                            />
-                            <span className="text-slate-500" aria-hidden="true">→</span>
-                            <VariantBadge
-                              variant={opt.targetVariant}
-                              kyberColor={opt.targetKyberColor}
-                            />
-                            {typeof opt.upgradeChipsNeeded === 'number' && (
-                              <span className="font-mono-tabular text-slate-300">
-                                · {formatChipCost(opt.upgradeChipsNeeded)}
-                              </span>
-                            )}
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onFulfillRebirthReq(opt.droidId, opt.targetVariant, opt.targetKyberColor)
-                            }
-                            title={`Upgrade ${opt.droidId}: ${getVariantLabel(opt.currentVariant, opt.currentKyberColor)} → ${getVariantLabel(opt.targetVariant, opt.targetKyberColor)}`}
-                            className="shrink-0 rounded border border-white/[0.12] bg-white/[0.04] p-1 text-slate-300 hover:border-sky-300/40 hover:text-sky-200 transition-colors"
-                          >
-                            <ArrowUp className="h-3 w-3" />
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              );
-            })
+            .map((need) => (
+              <UpcomingNeedRow
+                key={need.droidId}
+                need={need}
+                density="compact"
+                onFulfillRebirthReq={onFulfillRebirthReq}
+              />
+            ))
         ) : filteredInventory.length === 0 ? (
           <div className="flex h-36 flex-col items-center justify-center px-5 text-center">
             <p className="font-display text-xs font-bold text-slate-300">No droids tracked yet</p>
@@ -1150,13 +978,6 @@ export const CompactHud: React.FC<CompactHudProps> = ({
             const nextVar = getNextVariant(item.variant);
             const isSell = verdict?.kind === 'SAFE_TO_SELL';
             const isUpgrade = verdict?.kind === 'KEEP_UPGRADE';
-            const needsHigher = Boolean(
-              verdict?.targetVariant &&
-                ((VARIANT_RANK[verdict.targetVariant] ?? 1) > (VARIANT_RANK[item.variant] ?? 1) ||
-                  (verdict.kind === 'KEEP_UPGRADE' &&
-                    verdict.targetVariant === 'KYBER' &&
-                    Boolean(verdict.targetKyberColor)))
-            );
             const friendNeeds = isSell
               ? findFriendsNeedingDroid(
                   item.droidId,
@@ -1190,41 +1011,7 @@ export const CompactHud: React.FC<CompactHudProps> = ({
                       {friendNeeds.map((m) => m.name).join(', ')} needs (RB {friendNeeds[0].firstNeededRb})
                     </div>
                   )}
-                  {needsHigher && verdict?.targetVariant && (
-                    <div className="mt-0.5 flex flex-wrap items-center gap-x-1 gap-y-0.5 text-[11px]">
-                      <span className="text-slate-500">Have</span>
-                      <span
-                        className={`font-semibold ${
-                          item.variant === 'KYBER' && item.kyberColor
-                            ? KYBER_COLOR_STYLES[item.kyberColor].text
-                            : VARIANT_STYLES[item.variant].text
-                        }`}
-                      >
-                        {getVariantLabel(item.variant, item.kyberColor)}
-                      </span>
-                      <span className="text-slate-500" aria-hidden="true">→</span>
-                      <span className="text-slate-500">Need</span>
-                      <span
-                        className={`font-semibold ${getVariantTextClass(
-                          verdict.targetVariant,
-                          verdict.targetKyberColor
-                        )}`}
-                      >
-                        {getVariantLabel(verdict.targetVariant, verdict.targetKyberColor)}
-                      </span>
-                      {typeof verdict.upgradeChipsNeeded === 'number' && (
-                        <>
-                          <span className="text-white/25" aria-hidden="true">·</span>
-                          <span
-                            className="font-mono-tabular font-semibold text-sky-300"
-                            title={`${verdict.upgradeChipsNeeded.toLocaleString()} upgrade chips needed`}
-                          >
-                            {formatChipCost(verdict.upgradeChipsNeeded)}
-                          </span>
-                        </>
-                      )}
-                    </div>
-                  )}
+                  <UpgradeDiffLine item={item} verdict={verdict} layout="compact" />
                 </div>
 
                 <div className="flex items-center gap-1 shrink-0">
@@ -1357,7 +1144,7 @@ export const CompactHud: React.FC<CompactHudProps> = ({
           </div>
         </div>
       </footer>
-      {isElectron && (
+      {isDesktop && (
         <WindowResizeHandles
           minWidth={280}
           maxWidth={720}
