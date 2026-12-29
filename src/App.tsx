@@ -144,6 +144,7 @@ export function App() {
   const [mode, setMode] = useState<'hud' | 'mini' | 'bar' | 'deck'>(getInitialMode);
   const modeRef = useRef(mode);
   modeRef.current = mode;
+  const lastToggleModeAtRef = useRef(0);
   const [deckTab, setDeckTab] = useState<DeckTab>('inventory');
   const [isClickThrough, setIsClickThrough] = useState(false);
   const [isScanning, setIsScanning] = useState(false);
@@ -345,6 +346,9 @@ export function App() {
   const { nextRb: nextRbProgress, upcomingNeeds } = useRebirthDerivedState(state);
 
   const handleToggleMode = useCallback(() => {
+    const now = Date.now();
+    if (now - lastToggleModeAtRef.current < 220) return;
+    lastToggleModeAtRef.current = now;
     const prev = modeRef.current;
     const next: 'hud' | 'mini' | 'bar' | 'deck' =
       prev === 'hud' ? 'mini' : prev === 'mini' ? 'bar' : prev === 'bar' ? 'deck' : 'hud';
@@ -2381,9 +2385,19 @@ export function App() {
     const offEvent = bridge.onScannerEvent?.((ev) => handleScannerPushEventRef.current(ev));
     const offUpd = bridge.onUpdaterStatus?.((ev) => setUpdateStatus(ev));
 
+    // In-window F10 fallback + prevent WebView2/Windows menu-bar activation inside focused Command Deck
+    const onWindowKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'F10' && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+        e.preventDefault();
+        if (!e.repeat) handleToggleMode();
+      }
+    };
+    window.addEventListener('keydown', onWindowKeyDown);
+
     return () => {
       disposed = true;
       if (paddleTimer) window.clearTimeout(paddleTimer);
+      window.removeEventListener('keydown', onWindowKeyDown);
       offClick?.();
       offScan?.();
       offMode?.();

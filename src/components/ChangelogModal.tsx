@@ -19,6 +19,13 @@ interface ChangelogEntry {
 
 const CHANGELOG_ITEMS: ChangelogEntry[] = [
   {
+    title: 'Reliable F10 Mode Cycling From Full Command Deck',
+    detail:
+      'Swallowed bare F10 in the Windows hook and WebView2 so Windows never triggers its hidden menu-bar focus trap when cycling from the Full Deck back to Compact HUD, with a 220ms double-fire guard.',
+    icon: ShieldCheck,
+    accent: 'text-emerald-300 bg-emerald-500/15 border-emerald-400/35',
+  },
+  {
     title: 'Faster Split-Lock Batched OCR & Cached Win32 Checks',
     detail:
       'Split detector and recognizer locks with batched text recognition, cached Win32 monitor/visibility/foreground lookups, and recovered poisoned mutexes for smoother low-CPU scanning.',

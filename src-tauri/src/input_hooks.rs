@@ -122,6 +122,11 @@ unsafe extern "system" fn keyboard_hook_proc(code: i32, wparam: WPARAM, lparam: 
                     _ => "F10",
                 };
                 queue_hook_event(HookEvent::Hotkey(key));
+                // Swallow bare F10 so Windows doesn't enter SC_KEYMENU menu-bar focus trap
+                // (especially when cycling back from the focused Full Command Deck to compact HUD).
+                if info.vkCode == 0x79 {
+                    return LRESULT(1);
+                }
             }
             0x77 | 0x78 | 0x79 => {}
             _ if GAME_HOOKS_ACTIVE.load(Ordering::Relaxed) => {

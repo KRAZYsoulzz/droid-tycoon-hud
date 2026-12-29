@@ -633,6 +633,7 @@ pub(crate) fn trigger_hotkey(app: &AppHandle, key: &str) {
             let _ = app.emit("hud:trigger-scan", ());
         }
         "F10" => {
+            append_diag_log("info", "hotkey", "Triggered F10", None);
             let _ = app.emit("hud:toggle-mode", ());
         }
         _ => {}
