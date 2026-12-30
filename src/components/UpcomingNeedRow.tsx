@@ -165,7 +165,7 @@ export const UpcomingNeedRow: React.FC<UpcomingNeedRowProps> = ({
             <>
               {hasHigherMax && (
                 <div className={`${isDeck ? '' : 'mt-0.5 '}text-[10px] leading-tight text-slate-400`}>
-                  Later max:{' '}
+                  Max:{' '}
                   <span className={`font-semibold ${maxTextClass}`}>{maxLabel}</span>
                 </div>
               )}
