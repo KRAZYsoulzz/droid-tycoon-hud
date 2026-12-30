@@ -426,6 +426,8 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                           const meta = GAME_DATA.droids[need.droidId];
                           const isUpgrade =
                             need.status === 'NEEDS_UPGRADE' && Boolean(need.bestOwnedVariant);
+                          const hasHigherMax =
+                            need.maxRequiredVariant !== need.nextRequiredVariant;
                           return (
                             <div
                               key={need.droidId}
@@ -461,13 +463,31 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                                         · {formatChipCost(need.upgradeChipsNeeded)}
                                       </span>
                                     )}
+                                    {hasHigherMax && (
+                                      <span className="text-slate-400">
+                                        · Max:{' '}
+                                        <span className={`font-semibold ${VARIANT_STYLES[need.maxRequiredVariant].text}`}>
+                                          {VARIANT_STYLES[need.maxRequiredVariant].label}
+                                        </span>
+                                      </span>
+                                    )}
                                   </div>
                                 ) : (
-                                  need.forFusionOf.length > 0 && (
-                                    <div className="mt-0.5 truncate text-[10.5px] text-fuchsia-300">
-                                      Fuse to {need.forFusionOf.join(', ')}
-                                    </div>
-                                  )
+                                  <>
+                                    {hasHigherMax && (
+                                      <div className="mt-0.5 text-[10.5px] text-slate-400">
+                                        Max:{' '}
+                                        <span className={`font-semibold ${VARIANT_STYLES[need.maxRequiredVariant].text}`}>
+                                          {VARIANT_STYLES[need.maxRequiredVariant].label}
+                                        </span>
+                                      </div>
+                                    )}
+                                    {need.forFusionOf.length > 0 && (
+                                      <div className="mt-0.5 truncate text-[10.5px] text-fuchsia-300">
+                                        Fuse to {need.forFusionOf.join(', ')}
+                                      </div>
+                                    )}
+                                  </>
                                 )}
                               </div>
                               <VariantBadge variant={need.nextRequiredVariant} />
