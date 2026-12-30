@@ -19,6 +19,13 @@ interface ChangelogEntry {
 
 const CHANGELOG_ITEMS: ChangelogEntry[] = [
   {
+    title: 'Show Later Max Needed Tier on Need & Buddy Rows',
+    detail:
+      'Need rows in Compact HUD / Command Deck now show "Max: <Tier>" and Buddy Tracker rows show "<Next> → <Max>" whenever a droid is needed again at a higher tier within your target scope.',
+    icon: Sparkles,
+    accent: 'text-amber-300 bg-amber-500/15 border-amber-400/35',
+  },
+  {
     title: 'Reliable F10 Mode Cycling From Full Command Deck',
     detail:
       'Swallowed bare F10 in the Windows hook and WebView2 so Windows never triggers its hidden menu-bar focus trap when cycling from the Full Deck back to Compact HUD, with a 220ms double-fire guard.',

@@ -359,8 +359,18 @@ export const CompactHud: React.FC<CompactHudProps> = ({
                     RB{n.firstNeededRb}
                   </span>
                 </span>
-                <span className={`shrink-0 font-semibold ${VARIANT_STYLES[n.nextRequiredVariant].text}`}>
-                  {VARIANT_STYLES[n.nextRequiredVariant].label}
+                <span className="shrink-0 font-semibold">
+                  <span className={VARIANT_STYLES[n.nextRequiredVariant].text}>
+                    {VARIANT_STYLES[n.nextRequiredVariant].label}
+                  </span>
+                  {n.maxRequiredVariant !== n.nextRequiredVariant && (
+                    <>
+                      <span className="mx-1 text-slate-500" aria-hidden="true">→</span>
+                      <span className={VARIANT_STYLES[n.maxRequiredVariant].text} title={`Max needed: ${VARIANT_STYLES[n.maxRequiredVariant].label}`}>
+                        {VARIANT_STYLES[n.maxRequiredVariant].label}
+                      </span>
+                    </>
+                  )}
                 </span>
               </div>
             ))}

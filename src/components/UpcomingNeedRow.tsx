@@ -2,6 +2,8 @@ import React from 'react';
 import { ArrowUp, Plus } from 'lucide-react';
 import {
   GAME_DATA,
+  KYBER_COLOR_RANK,
+  VARIANT_RANK,
   formatChipCost,
   getVariantLabel,
   getVariantTextClass,
@@ -36,6 +38,15 @@ export const UpcomingNeedRow: React.FC<UpcomingNeedRowProps> = ({
     isUpgradeNeed && need.upgradeOptions ? need.upgradeOptions.slice(1) : [];
 
   const fusionLabel = isDeck ? 'Fuse' : 'Fuse to';
+  const nextRank =
+    (VARIANT_RANK[need.nextRequiredVariant] ?? 0) * 10 +
+    (need.nextRequiredColour ? (KYBER_COLOR_RANK[need.nextRequiredColour] ?? 0) : 0);
+  const maxRank =
+    (VARIANT_RANK[need.maxRequiredVariant] ?? 0) * 10 +
+    (need.maxRequiredColour ? (KYBER_COLOR_RANK[need.maxRequiredColour] ?? 0) : 0);
+  const hasHigherMax = maxRank > nextRank;
+  const maxLabel = getVariantLabel(need.maxRequiredVariant, need.maxRequiredColour);
+  const maxTextClass = getVariantTextClass(need.maxRequiredVariant, need.maxRequiredColour);
 
   return (
     <div
@@ -97,6 +108,13 @@ export const UpcomingNeedRow: React.FC<UpcomingNeedRowProps> = ({
                     </span>
                   </>
                 )}
+                {hasHigherMax && (
+                  <>
+                    <span className="text-white/25" aria-hidden="true">·</span>
+                    <span className="text-slate-400">Max:</span>
+                    <span className={`font-semibold ${maxTextClass}`}>{maxLabel}</span>
+                  </>
+                )}
               </div>
             ) : (
               <div className="mt-0.5 flex flex-wrap items-center gap-x-1 text-[10.5px] leading-tight">
@@ -133,16 +151,32 @@ export const UpcomingNeedRow: React.FC<UpcomingNeedRowProps> = ({
                     </span>
                   </>
                 )}
+                {hasHigherMax && (
+                  <>
+                    <span className="text-white/25" aria-hidden="true">·</span>
+                    <span className={`font-semibold ${maxTextClass}`} title={`Max needed in target scope: ${maxLabel}`}>
+                      Max: {maxLabel}
+                    </span>
+                  </>
+                )}
               </div>
             )
           ) : (
-            need.forFusionOf.length > 0 && (
-              <div
-                className={`${isDeck ? '' : 'mt-1 '}truncate text-[11px] text-fuchsia-300`}
-              >
-                {fusionLabel} {need.forFusionOf.join(', ')}
-              </div>
-            )
+            <>
+              {hasHigherMax && (
+                <div className={`${isDeck ? '' : 'mt-0.5 '}text-[10px] leading-tight text-slate-400`}>
+                  Later max:{' '}
+                  <span className={`font-semibold ${maxTextClass}`}>{maxLabel}</span>
+                </div>
+              )}
+              {need.forFusionOf.length > 0 && (
+                <div
+                  className={`${isDeck ? '' : 'mt-0.5 '}truncate text-[11px] text-fuchsia-300`}
+                >
+                  {fusionLabel} {need.forFusionOf.join(', ')}
+                </div>
+              )}
+            </>
           )}
 
           {isUpgradeNeed && need.forFusionOf.length > 0 && (
