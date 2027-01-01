@@ -10,6 +10,7 @@ import {
   Minimize2,
   Radar,
   Route,
+  ShieldCheck,
   Target,
   Users,
 } from 'lucide-react';
@@ -18,7 +19,7 @@ import { useStreamMetrics } from '../../store/telemetryStore';
 import type { TrackerState } from '../../store/useTrackerStore';
 import type { AdvisorOptions, CycleId } from '../../types/game';
 import type { StreamMetricsEvent } from '../../types/global';
-import { BrandMark } from '../Badges';
+import { BrandMark, ToggleSwitch } from '../Badges';
 
 export type DeckTab = 'inventory' | 'rebirths' | 'droidex' | 'fusion' | 'friends' | 'scanner';
 
@@ -87,6 +88,113 @@ export const DeckSidebar: React.FC<DeckSidebarProps> = ({
 }) => {
   const isDesktop = typeof window === 'undefined' || Boolean(window.droidHud?.isDesktop);
   const rbPct = Math.min(100, Math.max(0, (state.currentRebirth / 55) * 100));
+  const [sellGuardOpen, setSellGuardOpen] = React.useState(false);
+  const sellGuardRef = React.useRef<HTMLDivElement | null>(null);
+
+  React.useEffect(() => {
+    if (!sellGuardOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (sellGuardRef.current && !sellGuardRef.current.contains(e.target as Node)) {
+        setSellGuardOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSellGuardOpen(false);
+    };
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [sellGuardOpen]);
+
+  const activeGuardCount =
+    (state.advisorOptions.protectCompanions ? 1 : 0) +
+    (state.advisorOptions.protectIconics ? 1 : 0) +
+    (state.advisorOptions.protectScourge ? 1 : 0);
+
+  const renderSellGuardControls = () => {
+    if (!onUpdateAdvisorOptions) return null;
+    return (
+      <div className="space-y-2.5">
+        <div className="glass-track grid grid-cols-4 gap-1 rounded-xl p-1">
+          {(
+            [
+              ['all', 'All'],
+              ['target', 'Goal'],
+              ['next10', '+10'],
+              ['next5', '+5'],
+            ] as const
+          ).map(([scope, label]) => (
+            <button
+              key={scope}
+              type="button"
+              onClick={() => onUpdateAdvisorOptions({ lookaheadScope: scope })}
+              className={`rounded-lg py-1 text-[11px] font-semibold transition-all cursor-pointer ${
+                state.advisorOptions.lookaheadScope === scope
+                  ? 'glass-thumb-active'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {state.advisorOptions.lookaheadScope === 'target' && (
+          <div className="glass-tile flex items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-xs">
+            <span className="text-[11px] text-slate-300">Protect up to</span>
+            <div className="glass-track flex items-center rounded-full">
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateAdvisorOptions({
+                    targetRebirth: Math.max(1, state.advisorOptions.targetRebirth - 1),
+                  })
+                }
+                className="px-2 py-0.5 text-slate-300 hover:text-white cursor-pointer"
+              >
+                −
+              </button>
+              <span className="font-mono-tabular px-1.5 text-[11px] font-bold text-sky-200">
+                RB {state.advisorOptions.targetRebirth}
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateAdvisorOptions({
+                    targetRebirth: Math.min(55, state.advisorOptions.targetRebirth + 1),
+                  })
+                }
+                className="px-2 py-0.5 text-slate-300 hover:text-white cursor-pointer"
+              >
+                +
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div className="divide-y divide-white/[0.07] border-t border-white/[0.08] pt-1">
+          <ToggleSwitch
+            checked={state.advisorOptions.protectCompanions}
+            onChange={(v) => onUpdateAdvisorOptions({ protectCompanions: v })}
+            label="Protect Companions"
+          />
+          <ToggleSwitch
+            checked={state.advisorOptions.protectIconics}
+            onChange={(v) => onUpdateAdvisorOptions({ protectIconics: v })}
+            label="Protect Iconics"
+          />
+          <ToggleSwitch
+            checked={state.advisorOptions.protectScourge}
+            onChange={(v) => onUpdateAdvisorOptions({ protectScourge: v })}
+            label="Protect Scourge"
+          />
+        </div>
+      </div>
+    );
+  };
 
   const navItems: Array<{
     id: DeckTab;
@@ -303,36 +411,70 @@ export const DeckSidebar: React.FC<DeckSidebarProps> = ({
           </div>
         </div>
 
-        {/* Row 2: Full-Width Scrollable Navigation Tabs */}
-        <nav
-          className="hud-scroll flex items-center gap-1 overflow-x-auto px-4 py-1.5"
-          aria-label="Primary sections"
-        >
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const active = activeTab === item.id;
-            return (
+        {/* Row 2: Full-Width Scrollable Navigation Tabs + Inline Sell Guard Popover */}
+        <div className="flex items-center justify-between gap-2 px-4 py-1.5">
+          <nav
+            className="hud-scroll flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
+            aria-label="Primary sections"
+          >
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const active = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onTabChange(item.id)}
+                  className={`inline-flex shrink-0 items-center gap-2 rounded-xl px-3 py-1.5 text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
+                    active
+                      ? 'glass-thumb-active'
+                      : 'border border-transparent text-slate-400 hover:bg-white/[0.06] hover:text-slate-100'
+                  }`}
+                >
+                  <Icon className={`h-3.5 w-3.5 shrink-0 ${active ? 'text-sky-300' : 'text-slate-500'}`} />
+                  <span>{item.label}</span>
+                  {item.meta && (
+                    <span className={`font-mono-tabular text-[11px] font-semibold ${item.metaTone ?? 'text-slate-500'}`}>
+                      {item.meta}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+
+          {onUpdateAdvisorOptions && (
+            <div ref={sellGuardRef} className="relative shrink-0">
               <button
-                key={item.id}
                 type="button"
-                onClick={() => onTabChange(item.id)}
-                className={`inline-flex shrink-0 items-center gap-2 rounded-xl px-3 py-1.5 text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
-                  active
-                    ? 'glass-thumb-active'
-                    : 'border border-transparent text-slate-400 hover:bg-white/[0.06] hover:text-slate-100'
+                onClick={() => setSellGuardOpen((v) => !v)}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
+                  sellGuardOpen
+                    ? 'border-emerald-300/45 bg-emerald-500/18 text-emerald-100'
+                    : 'border-white/[0.1] bg-white/[0.04] text-slate-200 hover:bg-white/[0.09] hover:text-white'
                 }`}
               >
-                <Icon className={`h-3.5 w-3.5 shrink-0 ${active ? 'text-sky-300' : 'text-slate-500'}`} />
-                <span>{item.label}</span>
-                {item.meta && (
-                  <span className={`font-mono-tabular text-[11px] font-semibold ${item.metaTone ?? 'text-slate-500'}`}>
-                    {item.meta}
-                  </span>
-                )}
+                <ShieldCheck className="h-3.5 w-3.5 text-emerald-300" />
+                <span>Sell Guard</span>
+                <span className="font-mono-tabular text-[10px] text-emerald-300/90">
+                  {activeGuardCount}/3
+                </span>
               </button>
-            );
-          })}
-        </nav>
+
+              {sellGuardOpen && (
+                <div className="fixed right-4 top-[98px] z-50 w-[268px] rounded-2xl border border-white/15 bg-slate-950/95 p-3.5 shadow-2xl backdrop-blur-xl space-y-2.5">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <h3 className="font-display text-xs font-bold text-white">Sell Guard</h3>
+                    <span className="font-mono-tabular text-[10px] text-slate-400">
+                      {state.cycleId}
+                    </span>
+                  </div>
+                  {renderSellGuardControls()}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
       </header>
     );
   }
@@ -448,7 +590,7 @@ export const DeckSidebar: React.FC<DeckSidebarProps> = ({
       </div>
 
       {/* Primary Workspace Navigation */}
-      <nav className="flex-1 space-y-1 p-2.5" aria-label="Primary sections">
+      <nav className="hud-scroll flex-1 overflow-y-auto space-y-1 p-2.5" aria-label="Primary sections">
         {navItems.map((item) => {
           const Icon = item.icon;
           const active = activeTab === item.id;
@@ -475,6 +617,21 @@ export const DeckSidebar: React.FC<DeckSidebarProps> = ({
             </button>
           );
         })}
+
+        {onUpdateAdvisorOptions && (
+          <div className="mt-3 border-t border-white/[0.09] pt-3 px-0.5 space-y-2">
+            <div className="flex items-center justify-between px-1">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-200">
+                <ShieldCheck className="h-3.5 w-3.5 text-emerald-300" />
+                Sell Guard
+              </span>
+              <span className="font-mono-tabular text-[10px] text-emerald-300/90">
+                {activeGuardCount}/3
+              </span>
+            </div>
+            {renderSellGuardControls()}
+          </div>
+        )}
       </nav>
 
       {/* Bottom Utility Actions */}

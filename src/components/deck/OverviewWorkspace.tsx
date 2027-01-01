@@ -35,7 +35,7 @@ import type {
   UpcomingNeed,
   VariantId,
 } from '../../types/game';
-import { RarityBadge, ToggleSwitch, VariantBadge, VerdictBadge } from '../Badges';
+import { RarityBadge, VariantBadge, VerdictBadge } from '../Badges';
 import { UpcomingNeedRow } from '../UpcomingNeedRow';
 import { UpgradeDiffLine } from '../UpgradeDiffLine';
 
@@ -814,11 +814,11 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
         </section>
       </div>
 
-      {/* RIGHT STICKY RAIL: Safe-to-Sell Card + Upcoming Needs + Sell Guard */}
-      <div className="col-span-12 xl:col-span-4 space-y-4">
+      {/* RIGHT STICKY RAIL: Safe-to-Sell Card + Full-Height Upcoming Needs */}
+      <div className="col-span-12 xl:col-span-4 flex flex-col gap-3 xl:sticky xl:top-0 xl:h-[calc(100vh-128px)]">
         {/* Safe-to-Sell & Last Activity Card */}
         <section
-          className={`rounded-2xl px-4 py-3 space-y-2.5 ${
+          className={`shrink-0 rounded-2xl px-4 py-3 space-y-2.5 ${
             safeToSell.length > 0 ? 'glass-tile-emerald' : 'glass-panel'
           }`}
         >
@@ -866,22 +866,22 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
           )}
         </section>
 
-        {/* Upcoming Path Needs */}
-        <section className="glass-panel overflow-hidden rounded-2xl">
-          <div className="flex items-baseline justify-between border-b border-white/[0.09] bg-white/[0.02] px-4 py-3">
+        {/* Upcoming Path Needs (Full Screen Height) */}
+        <section className="glass-panel flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl">
+          <div className="flex shrink-0 items-baseline justify-between border-b border-white/[0.09] bg-white/[0.02] px-4 py-3">
             <h2 className="font-display text-sm font-bold text-white">Upcoming Needs</h2>
             <span className="font-mono-tabular text-xs font-semibold text-sky-300">
               {remainingNeeds.length} left
             </span>
           </div>
 
-          <div className="hud-scroll max-h-[360px] divide-y divide-white/[0.07] overflow-y-auto">
+          <div className="hud-scroll min-h-[320px] flex-1 divide-y divide-white/[0.07] overflow-y-auto">
             {remainingNeeds.length === 0 ? (
               <div className="px-4 py-8 text-center text-xs font-medium text-emerald-300">
                 All needed droids ready
               </div>
             ) : (
-              remainingNeeds.slice(0, 35).map((need) => (
+              remainingNeeds.map((need) => (
                 <UpcomingNeedRow
                   key={need.droidId}
                   need={need}
@@ -890,91 +890,6 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
                 />
               ))
             )}
-          </div>
-        </section>
-
-        {/* Sell Guard Rules */}
-        <section className="glass-panel rounded-2xl p-4 space-y-3.5">
-          <div className="flex items-baseline justify-between gap-2">
-            <h2 className="font-display text-sm font-bold text-white">Sell Guard</h2>
-            <span className="font-mono-tabular text-[11px] text-slate-400">{state.cycleId}</span>
-          </div>
-
-          <div className="glass-track grid grid-cols-4 gap-1 rounded-xl p-1">
-            {(
-              [
-                ['all', 'All'],
-                ['target', 'Goal RB'],
-                ['next10', '+10'],
-                ['next5', '+5'],
-              ] as const
-            ).map(([scope, label]) => (
-              <button
-                key={scope}
-                type="button"
-                onClick={() => onUpdateAdvisorOptions({ lookaheadScope: scope })}
-                className={`rounded-lg py-1 text-xs font-semibold transition-all ${
-                  state.advisorOptions.lookaheadScope === scope
-                    ? 'glass-thumb-active'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-
-          {state.advisorOptions.lookaheadScope === 'target' && (
-            <div className="glass-tile flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs">
-              <span className="text-slate-300">Protect up to</span>
-              <div className="flex items-center gap-2">
-                <div className="glass-track flex items-center rounded-full">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onUpdateAdvisorOptions({
-                        targetRebirth: Math.max(1, state.advisorOptions.targetRebirth - 1),
-                      })
-                    }
-                    className="px-2 py-0.5 text-slate-300 hover:text-white"
-                  >
-                    −
-                  </button>
-                  <span className="font-mono-tabular px-2 font-bold text-sky-200">
-                    RB {state.advisorOptions.targetRebirth}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onUpdateAdvisorOptions({
-                        targetRebirth: Math.min(55, state.advisorOptions.targetRebirth + 1),
-                      })
-                    }
-                    className="px-2 py-0.5 text-slate-300 hover:text-white"
-                  >
-                    +
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
-
-          <div className="divide-y divide-white/[0.07] border-t border-white/[0.08] pt-1">
-            <ToggleSwitch
-              checked={state.advisorOptions.protectCompanions}
-              onChange={(v) => onUpdateAdvisorOptions({ protectCompanions: v })}
-              label="Protect Companions"
-            />
-            <ToggleSwitch
-              checked={state.advisorOptions.protectIconics}
-              onChange={(v) => onUpdateAdvisorOptions({ protectIconics: v })}
-              label="Protect Iconic Droids"
-            />
-            <ToggleSwitch
-              checked={state.advisorOptions.protectScourge}
-              onChange={(v) => onUpdateAdvisorOptions({ protectScourge: v })}
-              label="Protect Scourge Variants"
-            />
           </div>
         </section>
       </div>
