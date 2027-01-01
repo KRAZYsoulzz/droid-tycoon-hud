@@ -355,6 +355,7 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
         onOpenTutorial={onOpenTutorial}
         onOpenTip={onOpenTip}
         onOpenFeedback={onOpenFeedback}
+        onUpdateAdvisorOptions={onUpdateAdvisorOptions}
       />
 
       {/* Right Main Viewport */}

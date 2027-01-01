@@ -9,6 +9,7 @@ import {
   Plus,
   RotateCcw,
   Search,
+  Target,
   Trash2,
 } from 'lucide-react';
 import {
@@ -206,16 +207,66 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
                   )}
                 </div>
 
-                {nextRb.slots.length > 0 && nextRb.metCount === nextRb.slots.length && (
-                  <button
-                    type="button"
-                    onClick={() => onCompleteRebirth(nextRb.step!.to)}
-                    className="glass-btn-emerald inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold whitespace-nowrap transition-all"
-                  >
-                    <Check className="h-3.5 w-3.5" />
-                    Complete Rebirth {nextRb.step.to}
-                  </button>
-                )}
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <div className="glass-tile-ice flex items-center gap-1 rounded-full py-0.5 pl-2.5 pr-1">
+                    <Target className="h-3.5 w-3.5 shrink-0 text-sky-300" />
+                    <span className="font-mono-tabular text-xs font-bold text-sky-100 whitespace-nowrap">
+                      {state.advisorOptions.lookaheadScope === 'target'
+                        ? `Goal RB ${state.advisorOptions.targetRebirth}`
+                        : state.advisorOptions.lookaheadScope === 'next10'
+                        ? 'Goal +10'
+                        : state.advisorOptions.lookaheadScope === 'next5'
+                        ? 'Goal +5'
+                        : 'Goal All'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateAdvisorOptions({
+                          lookaheadScope: 'target',
+                          targetRebirth: Math.max(1, state.advisorOptions.targetRebirth - 1),
+                        })
+                      }
+                      aria-label="Decrease Rebirth Goal"
+                      className="flex h-6 w-6 items-center justify-center rounded-full text-sm font-semibold text-sky-200 transition-colors hover:bg-white/[0.14] hover:text-white cursor-pointer"
+                    >
+                      −
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateAdvisorOptions({
+                          lookaheadScope: 'target',
+                          targetRebirth: Math.min(55, state.advisorOptions.targetRebirth + 1),
+                        })
+                      }
+                      aria-label="Increase Rebirth Goal"
+                      className="flex h-6 w-6 items-center justify-center rounded-full text-sm font-semibold text-sky-200 transition-colors hover:bg-sky-400/25 hover:text-white cursor-pointer"
+                    >
+                      +
+                    </button>
+                    {state.advisorOptions.lookaheadScope !== 'all' && (
+                      <button
+                        type="button"
+                        onClick={() => onUpdateAdvisorOptions({ lookaheadScope: 'all' })}
+                        className="ml-0.5 rounded-full px-2 py-0.5 text-[10px] font-semibold text-sky-200/80 hover:bg-white/[0.1] hover:text-white cursor-pointer"
+                      >
+                        All
+                      </button>
+                    )}
+                  </div>
+
+                  {nextRb.slots.length > 0 && nextRb.metCount === nextRb.slots.length && (
+                    <button
+                      type="button"
+                      onClick={() => onCompleteRebirth(nextRb.step!.to)}
+                      className="glass-btn-emerald inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold whitespace-nowrap transition-all"
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                      Complete Rebirth {nextRb.step.to}
+                    </button>
+                  )}
+                </div>
               </div>
 
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">

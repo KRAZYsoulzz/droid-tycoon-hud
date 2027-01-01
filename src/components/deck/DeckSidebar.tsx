@@ -10,12 +10,13 @@ import {
   Minimize2,
   Radar,
   Route,
+  Target,
   Users,
 } from 'lucide-react';
 import { GAME_DATA } from '../../data';
 import { useStreamMetrics } from '../../store/telemetryStore';
 import type { TrackerState } from '../../store/useTrackerStore';
-import type { CycleId } from '../../types/game';
+import type { AdvisorOptions, CycleId } from '../../types/game';
 import type { StreamMetricsEvent } from '../../types/global';
 import { BrandMark } from '../Badges';
 
@@ -39,6 +40,7 @@ interface DeckSidebarProps {
   onOpenTutorial: () => void;
   onOpenTip: () => void;
   onOpenFeedback?: () => void;
+  onUpdateAdvisorOptions?: (patch: Partial<AdvisorOptions>) => void;
   layout?: 'sidebar' | 'topbar';
 }
 
@@ -80,6 +82,7 @@ export const DeckSidebar: React.FC<DeckSidebarProps> = ({
   onOpenTutorial,
   onOpenTip,
   onOpenFeedback,
+  onUpdateAdvisorOptions,
   layout = 'sidebar',
 }) => {
   const isDesktop = typeof window === 'undefined' || Boolean(window.droidHud?.isDesktop);
@@ -215,6 +218,48 @@ export const DeckSidebar: React.FC<DeckSidebarProps> = ({
                 +
               </button>
             </div>
+
+            {/* Prominent Rebirth Goal Stepper */}
+            {onUpdateAdvisorOptions && (
+              <div className="glass-tile-ice flex items-center gap-1 rounded-full py-0.5 pl-2.5 pr-1">
+                <Target className="h-3 w-3 shrink-0 text-sky-300" />
+                <span className="font-mono-tabular text-xs font-bold text-sky-100 whitespace-nowrap">
+                  {state.advisorOptions.lookaheadScope === 'target'
+                    ? `Goal RB ${state.advisorOptions.targetRebirth}`
+                    : state.advisorOptions.lookaheadScope === 'next10'
+                    ? 'Goal +10'
+                    : state.advisorOptions.lookaheadScope === 'next5'
+                    ? 'Goal +5'
+                    : 'Goal All'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateAdvisorOptions({
+                      lookaheadScope: 'target',
+                      targetRebirth: Math.max(1, state.advisorOptions.targetRebirth - 1),
+                    })
+                  }
+                  aria-label="Decrease Rebirth Goal"
+                  className="flex h-6 w-6 items-center justify-center rounded-full text-sm font-semibold text-sky-200 transition-colors hover:bg-white/[0.14] hover:text-white cursor-pointer"
+                >
+                  −
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateAdvisorOptions({
+                      lookaheadScope: 'target',
+                      targetRebirth: Math.min(55, state.advisorOptions.targetRebirth + 1),
+                    })
+                  }
+                  aria-label="Increase Rebirth Goal"
+                  className="flex h-6 w-6 items-center justify-center rounded-full text-sm font-semibold text-sky-200 transition-colors hover:bg-sky-400/25 hover:text-white cursor-pointer"
+                >
+                  +
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
