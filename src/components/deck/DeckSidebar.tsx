@@ -80,7 +80,8 @@ export const DeckSidebar: React.FC<DeckSidebarProps> = ({
   onOpenTip,
   onOpenFeedback,
 }) => {
-  const rbPct = Math.min(100, Math.max(0, (state.currentRebirth / 50) * 100));
+  const isDesktop = typeof window === 'undefined' || Boolean(window.droidHud?.isDesktop);
+  const rbPct = Math.min(100, Math.max(0, (state.currentRebirth / 55) * 100));
 
   const navItems: Array<{
     id: DeckTab;
@@ -127,18 +128,22 @@ export const DeckSidebar: React.FC<DeckSidebarProps> = ({
           : 'Link',
       metaTone: state.friendSync.friends.length > 0 ? 'text-sky-300' : 'text-slate-500',
     },
-    {
-      id: 'scanner',
-      label: 'Watcher',
-      icon: Radar,
-      meta: (
-        <WatcherNavMeta
-          autoScanEnabled={state.autoScanEnabled}
-          streamMetricsOverride={streamMetrics}
-        />
-      ),
-      metaTone: state.autoScanEnabled ? 'text-emerald-300' : 'text-slate-500',
-    },
+    ...(isDesktop
+      ? [
+          {
+            id: 'scanner' as DeckTab,
+            label: 'Watcher',
+            icon: Radar,
+            meta: (
+              <WatcherNavMeta
+                autoScanEnabled={state.autoScanEnabled}
+                streamMetricsOverride={streamMetrics}
+              />
+            ),
+            metaTone: state.autoScanEnabled ? 'text-emerald-300' : 'text-slate-500',
+          },
+        ]
+      : []),
   ];
 
   return (
@@ -192,7 +197,7 @@ export const DeckSidebar: React.FC<DeckSidebarProps> = ({
               <div className="text-[11px] font-medium text-slate-400">Rebirth Rank</div>
               <div className="font-mono-tabular text-lg font-bold leading-tight text-white">
                 RB {state.currentRebirth}
-                <span className="text-xs font-medium text-slate-500"> / 50</span>
+                <span className="text-xs font-medium text-slate-500"> / 55</span>
               </div>
             </div>
             <div className="glass-track flex items-center rounded-full p-0.5">
@@ -312,17 +317,28 @@ export const DeckSidebar: React.FC<DeckSidebarProps> = ({
           </button>
         </div>
 
-        <button
-          type="button"
-          onClick={onToggleMode}
-          className="glass-tile flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs font-semibold text-slate-200 transition-all hover:text-white whitespace-nowrap"
-        >
-          <span className="flex items-center gap-2">
-            <Minimize2 className="h-3.5 w-3.5 shrink-0 text-sky-300" />
-            Compact HUD
-          </span>
-          <kbd className="font-mono-tabular text-[10px] text-slate-400">F10</kbd>
-        </button>
+        {isDesktop ? (
+          <button
+            type="button"
+            onClick={onToggleMode}
+            className="glass-tile flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs font-semibold text-slate-200 transition-all hover:text-white whitespace-nowrap"
+          >
+            <span className="flex items-center gap-2">
+              <Minimize2 className="h-3.5 w-3.5 shrink-0 text-sky-300" />
+              Compact HUD
+            </span>
+            <kbd className="font-mono-tabular text-[10px] text-slate-400">F10</kbd>
+          </button>
+        ) : (
+          <a
+            href="https://github.com/KRAZYsoulzz/droid-tycoon-hud/releases/latest"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="glass-tile flex w-full items-center justify-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold text-sky-200 transition-all hover:text-white whitespace-nowrap"
+          >
+            Get Desktop Auto-Tracker
+          </a>
+        )}
       </div>
     </aside>
   );

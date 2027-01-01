@@ -145,7 +145,21 @@ export function App() {
   const modeRef = useRef(mode);
   modeRef.current = mode;
   const lastToggleModeAtRef = useRef(0);
-  const [deckTab, setDeckTab] = useState<DeckTab>('inventory');
+  const [deckTab, setDeckTab] = useState<DeckTab>(() => {
+    if (typeof window !== 'undefined') {
+      const tabParam = new URLSearchParams(window.location.search).get('tab');
+      if (
+        tabParam === 'inventory' ||
+        tabParam === 'rebirths' ||
+        tabParam === 'droidex' ||
+        tabParam === 'fusion' ||
+        tabParam === 'friends'
+      ) {
+        return tabParam;
+      }
+    }
+    return 'inventory';
+  });
   const [isClickThrough, setIsClickThrough] = useState(false);
   const [isScanning, setIsScanning] = useState(false);
   const [monitors, setMonitors] = useState<Array<{ index: number; label: string }>>([]);

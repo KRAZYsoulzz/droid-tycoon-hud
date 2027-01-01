@@ -309,6 +309,7 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
     return count;
   }, [state.inventory]);
 
+  const isDesktop = typeof window === 'undefined' || Boolean(window.droidHud?.isDesktop);
   const latestAlert = state.alerts[0];
   const activeTitle = TAB_TITLES[activeTab];
 
@@ -344,40 +345,48 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
           </h1>
 
           <div className="app-no-drag flex items-center gap-2 shrink-0">
-            <CommandDeckLiveButton
-              autoScanEnabled={state.autoScanEnabled}
-              onToggleAutoScan={onToggleAutoScan}
-              streamMetricsOverride={streamMetrics}
-            />
+            {isDesktop ? (
+              <>
+                <CommandDeckLiveButton
+                  autoScanEnabled={state.autoScanEnabled}
+                  onToggleAutoScan={onToggleAutoScan}
+                  streamMetricsOverride={streamMetrics}
+                />
 
-            <button
-              type="button"
-              onClick={onScanNow}
-              title="Scan screen now (F9)"
-              className="glass-btn-ice inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold whitespace-nowrap transition-all"
-            >
-              <ScanSearch className={`h-3.5 w-3.5 ${isScanning ? 'animate-spin' : ''}`} />
-              Scan Now
-            </button>
+                <button
+                  type="button"
+                  onClick={onScanNow}
+                  title="Scan screen now (F9)"
+                  className="glass-btn-ice inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold whitespace-nowrap transition-all"
+                >
+                  <ScanSearch className={`h-3.5 w-3.5 ${isScanning ? 'animate-spin' : ''}`} />
+                  Scan Now
+                </button>
 
-            <div className="ml-1 flex items-center gap-0.5 border-l border-white/[0.1] pl-2">
-              <button
-                type="button"
-                onClick={onMinimize}
-                aria-label="Minimize"
-                className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-white/[0.09] hover:text-white"
-              >
-                <Minus className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={onClose}
-                aria-label="Close"
-                className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-rose-500/20 hover:text-rose-200"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
+                <div className="ml-1 flex items-center gap-0.5 border-l border-white/[0.1] pl-2">
+                  <button
+                    type="button"
+                    onClick={onMinimize}
+                    aria-label="Minimize"
+                    className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-white/[0.09] hover:text-white"
+                  >
+                    <Minus className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    aria-label="Close"
+                    className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-rose-500/20 hover:text-rose-200"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-sky-300/25 bg-sky-500/10 px-3 py-1 text-xs font-semibold text-sky-200 whitespace-nowrap">
+                Web Tracker · Manual
+              </span>
+            )}
           </div>
         </header>
 
@@ -511,7 +520,7 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
                 />
               )}
 
-              {activeTab === 'scanner' && (
+              {isDesktop && activeTab === 'scanner' && (
                 <WatcherStudioView
                   state={state}
                   appVersion={appVersion}
