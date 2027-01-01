@@ -1147,10 +1147,28 @@ export function useTrackerStore() {
     }));
   }, []);
 
+  const applyCloudSnapshot = useCallback((snap: Partial<TrackerState>) => {
+    setState((s) => ({
+      ...s,
+      ...(snap.cycleId ? { cycleId: snap.cycleId } : {}),
+      ...(typeof snap.currentRebirth === 'number'
+        ? { currentRebirth: Math.max(0, Math.min(55, snap.currentRebirth)) }
+        : {}),
+      ...(Array.isArray(snap.inventory) ? { inventory: snap.inventory } : {}),
+      ...(snap.droidex && typeof snap.droidex === 'object' ? { droidex: snap.droidex } : {}),
+      ...(Array.isArray(snap.scourgedex) ? { scourgedex: snap.scourgedex } : {}),
+      ...(snap.advisorOptions ? { advisorOptions: snap.advisorOptions } : {}),
+      ...(snap.superRebirth ? { superRebirth: snap.superRebirth } : {}),
+      ...(snap.telemetry ? { telemetry: snap.telemetry } : {}),
+      ...(snap.friendSync ? { friendSync: snap.friendSync } : {}),
+    }));
+  }, []);
+
   return {
     state,
     hydratedFromDesktop,
     flushStateNow,
+    applyCloudSnapshot,
     setCycleId,
     setCurrentRebirth,
     addDroid,

@@ -59,6 +59,13 @@ import {
 } from './lib/sellStateMachine';
 import { resetSuperRebirthTransientRefs } from './lib/superRebirthReset';
 import {
+  formatMagicSyncCode,
+  getStoredMagicSyncCode,
+  pullCloudSave,
+  pushCloudSave,
+  setStoredMagicSyncCode,
+} from './lib/cloudSync';
+import {
   buildMyFriendSnapshot,
   fetchFriendProfiles,
   findFriendsNeedingDroid,
@@ -111,6 +118,7 @@ export function App() {
     state,
     hydratedFromDesktop,
     flushStateNow,
+    applyCloudSnapshot,
     setCycleId,
     setCurrentRebirth,
     addDroid,
@@ -171,6 +179,12 @@ export function App() {
   const [lastHudOcrDebug, setLastHudOcrDebug] = useState<LastOcrDebugSnapshot | null>(null);
   const [exportingBugReport, setExportingBugReport] = useState(false);
   const [bugReportNotice, setBugReportNotice] = useState<string | null>(null);
+  const [cloudSyncCode, setCloudSyncCode] = useState<string | null>(getStoredMagicSyncCode);
+  const [cloudSyncStatus, setCloudSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'error'>('idle');
+  const [cloudSyncError, setCloudSyncError] = useState<string | null>(null);
+  const [cloudLastSyncedAt, setCloudLastSyncedAt] = useState<string | null>(null);
+  const cloudHydratedRef = useRef(false);
+  const skipNextCloudPushRef = useRef(false);
   const [paddleStatus, setPaddleStatus] = useState<PaddleStatusResult | null>(null);
   const [visionInspection, setVisionInspection] = useState<VisionInspectionResult | null>(null);
   const [inspectingVision, setInspectingVision] = useState(false);
@@ -2434,6 +2448,103 @@ export function App() {
     return () => window.removeEventListener('resize', onResize);
   }, []);
 
+  const handlePushCloudSync = useCallback(async () => {
+    if (!cloudSyncCode) return;
+    setCloudSyncStatus('syncing');
+    setCloudSyncError(null);
+    const res = await pushCloudSave(cloudSyncCode, state);
+    if (res.ok) {
+      setCloudSyncStatus('synced');
+      setCloudLastSyncedAt(res.updatedAt);
+    } else {
+      setCloudSyncStatus('error');
+      setCloudSyncError(res.error);
+    }
+  }, [cloudSyncCode, state]);
+
+  const handlePullCloudSync = useCallback(
+    async (codeOverride?: string) => {
+      const targetCode = codeOverride ?? cloudSyncCode;
+      if (!targetCode) return;
+      setCloudSyncStatus('syncing');
+      setCloudSyncError(null);
+      const res = await pullCloudSave(targetCode);
+      if (!res.ok) {
+        setCloudSyncStatus('error');
+        setCloudSyncError(res.error);
+        return;
+      }
+      cloudHydratedRef.current = true;
+      if (res.row) {
+        skipNextCloudPushRef.current = true;
+        applyCloudSnapshot(res.row.payload);
+        setCloudLastSyncedAt(res.row.updatedAt);
+        setCloudSyncStatus('synced');
+      } else {
+        const pushRes = await pushCloudSave(targetCode, state);
+        if (pushRes.ok) {
+          setCloudLastSyncedAt(pushRes.updatedAt);
+          setCloudSyncStatus('synced');
+        } else {
+          setCloudSyncStatus('error');
+          setCloudSyncError(pushRes.error);
+        }
+      }
+    },
+    [applyCloudSnapshot, cloudSyncCode, state]
+  );
+
+  const handleLinkCloudSync = useCallback(
+    (rawCode: string) => {
+      const formatted = formatMagicSyncCode(rawCode);
+      setStoredMagicSyncCode(formatted);
+      cloudHydratedRef.current = false;
+      setCloudSyncCode(formatted);
+      void handlePullCloudSync(formatted);
+    },
+    [handlePullCloudSync]
+  );
+
+  const handleUnlinkCloudSync = useCallback(() => {
+    setStoredMagicSyncCode(null);
+    cloudHydratedRef.current = false;
+    setCloudSyncCode(null);
+    setCloudSyncStatus('idle');
+    setCloudSyncError(null);
+    setCloudLastSyncedAt(null);
+  }, []);
+
+  // Auto-pull once on startup when a Magic Sync Code is linked
+  useEffect(() => {
+    if (!cloudSyncCode || !hydratedFromDesktop || cloudHydratedRef.current) return;
+    void handlePullCloudSync(cloudSyncCode);
+  }, [cloudSyncCode, hydratedFromDesktop, handlePullCloudSync]);
+
+  // Debounced auto-push whenever progress changes while linked
+  useEffect(() => {
+    if (!cloudSyncCode || !cloudHydratedRef.current) return;
+    if (skipNextCloudPushRef.current) {
+      skipNextCloudPushRef.current = false;
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void handlePushCloudSync();
+    }, 3000);
+    return () => window.clearTimeout(timer);
+  }, [
+    cloudSyncCode,
+    handlePushCloudSync,
+    state.cycleId,
+    state.currentRebirth,
+    state.inventory,
+    state.droidex,
+    state.scourgedex,
+    state.advisorOptions,
+    state.superRebirth,
+    state.telemetry,
+    state.friendSync,
+  ]);
+
   // Sync optional capture protection (off by default so Discord streams are never blocked)
   useEffect(() => {
     void window.droidHud?.setCaptureProtection?.(Boolean(state.hideFromCapture));
@@ -3052,6 +3163,14 @@ export function App() {
           buddyWindowOpen={buddyWindowOpen}
           onOpenBuddyWindow={handleOpenBuddyWindow}
           onCloseBuddyWindow={handleCloseBuddyWindow}
+          cloudSyncCode={cloudSyncCode}
+          cloudSyncStatus={cloudSyncStatus}
+          cloudSyncError={cloudSyncError}
+          cloudLastSyncedAt={cloudLastSyncedAt}
+          onLinkCloudSync={handleLinkCloudSync}
+          onUnlinkCloudSync={handleUnlinkCloudSync}
+          onPushCloudSync={() => void handlePushCloudSync()}
+          onPullCloudSync={() => void handlePullCloudSync()}
         />
         {globalModals}
       </>

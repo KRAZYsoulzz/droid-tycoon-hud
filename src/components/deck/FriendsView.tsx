@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   ArrowUp,
   Check,
+  Cloud,
   Copy,
   ExternalLink,
   RefreshCw,
@@ -11,6 +12,11 @@ import {
   Users,
 } from 'lucide-react';
 import { GAME_DATA, VARIANT_STYLES, formatChipCost } from '../../data';
+import {
+  generateMagicSyncCode,
+  isValidMagicSyncCode,
+  normalizeMagicSyncCode,
+} from '../../lib/cloudSync';
 import { isValidShareCode, normalizeShareCode } from '../../lib/friendSync';
 import type { TrackerState } from '../../store/useTrackerStore';
 import type { FriendProfileSnapshot } from '../../types/game';
@@ -28,6 +34,14 @@ interface FriendsViewProps {
   buddyWindowOpen?: boolean;
   onOpenBuddyWindow?: () => void;
   onCloseBuddyWindow?: () => void;
+  cloudSyncCode?: string | null;
+  cloudSyncStatus?: 'idle' | 'syncing' | 'synced' | 'error';
+  cloudSyncError?: string | null;
+  cloudLastSyncedAt?: string | null;
+  onLinkCloudSync?: (code: string) => void;
+  onUnlinkCloudSync?: () => void;
+  onPushCloudSync?: () => void;
+  onPullCloudSync?: () => void;
 }
 
 function formatAge(iso: string | undefined): string {
@@ -56,12 +70,46 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
   buddyWindowOpen = false,
   onOpenBuddyWindow,
   onCloseBuddyWindow,
+  cloudSyncCode = null,
+  cloudSyncStatus = 'idle',
+  cloudSyncError = null,
+  cloudLastSyncedAt = null,
+  onLinkCloudSync,
+  onUnlinkCloudSync,
+  onPushCloudSync,
+  onPullCloudSync,
 }) => {
   const [copied, setCopied] = useState(false);
+  const [copiedSync, setCopiedSync] = useState(false);
+  const [syncInput, setSyncInput] = useState('');
+  const [syncFormError, setSyncFormError] = useState<string | null>(null);
   const [codeInput, setCodeInput] = useState('');
   const [nicknameInput, setNicknameInput] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
   const [searchByFriend, setSearchByFriend] = useState<Record<string, string>>({});
+
+  const handleCopySyncCode = async () => {
+    if (!cloudSyncCode) return;
+    try {
+      await navigator.clipboard.writeText(cloudSyncCode);
+      setCopiedSync(true);
+      setTimeout(() => setCopiedSync(false), 1800);
+    } catch {
+      setCopiedSync(false);
+    }
+  };
+
+  const handleSyncSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = normalizeMagicSyncCode(syncInput);
+    if (!isValidMagicSyncCode(clean)) {
+      setSyncFormError('Enter a valid 12+ character Magic Sync Code.');
+      return;
+    }
+    setSyncFormError(null);
+    setSyncInput('');
+    onLinkCloudSync?.(clean);
+  };
 
   const handleCopyCode = async () => {
     try {
@@ -101,6 +149,111 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
 
   return (
     <div className="space-y-5">
+      {/* Cross-Device Magic Sync Code */}
+      {onLinkCloudSync && (
+        <section className="glass-panel rounded-2xl p-4 space-y-3 border border-emerald-400/20">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="font-display text-sm font-bold text-white flex items-center gap-2">
+                <Cloud className="h-4 w-4 text-emerald-300" />
+                Cross-Device Magic Sync Code
+              </h2>
+              <p className="text-[11px] text-slate-400">
+                Keep your base, RB, Droidex, and Friends synced between PC, tablet, and phone — no account needed.
+              </p>
+            </div>
+            {cloudSyncCode && (
+              <span className="inline-flex items-center gap-1.5 text-[11px] text-slate-400">
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    cloudSyncStatus === 'error'
+                      ? 'bg-rose-400'
+                      : cloudSyncStatus === 'syncing'
+                      ? 'bg-sky-400 animate-pulse'
+                      : 'bg-emerald-400'
+                  }`}
+                />
+                {cloudSyncStatus === 'error'
+                  ? cloudSyncError || 'Sync error'
+                  : cloudSyncStatus === 'syncing'
+                  ? 'Syncing…'
+                  : cloudLastSyncedAt
+                  ? `Synced ${formatAge(cloudLastSyncedAt)}`
+                  : 'Ready'}
+              </span>
+            )}
+          </div>
+
+          {cloudSyncCode ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="glass-tile flex flex-1 items-center justify-between gap-2 rounded-xl px-3 py-2 min-w-[210px]">
+                <span className="font-mono-tabular text-sm font-bold tracking-wider text-emerald-200">
+                  {cloudSyncCode}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleCopySyncCode}
+                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-300/30 bg-emerald-400/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-100 hover:bg-emerald-400/25"
+                >
+                  {copiedSync ? <Check className="h-3.5 w-3.5 text-emerald-300" /> : <Copy className="h-3.5 w-3.5" />}
+                  {copiedSync ? 'Copied' : 'Copy'}
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={onPullCloudSync}
+                disabled={cloudSyncStatus === 'syncing'}
+                className="glass-tile rounded-xl px-3 py-2 text-xs font-semibold text-sky-200 hover:text-white disabled:opacity-50"
+              >
+                Pull Latest
+              </button>
+              <button
+                type="button"
+                onClick={onPushCloudSync}
+                disabled={cloudSyncStatus === 'syncing'}
+                className="glass-tile rounded-xl px-3 py-2 text-xs font-semibold text-emerald-200 hover:text-white disabled:opacity-50"
+              >
+                Save Now
+              </button>
+              <button
+                type="button"
+                onClick={onUnlinkCloudSync}
+                className="rounded-xl border border-white/[0.1] px-3 py-2 text-xs font-semibold text-slate-400 hover:bg-rose-500/15 hover:text-rose-200"
+              >
+                Unlink
+              </button>
+            </div>
+          ) : (
+            <form onSubmit={handleSyncSubmit} className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => onLinkCloudSync(generateMagicSyncCode())}
+                className="glass-btn-ice rounded-xl px-3.5 py-2 text-xs font-bold whitespace-nowrap"
+              >
+                Create Sync Code
+              </button>
+              <input
+                type="text"
+                value={syncInput}
+                onChange={(e) => setSyncInput(e.target.value)}
+                placeholder="Or paste XXXX-XXXX-XXXX to link"
+                className="glass-tile flex-1 rounded-xl px-3 py-2 font-mono-tabular text-xs text-white placeholder:text-slate-500 min-w-[200px]"
+              />
+              <button
+                type="submit"
+                className="rounded-xl border border-emerald-300/35 bg-emerald-400/15 px-3.5 py-2 text-xs font-bold text-emerald-100 hover:bg-emerald-400/25 whitespace-nowrap"
+              >
+                Link Device
+              </button>
+            </form>
+          )}
+          {syncFormError && <p className="text-[11px] text-rose-300">{syncFormError}</p>}
+          <p className="text-[10.5px] text-slate-500">
+            Treat this code like a password — only a SHA-256 hash is stored in the cloud. Never share it publicly.
+          </p>
+        </section>
+      )}
+
       {/* Top Row: My Share Code + Add Friend */}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
         {/* My Live Share Card */}

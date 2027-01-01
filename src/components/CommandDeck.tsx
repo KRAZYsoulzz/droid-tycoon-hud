@@ -126,6 +126,14 @@ interface CommandDeckProps {
   buddyWindowOpen?: boolean;
   onOpenBuddyWindow?: () => void;
   onCloseBuddyWindow?: () => void;
+  cloudSyncCode?: string | null;
+  cloudSyncStatus?: 'idle' | 'syncing' | 'synced' | 'error';
+  cloudSyncError?: string | null;
+  cloudLastSyncedAt?: string | null;
+  onLinkCloudSync?: (code: string) => void;
+  onUnlinkCloudSync?: () => void;
+  onPushCloudSync?: () => void;
+  onPullCloudSync?: () => void;
 }
 
 const ALL_DROIDS = Object.values(GAME_DATA.droids);
@@ -257,6 +265,14 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
   buddyWindowOpen,
   onOpenBuddyWindow,
   onCloseBuddyWindow,
+  cloudSyncCode,
+  cloudSyncStatus,
+  cloudSyncError,
+  cloudLastSyncedAt,
+  onLinkCloudSync,
+  onUnlinkCloudSync,
+  onPushCloudSync,
+  onPullCloudSync,
 }) => {
   const [showCycleFinder, setShowCycleFinder] = useState(false);
 
@@ -517,6 +533,14 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
                   buddyWindowOpen={buddyWindowOpen}
                   onOpenBuddyWindow={onOpenBuddyWindow}
                   onCloseBuddyWindow={onCloseBuddyWindow}
+                  cloudSyncCode={cloudSyncCode}
+                  cloudSyncStatus={cloudSyncStatus}
+                  cloudSyncError={cloudSyncError}
+                  cloudLastSyncedAt={cloudLastSyncedAt}
+                  onLinkCloudSync={onLinkCloudSync}
+                  onUnlinkCloudSync={onUnlinkCloudSync}
+                  onPushCloudSync={onPushCloudSync}
+                  onPullCloudSync={onPullCloudSync}
                 />
               )}
 
