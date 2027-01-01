@@ -147,7 +147,7 @@ export const DeckSidebar: React.FC<DeckSidebarProps> = ({
   ];
 
   return (
-    <aside className="flex w-[228px] shrink-0 flex-col border-r border-white/[0.09] bg-white/[0.025] backdrop-blur-xl">
+    <aside className="flex w-[196px] lg:w-[228px] shrink-0 flex-col border-r border-white/[0.09] bg-white/[0.025] backdrop-blur-xl">
       {/* Brand Drag Zone */}
       <div className="app-drag flex h-13 items-center gap-2.5 border-b border-white/[0.09] px-4">
         <BrandMark size={24} />

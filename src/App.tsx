@@ -2420,6 +2420,20 @@ export function App() {
     };
   }, [handleToggleMode]);
 
+  // On web, adapt layout cleanly when rotating a tablet between portrait and landscape
+  useEffect(() => {
+    if (typeof window === 'undefined' || window.droidHud?.isDesktop) return;
+    const onResize = () => {
+      const target = window.innerWidth >= 900 ? 'deck' : 'hud';
+      if (modeRef.current !== target) {
+        modeRef.current = target;
+        setMode(target);
+      }
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
   // Sync optional capture protection (off by default so Discord streams are never blocked)
   useEffect(() => {
     void window.droidHud?.setCaptureProtection?.(Boolean(state.hideFromCapture));
@@ -2945,22 +2959,22 @@ export function App() {
   const modeLayout =
     mode === 'deck'
       ? {
-          outerWebClass: `${webBackdropClass} p-2.5`,
+          outerWebClass: `${webBackdropClass} p-0 sm:p-2.5`,
           innerWebClass: null,
         }
       : mode === 'bar'
         ? {
-            outerWebClass: `flex items-start justify-center ${webBackdropClass} p-3`,
+            outerWebClass: `flex items-start justify-center ${webBackdropClass} p-2 sm:p-3`,
             innerWebClass: 'h-[68px] w-full max-w-[1400px]',
           }
         : mode === 'mini'
           ? {
-              outerWebClass: `flex items-center justify-center ${webBackdropClass} p-3`,
+              outerWebClass: `flex items-center justify-center ${webBackdropClass} p-2 sm:p-3`,
               innerWebClass: 'h-[360px] w-[236px]',
             }
           : {
-              outerWebClass: `flex items-center justify-center ${webBackdropClass} p-3`,
-              innerWebClass: 'h-full w-full max-w-[420px]',
+              outerWebClass: `flex items-center justify-center ${webBackdropClass} p-0 sm:p-3`,
+              innerWebClass: 'h-full w-full max-w-[560px]',
             };
 
   const viewContent =
