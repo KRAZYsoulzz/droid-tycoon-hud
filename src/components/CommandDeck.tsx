@@ -508,6 +508,9 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
                   onChangeCycle={onChangeCycle}
                   onChangeRebirth={onChangeRebirth}
                   onFulfillRebirthReq={onFulfillRebirthReq}
+                  onAddDroid={onAddDroid}
+                  onUpdateVariant={onUpdateVariant}
+                  onRemoveDroid={onRemoveDroid}
                   onUpdateSuperRebirth={onUpdateSuperRebirth}
                   onPerformSuperRebirth={onPerformSuperRebirth}
                   onOpenCycleFinder={() => setShowCycleFinder(true)}

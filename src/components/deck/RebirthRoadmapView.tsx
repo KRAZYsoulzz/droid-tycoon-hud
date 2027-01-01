@@ -1,14 +1,22 @@
-import React, { useMemo, useState } from 'react';
-import { Check, Compass, Search } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Check, ChevronDown, Compass, Search, Trash2 } from 'lucide-react';
 import {
   GAME_DATA,
+  VARIANT_ORDER,
+  VARIANT_STYLES,
   formatChipCost,
   getVariantLabel,
   getVariantTextClass,
 } from '../../data';
 import { findBestMatchForReq } from '../../lib/sellAdvisor';
 import type { TrackerState } from '../../store/useTrackerStore';
-import type { CycleId, SuperRebirthGoal, UpcomingNeed, VariantId } from '../../types/game';
+import type {
+  CycleId,
+  DroidLocation,
+  SuperRebirthGoal,
+  UpcomingNeed,
+  VariantId,
+} from '../../types/game';
 import { VariantBadge } from '../Badges';
 
 interface RebirthRoadmapViewProps {
@@ -17,9 +25,21 @@ interface RebirthRoadmapViewProps {
   onChangeCycle: (cycleId: CycleId) => void;
   onChangeRebirth: (rb: number) => void;
   onFulfillRebirthReq: (droidId: string, requiredTier: VariantId, requiredColour?: string | null) => void;
+  onAddDroid?: (droidId: string, variant: VariantId, location: DroidLocation) => void;
+  onUpdateVariant?: (uid: string, variant: VariantId) => void;
+  onRemoveDroid?: (uid: string) => void;
   onUpdateSuperRebirth: (patch: Partial<SuperRebirthGoal>) => void;
   onPerformSuperRebirth: (nextCycleId?: CycleId) => void;
   onOpenCycleFinder: () => void;
+}
+
+interface TierMenuState {
+  droidId: string;
+  requiredTier: VariantId;
+  ownedUid: string | null;
+  ownedVariant: VariantId | null;
+  left: number;
+  top: number;
 }
 
 export const RebirthRoadmapView: React.FC<RebirthRoadmapViewProps> = ({
@@ -28,6 +48,9 @@ export const RebirthRoadmapView: React.FC<RebirthRoadmapViewProps> = ({
   onChangeCycle,
   onChangeRebirth,
   onFulfillRebirthReq,
+  onAddDroid,
+  onUpdateVariant,
+  onRemoveDroid,
   onUpdateSuperRebirth: _onUpdateSuperRebirth,
   onPerformSuperRebirth: _onPerformSuperRebirth,
   onOpenCycleFinder,
@@ -35,6 +58,49 @@ export const RebirthRoadmapView: React.FC<RebirthRoadmapViewProps> = ({
   const [rbSearch, setRbSearch] = useState('');
   const [onlyRemainingRb, setOnlyRemainingRb] = useState(true);
   const [onlyMissingRb, setOnlyMissingRb] = useState(false);
+  const [tierMenu, setTierMenu] = useState<TierMenuState | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!tierMenu) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setTierMenu(null);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setTierMenu(null);
+    };
+    const handleScroll = () => setTierMenu(null);
+    window.addEventListener('mousedown', handlePointerDown);
+    window.addEventListener('keydown', handleKey);
+    window.addEventListener('scroll', handleScroll, true);
+    return () => {
+      window.removeEventListener('mousedown', handlePointerDown);
+      window.removeEventListener('keydown', handleKey);
+      window.removeEventListener('scroll', handleScroll, true);
+    };
+  }, [tierMenu]);
+
+  const openTierMenu = (
+    anchorEl: HTMLElement,
+    droidId: string,
+    requiredTier: VariantId,
+    ownedUid: string | null,
+    ownedVariant: VariantId | null
+  ) => {
+    const rect = anchorEl.getBoundingClientRect();
+    const menuWidth = 212;
+    const menuHeight = 330;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const left = Math.min(Math.max(8, rect.right - menuWidth), Math.max(8, vw - menuWidth - 8));
+    const top =
+      rect.bottom + menuHeight + 8 <= vh
+        ? rect.bottom + 6
+        : Math.max(8, rect.top - menuHeight - 6);
+    setTierMenu({ droidId, requiredTier, ownedUid, ownedVariant, left, top });
+  };
 
   const currentCycle = useMemo(
     () => GAME_DATA.cycles.find((c) => c.id === state.cycleId) ?? GAME_DATA.cycles[0],
@@ -235,24 +301,27 @@ export const RebirthRoadmapView: React.FC<RebirthRoadmapViewProps> = ({
                     const needLabel = getVariantLabel(req.tier, req.colour);
                     const needTextClass = getVariantTextClass(req.tier, req.colour);
                     const targetDroidId = needsUpgrade && owned ? owned.droidId : req.droid;
+                    const exactOwnedCopy =
+                      match.metBy?.droidId === req.droid
+                        ? match.metBy
+                        : match.upgradeCandidate?.droidId === req.droid
+                        ? match.upgradeCandidate
+                        : null;
 
                     return (
-                      <button
+                      <div
                         key={req.droid}
-                        type="button"
-                        title={
-                          met
-                            ? 'Click to unmark owned'
-                            : needsUpgrade && owned
-                            ? `${match.shortcutBy ? `Via ${match.shortcutBy} · ` : ''}Have ${getVariantLabel(owned.variant, owned.kyberColor)} → Upgrade to ${needLabel}${
-                                typeof upgradeChips === 'number'
-                                  ? ` (${upgradeChips.toLocaleString()} chips)`
-                                  : ''
-                              }`
-                            : 'Click to mark owned'
-                        }
-                        onClick={() => onFulfillRebirthReq(targetDroidId, req.tier, req.colour)}
-                        className={`relative min-w-0 overflow-hidden rounded-xl text-left cursor-pointer transition-all px-2.5 py-2 ${
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          openTierMenu(
+                            e.currentTarget,
+                            req.droid,
+                            req.tier,
+                            exactOwnedCopy?.uid ?? null,
+                            exactOwnedCopy?.variant ?? null
+                          );
+                        }}
+                        className={`group relative flex items-center gap-1 min-w-0 overflow-hidden rounded-xl transition-all ${
                           met
                             ? 'glass-tile-emerald hover:brightness-110'
                             : needsUpgrade
@@ -260,48 +329,84 @@ export const RebirthRoadmapView: React.FC<RebirthRoadmapViewProps> = ({
                             : 'glass-tile hover:border-white/25'
                         }`}
                       >
-                        <div className="flex items-center justify-between gap-1.5">
-                          <div className="min-w-0">
-                            <div
-                              className={`font-display truncate text-xs font-bold ${
-                                met
-                                  ? 'text-emerald-100'
-                                  : needsUpgrade
-                                  ? 'text-sky-100'
-                                  : 'text-white'
-                              }`}
-                            >
-                              {req.droid}
-                            </div>
-                            {needsUpgrade && owned && (
-                              <div className="flex flex-wrap items-center gap-x-1 text-[10px] font-semibold">
-                                <span className="text-slate-300 font-normal">Have</span>
-                                <span className={getVariantTextClass(owned.variant, owned.kyberColor)}>
-                                  {getVariantLabel(owned.variant, owned.kyberColor)}
-                                </span>
-                                <span className="text-sky-200/70" aria-hidden="true">→</span>
-                                <span className="text-slate-300 font-normal">Need</span>
-                                <span className={needTextClass}>{needLabel}</span>
-                                {typeof upgradeChips === 'number' && (
-                                  <>
-                                    <span className="text-white/25" aria-hidden="true">·</span>
-                                    <span
-                                      className="font-mono-tabular text-sky-200"
-                                      title={`${upgradeChips.toLocaleString()} upgrade chips needed`}
-                                    >
-                                      {formatChipCost(upgradeChips)}
-                                    </span>
-                                  </>
-                                )}
+                        <button
+                          type="button"
+                          title={
+                            met
+                              ? 'Click to unmark owned · Right-click to pick tier'
+                              : needsUpgrade && owned
+                              ? `${match.shortcutBy ? `Via ${match.shortcutBy} · ` : ''}Have ${getVariantLabel(owned.variant, owned.kyberColor)} → Upgrade to ${needLabel}${
+                                  typeof upgradeChips === 'number'
+                                    ? ` (${upgradeChips.toLocaleString()} chips)`
+                                    : ''
+                                } · Right-click to pick tier`
+                              : 'Click to mark owned · Right-click to pick tier'
+                          }
+                          onClick={() => onFulfillRebirthReq(targetDroidId, req.tier, req.colour)}
+                          className="flex-1 min-w-0 text-left cursor-pointer pl-2.5 pr-1 py-2"
+                        >
+                          <div className="flex items-center justify-between gap-1.5">
+                            <div className="min-w-0">
+                              <div
+                                className={`font-display truncate text-xs font-bold ${
+                                  met
+                                    ? 'text-emerald-100'
+                                    : needsUpgrade
+                                    ? 'text-sky-100'
+                                    : 'text-white'
+                                }`}
+                              >
+                                {req.droid}
                               </div>
-                            )}
+                              {needsUpgrade && owned && (
+                                <div className="flex flex-wrap items-center gap-x-1 text-[10px] font-semibold">
+                                  <span className="text-slate-300 font-normal">Have</span>
+                                  <span className={getVariantTextClass(owned.variant, owned.kyberColor)}>
+                                    {getVariantLabel(owned.variant, owned.kyberColor)}
+                                  </span>
+                                  <span className="text-sky-200/70" aria-hidden="true">→</span>
+                                  <span className="text-slate-300 font-normal">Need</span>
+                                  <span className={needTextClass}>{needLabel}</span>
+                                  {typeof upgradeChips === 'number' && (
+                                    <>
+                                      <span className="text-white/25" aria-hidden="true">·</span>
+                                      <span
+                                        className="font-mono-tabular text-sky-200"
+                                        title={`${upgradeChips.toLocaleString()} upgrade chips needed`}
+                                      >
+                                        {formatChipCost(upgradeChips)}
+                                      </span>
+                                    </>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <VariantBadge variant={req.tier} kyberColor={req.colour} compact />
+                              {met && <Check className="h-3.5 w-3.5 text-emerald-300" />}
+                            </div>
                           </div>
-                          <div className="flex items-center gap-1 shrink-0">
-                            <VariantBadge variant={req.tier} kyberColor={req.colour} compact />
-                            {met && <Check className="h-3.5 w-3.5 text-emerald-300" />}
-                          </div>
-                        </div>
-                      </button>
+                        </button>
+
+                        <button
+                          type="button"
+                          title="Choose owned tier"
+                          aria-label={`Choose owned tier for ${req.droid}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openTierMenu(
+                              e.currentTarget,
+                              req.droid,
+                              req.tier,
+                              exactOwnedCopy?.uid ?? null,
+                              exactOwnedCopy?.variant ?? null
+                            );
+                          }}
+                          className="self-stretch shrink-0 flex items-center px-1.5 border-l border-white/[0.08] text-slate-400 hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
+                        >
+                          <ChevronDown className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     );
                   })}
                 </div>
@@ -330,6 +435,74 @@ export const RebirthRoadmapView: React.FC<RebirthRoadmapViewProps> = ({
           })}
         </div>
       </section>
+
+      {tierMenu && (
+        <div
+          ref={menuRef}
+          style={{ left: tierMenu.left, top: tierMenu.top }}
+          className="fixed z-50 w-[212px] rounded-2xl border border-white/15 bg-slate-950/95 p-1.5 shadow-2xl backdrop-blur-xl"
+        >
+          <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] px-2.5 py-1.5">
+            <div className="min-w-0">
+              <div className="font-display truncate text-xs font-bold text-white">
+                {tierMenu.droidId}
+              </div>
+              <div className="text-[10px] text-slate-400">Select owned tier</div>
+            </div>
+            {tierMenu.ownedUid && onRemoveDroid && (
+              <button
+                type="button"
+                title="Remove owned copy"
+                onClick={() => {
+                  onRemoveDroid(tierMenu.ownedUid!);
+                  setTierMenu(null);
+                }}
+                className="rounded-lg p-1 text-rose-300/80 hover:bg-rose-500/20 hover:text-rose-200 transition-colors cursor-pointer"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+
+          <div className="mt-1 space-y-0.5">
+            {VARIANT_ORDER.map((variant) => {
+              const style = VARIANT_STYLES[variant];
+              const isOwned = tierMenu.ownedVariant === variant;
+              const isRequired = tierMenu.requiredTier === variant;
+              return (
+                <button
+                  key={variant}
+                  type="button"
+                  onClick={() => {
+                    if (tierMenu.ownedUid) {
+                      onUpdateVariant?.(tierMenu.ownedUid, variant);
+                    } else {
+                      onAddDroid?.(tierMenu.droidId, variant, 'work');
+                    }
+                    setTierMenu(null);
+                  }}
+                  className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs transition-colors cursor-pointer ${
+                    isOwned
+                      ? 'bg-emerald-500/18 text-white ring-1 ring-emerald-400/40'
+                      : 'hover:bg-white/[0.08] text-slate-200'
+                  }`}
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <span className={`h-2 w-2 rounded-full shrink-0 ${style.swatch}`} />
+                    <span className={`truncate font-semibold ${style.text}`}>{style.label}</span>
+                  </span>
+                  <span className="flex items-center gap-1 shrink-0">
+                    {isRequired && (
+                      <span className="text-[10px] font-medium text-sky-300/90">Need</span>
+                    )}
+                    {isOwned && <Check className="h-3.5 w-3.5 text-emerald-300" />}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </div>
   );
 };
