@@ -359,7 +359,7 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
       />
 
       {/* Right Main Viewport */}
-      <div className="flex min-w-0 flex-1 flex-col bg-transparent">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-transparent">
         {/* Crisp Single-Row Frosted Top Header (desktop app only — web uses compact topbar above) */}
         {isDesktop && (
           <header className="app-drag flex h-13 shrink-0 items-center justify-between gap-4 border-b border-white/[0.09] bg-white/[0.025] px-5 backdrop-blur-md">
@@ -470,7 +470,7 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
         )}
 
         {/* Scrollable Workspace Content */}
-        <main className={`hud-scroll flex-1 overflow-y-auto ${isDesktop ? 'px-5 py-5' : 'px-3 sm:px-4 pt-4 pb-20 md:pb-4'}`}>
+        <main className={`hud-scroll min-h-0 flex-1 overflow-y-auto ${isDesktop ? 'px-5 py-5' : 'px-3 sm:px-4 pt-4 pb-20 md:pb-4'}`}>
           <div className={`mx-auto ${isDesktop ? 'max-w-[1360px]' : 'max-w-[1600px]'}`}>
             <Suspense
               fallback={
