@@ -1,0 +1,1 @@
+import{c as o}from"./Badges-CJIbOcCG.js";const e=[["path",{d:"m15 18-6-6 6-6",key:"1wnfg3"}]],c=o("ChevronLeft",e);const t=[["path",{d:"m9 18 6-6-6-6",key:"mthhwq"}]],h=o("ChevronRight",t);export{c as C,h as a};
