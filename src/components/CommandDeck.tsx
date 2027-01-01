@@ -330,9 +330,14 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
   const activeTitle = TAB_TITLES[activeTab];
 
   return (
-    <div className="glass-shell relative flex h-full w-full overflow-hidden rounded-[18px] border border-white/[0.14] text-slate-100">
-      {/* Left Navigation Rail */}
+    <div
+      className={`glass-shell relative flex h-full w-full overflow-hidden rounded-[18px] border border-white/[0.14] text-slate-100 ${
+        isDesktop ? 'flex-row' : 'flex-col'
+      }`}
+    >
+      {/* Left Navigation Rail (desktop app) or Compact Top Bar (web tracker) */}
       <DeckSidebar
+        layout={isDesktop ? 'sidebar' : 'topbar'}
         state={state}
         activeTab={activeTab}
         onTabChange={onTabChange}
@@ -354,57 +359,51 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
 
       {/* Right Main Viewport */}
       <div className="flex min-w-0 flex-1 flex-col bg-transparent">
-        {/* Crisp Single-Row Frosted Top Header */}
-        <header className="app-drag flex h-13 shrink-0 items-center justify-between gap-4 border-b border-white/[0.09] bg-white/[0.025] px-5 backdrop-blur-md">
-          <h1 className="font-display text-[15px] font-bold tracking-tight text-white whitespace-nowrap">
-            {activeTitle}
-          </h1>
+        {/* Crisp Single-Row Frosted Top Header (desktop app only — web uses compact topbar above) */}
+        {isDesktop && (
+          <header className="app-drag flex h-13 shrink-0 items-center justify-between gap-4 border-b border-white/[0.09] bg-white/[0.025] px-5 backdrop-blur-md">
+            <h1 className="font-display text-[15px] font-bold tracking-tight text-white whitespace-nowrap">
+              {activeTitle}
+            </h1>
 
-          <div className="app-no-drag flex items-center gap-2 shrink-0">
-            {isDesktop ? (
-              <>
-                <CommandDeckLiveButton
-                  autoScanEnabled={state.autoScanEnabled}
-                  onToggleAutoScan={onToggleAutoScan}
-                  streamMetricsOverride={streamMetrics}
-                />
+            <div className="app-no-drag flex items-center gap-2 shrink-0">
+              <CommandDeckLiveButton
+                autoScanEnabled={state.autoScanEnabled}
+                onToggleAutoScan={onToggleAutoScan}
+                streamMetricsOverride={streamMetrics}
+              />
 
+              <button
+                type="button"
+                onClick={onScanNow}
+                title="Scan screen now (F9)"
+                className="glass-btn-ice inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold whitespace-nowrap transition-all"
+              >
+                <ScanSearch className={`h-3.5 w-3.5 ${isScanning ? 'animate-spin' : ''}`} />
+                Scan Now
+              </button>
+
+              <div className="ml-1 flex items-center gap-0.5 border-l border-white/[0.1] pl-2">
                 <button
                   type="button"
-                  onClick={onScanNow}
-                  title="Scan screen now (F9)"
-                  className="glass-btn-ice inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold whitespace-nowrap transition-all"
+                  onClick={onMinimize}
+                  aria-label="Minimize"
+                  className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-white/[0.09] hover:text-white"
                 >
-                  <ScanSearch className={`h-3.5 w-3.5 ${isScanning ? 'animate-spin' : ''}`} />
-                  Scan Now
+                  <Minus className="h-3.5 w-3.5" />
                 </button>
-
-                <div className="ml-1 flex items-center gap-0.5 border-l border-white/[0.1] pl-2">
-                  <button
-                    type="button"
-                    onClick={onMinimize}
-                    aria-label="Minimize"
-                    className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-white/[0.09] hover:text-white"
-                  >
-                    <Minus className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={onClose}
-                    aria-label="Close"
-                    className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-rose-500/20 hover:text-rose-200"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              </>
-            ) : (
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-sky-300/25 bg-sky-500/10 px-3 py-1 text-xs font-semibold text-sky-200 whitespace-nowrap">
-                Web Tracker · Manual
-              </span>
-            )}
-          </div>
-        </header>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  aria-label="Close"
+                  className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-rose-500/20 hover:text-rose-200"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          </header>
+        )}
 
         {/* Contextual Inline Banners */}
         {state.visitingMode && (
@@ -470,8 +469,8 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
         )}
 
         {/* Scrollable Workspace Content */}
-        <main className="hud-scroll flex-1 overflow-y-auto px-5 py-5">
-          <div className="mx-auto max-w-[1360px]">
+        <main className={`hud-scroll flex-1 overflow-y-auto ${isDesktop ? 'px-5 py-5' : 'px-3 sm:px-4 py-4'}`}>
+          <div className={`mx-auto ${isDesktop ? 'max-w-[1360px]' : 'max-w-[1600px]'}`}>
             <Suspense
               fallback={
                 <div className="flex min-h-[240px] items-center justify-center text-xs text-slate-400">

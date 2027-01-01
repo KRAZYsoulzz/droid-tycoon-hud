@@ -39,6 +39,7 @@ interface DeckSidebarProps {
   onOpenTutorial: () => void;
   onOpenTip: () => void;
   onOpenFeedback?: () => void;
+  layout?: 'sidebar' | 'topbar';
 }
 
 interface WatcherNavMetaProps {
@@ -79,6 +80,7 @@ export const DeckSidebar: React.FC<DeckSidebarProps> = ({
   onOpenTutorial,
   onOpenTip,
   onOpenFeedback,
+  layout = 'sidebar',
 }) => {
   const isDesktop = typeof window === 'undefined' || Boolean(window.droidHud?.isDesktop);
   const rbPct = Math.min(100, Math.max(0, (state.currentRebirth / 55) * 100));
@@ -145,6 +147,150 @@ export const DeckSidebar: React.FC<DeckSidebarProps> = ({
         ]
       : []),
   ];
+
+  if (layout === 'topbar') {
+    return (
+      <header className="shrink-0 border-b border-white/[0.09] bg-white/[0.025] backdrop-blur-xl">
+        {/* Row 1: Brand + Compact Path & RB Controls + Utility Icons */}
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2 border-b border-white/[0.07]">
+          <div className="flex flex-wrap items-center gap-3 min-w-0">
+            <div className="flex items-center gap-2 shrink-0">
+              <BrandMark size={22} />
+              <span className="font-display text-sm font-bold tracking-tight text-white whitespace-nowrap">
+                Droid Tycoon
+              </span>
+            </div>
+
+            {/* Inline Path 1-6 Selector */}
+            <div className="flex items-center gap-1.5">
+              <span className="hidden sm:inline text-[11px] font-medium text-slate-400">Path</span>
+              <div className="glass-track flex items-center gap-0.5 rounded-full p-0.5">
+                {GAME_DATA.cycles.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => onChangeCycle(c.id)}
+                    title={c.label}
+                    className={`font-mono-tabular flex h-6 w-6 items-center justify-center rounded-full text-[11px] font-semibold transition-all cursor-pointer ${
+                      state.cycleId === c.id
+                        ? 'glass-thumb-active'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {c.number}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={onOpenCycleFinder}
+                title="Find Path"
+                className="inline-flex h-7 items-center gap-1 rounded-full border border-sky-300/20 bg-sky-500/10 px-2.5 text-[11px] font-semibold text-sky-300 transition-colors hover:bg-sky-500/20 hover:text-sky-100 whitespace-nowrap cursor-pointer"
+              >
+                <Compass className="h-3 w-3" />
+                <span className="hidden md:inline">Find</span>
+              </button>
+            </div>
+
+            {/* Inline Rebirth Rank Stepper */}
+            <div className="glass-tile flex items-center gap-1.5 rounded-full py-0.5 pl-2.5 pr-1">
+              <span className="font-mono-tabular text-xs font-bold text-white whitespace-nowrap">
+                RB {state.currentRebirth}
+                <span className="text-[11px] font-medium text-slate-400">/55</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => onChangeRebirth(state.currentRebirth - 1)}
+                aria-label="Decrease Rebirth"
+                className="flex h-6 w-6 items-center justify-center rounded-full text-sm font-semibold text-slate-300 transition-colors hover:bg-white/[0.12] hover:text-white cursor-pointer"
+              >
+                −
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeRebirth(state.currentRebirth + 1)}
+                aria-label="Increase Rebirth"
+                className="flex h-6 w-6 items-center justify-center rounded-full text-sm font-semibold text-slate-300 transition-colors hover:bg-sky-400/20 hover:text-sky-200 cursor-pointer"
+              >
+                +
+              </button>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={onOpenTutorial}
+              title="Guide"
+              className="inline-flex items-center gap-1 rounded-lg border border-white/[0.09] bg-white/[0.03] px-2 py-1 text-[11px] font-medium text-slate-300 transition-colors hover:bg-white/[0.08] hover:text-white whitespace-nowrap cursor-pointer"
+            >
+              <HelpCircle className="h-3.5 w-3.5 shrink-0 text-sky-300" />
+              <span className="hidden lg:inline">Guide</span>
+            </button>
+            {onOpenFeedback && (
+              <button
+                type="button"
+                onClick={onOpenFeedback}
+                title="Feedback"
+                className="inline-flex items-center gap-1 rounded-lg border border-white/[0.09] bg-white/[0.03] px-2 py-1 text-[11px] font-medium text-slate-300 transition-colors hover:bg-white/[0.08] hover:text-white whitespace-nowrap cursor-pointer"
+              >
+                <MessageSquarePlus className="h-3.5 w-3.5 shrink-0 text-sky-300" />
+                <span className="hidden lg:inline">Feedback</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onOpenTip}
+              title="Tip"
+              className="inline-flex items-center gap-1 rounded-lg border border-rose-300/25 bg-rose-500/10 px-2 py-1 text-[11px] font-semibold text-rose-200 transition-colors hover:bg-rose-500/20 hover:text-white whitespace-nowrap cursor-pointer"
+            >
+              <Heart className="h-3.5 w-3.5 shrink-0 fill-rose-400/40 text-rose-300" />
+              <span className="hidden lg:inline">Tip</span>
+            </button>
+            <a
+              href="https://github.com/KRAZYsoulzz/droid-tycoon-hud/releases/latest"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hidden sm:inline-flex items-center rounded-lg border border-sky-300/25 bg-sky-500/10 px-2.5 py-1 text-[11px] font-semibold text-sky-200 transition-colors hover:bg-sky-500/20 hover:text-white whitespace-nowrap"
+            >
+              Desktop App
+            </a>
+          </div>
+        </div>
+
+        {/* Row 2: Full-Width Scrollable Navigation Tabs */}
+        <nav
+          className="hud-scroll flex items-center gap-1 overflow-x-auto px-4 py-1.5"
+          aria-label="Primary sections"
+        >
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onTabChange(item.id)}
+                className={`inline-flex shrink-0 items-center gap-2 rounded-xl px-3 py-1.5 text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
+                  active
+                    ? 'glass-thumb-active'
+                    : 'border border-transparent text-slate-400 hover:bg-white/[0.06] hover:text-slate-100'
+                }`}
+              >
+                <Icon className={`h-3.5 w-3.5 shrink-0 ${active ? 'text-sky-300' : 'text-slate-500'}`} />
+                <span>{item.label}</span>
+                {item.meta && (
+                  <span className={`font-mono-tabular text-[11px] font-semibold ${item.metaTone ?? 'text-slate-500'}`}>
+                    {item.meta}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+      </header>
+    );
+  }
 
   return (
     <aside className="flex w-[196px] lg:w-[228px] shrink-0 flex-col border-r border-white/[0.09] bg-white/[0.025] backdrop-blur-xl">
