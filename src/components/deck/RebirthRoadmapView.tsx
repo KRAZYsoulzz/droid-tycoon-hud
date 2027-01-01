@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Check, ChevronDown, Compass, Search } from 'lucide-react';
+import { Check, ChevronDown, Compass, RotateCcw, Search, Sparkles, X } from 'lucide-react';
 import {
   GAME_DATA,
   formatChipCost,
@@ -47,13 +47,20 @@ export const RebirthRoadmapView: React.FC<RebirthRoadmapViewProps> = ({
   onUpdateVariant,
   onRemoveDroid,
   onUpdateSuperRebirth: _onUpdateSuperRebirth,
-  onPerformSuperRebirth: _onPerformSuperRebirth,
+  onPerformSuperRebirth,
   onOpenCycleFinder,
 }) => {
   const [rbSearch, setRbSearch] = useState('');
   const [onlyRemainingRb, setOnlyRemainingRb] = useState(true);
   const [onlyMissingRb, setOnlyMissingRb] = useState(false);
   const [tierMenu, setTierMenu] = useState<TierPickerState | null>(null);
+  const [showSuperRbModal, setShowSuperRbModal] = useState(false);
+  const [nextCycleChoice, setNextCycleChoice] = useState<CycleId>(state.cycleId);
+
+  const openSuperRbModal = () => {
+    setNextCycleChoice(state.cycleId);
+    setShowSuperRbModal(true);
+  };
 
   const openTierMenu = (
     anchorEl: HTMLElement,
@@ -201,6 +208,15 @@ export const RebirthRoadmapView: React.FC<RebirthRoadmapViewProps> = ({
             >
               <Compass className="h-3.5 w-3.5 text-sky-300" />
               Discover Path
+            </button>
+
+            <button
+              type="button"
+              onClick={openSuperRbModal}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300/35 bg-amber-500/15 px-3 py-1.5 text-xs font-bold text-amber-200 transition-all hover:border-amber-300/60 hover:bg-amber-500/25 hover:text-white whitespace-nowrap cursor-pointer"
+            >
+              <Sparkles className="h-3.5 w-3.5 text-amber-300" />
+              Super Rebirth
             </button>
           </div>
 
@@ -441,6 +457,100 @@ export const RebirthRoadmapView: React.FC<RebirthRoadmapViewProps> = ({
         onUpdateVariant={onUpdateVariant}
         onRemoveDroid={onRemoveDroid}
       />
+
+      {showSuperRbModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="super-rb-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-sm"
+          onClick={() => setShowSuperRbModal(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-amber-300/30 bg-slate-950/95 p-5 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-amber-300/35 bg-amber-500/15 text-amber-300">
+                  <RotateCcw className="h-4.5 w-4.5" />
+                </div>
+                <div>
+                  <h3 id="super-rb-title" className="font-display text-base font-bold text-white">
+                    Confirm Super Rebirth
+                  </h3>
+                  <p className="text-xs text-slate-400">
+                    Starts a fresh run from RB 0 on your chosen path.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="Close"
+                onClick={() => setShowSuperRbModal(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-white/10 hover:text-white cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="rounded-xl border border-white/[0.08] bg-white/[0.03] p-3 text-xs text-slate-300 space-y-1.5">
+              <div className="font-semibold text-white">This will reset:</div>
+              <ul className="list-disc pl-4 space-y-1 text-slate-300">
+                <li>
+                  Clear your base inventory ({state.inventory.length}{' '}
+                  {state.inventory.length === 1 ? 'droid' : 'droids'})
+                </li>
+                <li>Reset your Rebirth Rank from RB {state.currentRebirth} to RB 0</li>
+                <li>Bump your Super Rebirth count to {state.superRebirth.superRebirthRank + 1}</li>
+                <li>Keep your Droidex, friends, and sync code safe</li>
+              </ul>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="text-xs font-semibold text-slate-200">Select new path</div>
+              <div className="glass-track grid grid-cols-6 gap-1 rounded-xl p-1">
+                {GAME_DATA.cycles.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => setNextCycleChoice(c.id)}
+                    title={c.label}
+                    className={`font-mono-tabular rounded-lg py-1.5 text-xs font-bold transition-all cursor-pointer ${
+                      nextCycleChoice === c.id
+                        ? 'glass-thumb-active'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    P{c.number}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowSuperRbModal(false)}
+                className="rounded-xl border border-white/[0.12] bg-white/[0.04] px-4 py-2 text-xs font-semibold text-slate-200 hover:bg-white/[0.1] hover:text-white cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onPerformSuperRebirth(nextCycleChoice);
+                  setShowSuperRbModal(false);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300/50 bg-amber-500/25 px-4 py-2 text-xs font-bold text-amber-100 hover:bg-amber-500/35 hover:text-white transition-all cursor-pointer"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                Super Rebirth to P{GAME_DATA.cycles.find((c) => c.id === nextCycleChoice)?.number ?? 1}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
