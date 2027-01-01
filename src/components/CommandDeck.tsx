@@ -470,7 +470,7 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
         )}
 
         {/* Scrollable Workspace Content */}
-        <main className={`hud-scroll flex-1 overflow-y-auto ${isDesktop ? 'px-5 py-5' : 'px-3 sm:px-4 py-4'}`}>
+        <main className={`hud-scroll flex-1 overflow-y-auto ${isDesktop ? 'px-5 py-5' : 'px-3 sm:px-4 pt-4 pb-20 md:pb-4'}`}>
           <div className={`mx-auto ${isDesktop ? 'max-w-[1360px]' : 'max-w-[1600px]'}`}>
             <Suspense
               fallback={

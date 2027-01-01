@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowUp, Plus } from 'lucide-react';
+import { ArrowUp, ChevronDown, Plus } from 'lucide-react';
 import {
   GAME_DATA,
   KYBER_COLOR_RANK,
@@ -19,12 +19,18 @@ export interface UpcomingNeedRowProps {
     requiredTier: VariantId,
     requiredColour?: string | null
   ) => void;
+  onOpenTierPicker?: (
+    anchorEl: HTMLElement,
+    droidId: string,
+    requiredTier: VariantId
+  ) => void;
 }
 
 export const UpcomingNeedRow: React.FC<UpcomingNeedRowProps> = ({
   need,
   density,
   onFulfillRebirthReq,
+  onOpenTierPicker,
 }) => {
   const isDeck = density === 'deck';
   const meta = GAME_DATA.droids[need.droidId];
@@ -50,6 +56,14 @@ export const UpcomingNeedRow: React.FC<UpcomingNeedRowProps> = ({
 
   return (
     <div
+      onContextMenu={
+        onOpenTierPicker
+          ? (e) => {
+              e.preventDefault();
+              onOpenTierPicker(e.currentTarget, need.droidId, need.nextRequiredVariant);
+            }
+          : undefined
+      }
       className={
         isDeck
           ? 'px-4 py-2.5 transition-colors hover:bg-white/[0.035]'
@@ -226,6 +240,20 @@ export const UpcomingNeedRow: React.FC<UpcomingNeedRowProps> = ({
               <Plus className="h-3.5 w-3.5" />
             )}
           </button>
+          {isDeck && onOpenTierPicker && (
+            <button
+              type="button"
+              title="Choose owned tier"
+              aria-label={`Choose owned tier for ${need.droidId}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenTierPicker(e.currentTarget, need.droidId, need.nextRequiredVariant);
+              }}
+              className="rounded-lg border border-white/[0.12] bg-white/[0.04] p-1.5 text-slate-400 hover:border-sky-300/45 hover:text-white transition-colors cursor-pointer"
+            >
+              <ChevronDown className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
       </div>
 

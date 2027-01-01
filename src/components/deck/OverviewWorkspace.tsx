@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   ArrowUp,
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   LayoutGrid,
@@ -36,6 +37,11 @@ import type {
   VariantId,
 } from '../../types/game';
 import { RarityBadge, VariantBadge, VerdictBadge } from '../Badges';
+import {
+  TierPickerPopover,
+  computeTierPickerPosition,
+  type TierPickerState,
+} from '../TierPickerPopover';
 import { UpcomingNeedRow } from '../UpcomingNeedRow';
 import { UpgradeDiffLine } from '../UpgradeDiffLine';
 
@@ -101,6 +107,51 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
     'sell_first'
   );
   const [invView, setInvView] = useState<'table' | 'grid'>('table');
+  const [needsQuery, setNeedsQuery] = useState('');
+  const [needsTierFilter, setNeedsTierFilter] = useState<VariantId | 'ALL'>('ALL');
+  const [tierPicker, setTierPicker] = useState<TierPickerState | null>(null);
+
+  const openTierPickerForDroid = (
+    anchorEl: HTMLElement,
+    droidId: string,
+    requiredTier: VariantId
+  ) => {
+    const ownedCopies = state.inventory.filter((i) => i.droidId === droidId);
+    const bestOwned =
+      ownedCopies.sort(
+        (a, b) => (VARIANT_RANK[b.variant] ?? 1) - (VARIANT_RANK[a.variant] ?? 1)
+      )[0] ?? null;
+    const { left, top } = computeTierPickerPosition(anchorEl);
+    setTierPicker({
+      droidId,
+      requiredTier,
+      ownedUid: bestOwned?.uid ?? null,
+      ownedVariant: bestOwned?.variant ?? null,
+      left,
+      top,
+    });
+  };
+
+  const filteredNeeds = useMemo(() => {
+    const q = needsQuery.trim().toUpperCase();
+    return remainingNeeds.filter((need) => {
+      if (
+        needsTierFilter !== 'ALL' &&
+        need.nextRequiredVariant !== needsTierFilter &&
+        need.maxRequiredVariant !== needsTierFilter
+      ) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        need.droidId.toUpperCase().includes(q) ||
+        `RB ${need.firstNeededRb}`.includes(q) ||
+        String(need.firstNeededRb).includes(q) ||
+        need.nextRequiredVariant.includes(q) ||
+        need.maxRequiredVariant.includes(q)
+      );
+    });
+  }, [needsQuery, needsTierFilter, remainingNeeds]);
 
   const upgradeNeededCount = useMemo(
     () => state.inventory.filter((i) => verdicts[i.uid]?.kind === 'KEEP_UPGRADE').length,
@@ -288,26 +339,13 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
                     isUpgrade && slot.upgradeOptions ? slot.upgradeOptions.slice(1) : [];
 
                   return (
-                    <button
+                    <div
                       key={slot.droid}
-                      type="button"
-                      title={
-                        isMet
-                          ? 'Click to unmark owned'
-                          : isUpgrade && ownedLabel
-                          ? `${
-                              slot.fulfilledViaShortcut ? `Via ${slot.fulfilledViaShortcut} · ` : ''
-                            }Have ${ownedLabel} → Upgrade to ${needLabel}${
-                              typeof slot.upgradeChipsNeeded === 'number'
-                                ? ` (${slot.upgradeChipsNeeded.toLocaleString()} chips)`
-                                : ''
-                            }`
-                          : 'Click to mark owned'
-                      }
-                      onClick={() =>
-                        onFulfillRebirthReq(upgradeTargetId, slot.requiredTier, slot.requiredColour)
-                      }
-                      className={`group relative flex flex-col justify-between overflow-hidden rounded-xl text-left cursor-pointer transition-all px-3 py-2.5 ${
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        openTierPickerForDroid(e.currentTarget, slot.droid, slot.requiredTier);
+                      }}
+                      className={`group relative flex items-stretch overflow-hidden rounded-xl transition-all ${
                         isMet
                           ? 'glass-tile-emerald hover:brightness-110'
                           : isUpgrade
@@ -315,82 +353,116 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
                           : 'glass-tile hover:border-white/25'
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-baseline gap-1.5 min-w-0">
-                          <span className="font-display truncate text-[15px] font-bold text-white">
-                            {slot.droid}
-                          </span>
-                          {meta && <RarityBadge rarity={meta.rarity} compact />}
+                      <button
+                        type="button"
+                        title={
+                          isMet
+                            ? 'Click to unmark owned · Right-click to pick tier'
+                            : isUpgrade && ownedLabel
+                            ? `${
+                                slot.fulfilledViaShortcut ? `Via ${slot.fulfilledViaShortcut} · ` : ''
+                              }Have ${ownedLabel} → Upgrade to ${needLabel}${
+                                typeof slot.upgradeChipsNeeded === 'number'
+                                  ? ` (${slot.upgradeChipsNeeded.toLocaleString()} chips)`
+                                  : ''
+                              } · Right-click to pick tier`
+                            : 'Click to mark owned · Right-click to pick tier'
+                        }
+                        onClick={() =>
+                          onFulfillRebirthReq(upgradeTargetId, slot.requiredTier, slot.requiredColour)
+                        }
+                        className="flex flex-1 min-w-0 flex-col justify-between text-left cursor-pointer pl-3 pr-1.5 py-2.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-baseline gap-1.5 min-w-0">
+                            <span className="font-display truncate text-[15px] font-bold text-white">
+                              {slot.droid}
+                            </span>
+                            {meta && <RarityBadge rarity={meta.rarity} compact />}
+                          </div>
+                          {isMet ? (
+                            <Check className="h-4 w-4 shrink-0 text-emerald-300" />
+                          ) : isUpgrade ? (
+                            <ArrowUp className="h-3.5 w-3.5 shrink-0 text-sky-200" />
+                          ) : (
+                            <Plus className="h-3.5 w-3.5 shrink-0 text-slate-400 group-hover:text-sky-200" />
+                          )}
                         </div>
-                        {isMet ? (
-                          <Check className="h-4 w-4 shrink-0 text-emerald-300" />
-                        ) : isUpgrade ? (
-                          <ArrowUp className="h-3.5 w-3.5 shrink-0 text-sky-200" />
-                        ) : (
-                          <Plus className="h-3.5 w-3.5 shrink-0 text-slate-400 group-hover:text-sky-200" />
-                        )}
-                      </div>
-                      <div className="mt-1.5 flex items-center justify-between gap-1.5 text-xs">
-                        {isUpgrade && ownedLabel && ownedText ? (
-                          <div className="w-full space-y-1">
-                            {slot.fulfilledViaShortcut && (
-                              <div className="text-[10.5px] font-semibold text-fuchsia-300">
-                                Via {slot.fulfilledViaShortcut}
+                        <div className="mt-1.5 flex items-center justify-between gap-1.5 text-xs">
+                          {isUpgrade && ownedLabel && ownedText ? (
+                            <div className="w-full space-y-1">
+                              {slot.fulfilledViaShortcut && (
+                                <div className="text-[10.5px] font-semibold text-fuchsia-300">
+                                  Via {slot.fulfilledViaShortcut}
+                                </div>
+                              )}
+                              <div className="flex flex-wrap items-center gap-x-1 gap-y-0.5 text-[11px] leading-snug">
+                                <span className="text-slate-300">Have</span>
+                                <span className={`font-semibold ${ownedText}`}>{ownedLabel}</span>
+                                <span className="text-sky-200/75" aria-hidden="true">→</span>
+                                <span className="text-slate-300">Need</span>
+                                <span className={`font-semibold ${needText}`}>{needLabel}</span>
+                                {typeof slot.upgradeChipsNeeded === 'number' && (
+                                  <>
+                                    <span className="text-sky-200/45" aria-hidden="true">·</span>
+                                    <span
+                                      className="font-mono-tabular font-semibold text-sky-200 whitespace-nowrap"
+                                      title={`${slot.upgradeChipsNeeded.toLocaleString()} upgrade chips needed`}
+                                    >
+                                      {formatChipCost(slot.upgradeChipsNeeded)}
+                                    </span>
+                                  </>
+                                )}
                               </div>
-                            )}
-                            <div className="flex flex-wrap items-center gap-x-1 gap-y-0.5 text-[11px] leading-snug">
-                              <span className="text-slate-300">Have</span>
-                              <span className={`font-semibold ${ownedText}`}>{ownedLabel}</span>
-                              <span className="text-sky-200/75" aria-hidden="true">→</span>
-                              <span className="text-slate-300">Need</span>
-                              <span className={`font-semibold ${needText}`}>{needLabel}</span>
-                              {typeof slot.upgradeChipsNeeded === 'number' && (
-                                <>
-                                  <span className="text-sky-200/45" aria-hidden="true">·</span>
-                                  <span
-                                    className="font-mono-tabular font-semibold text-sky-200 whitespace-nowrap"
-                                    title={`${slot.upgradeChipsNeeded.toLocaleString()} upgrade chips needed`}
-                                  >
-                                    {formatChipCost(slot.upgradeChipsNeeded)}
-                                  </span>
-                                </>
+                              {secondaryOptions.length > 0 && (
+                                <div className="mt-1.5 ml-1.5 border-l-2 border-white/15 pl-2 space-y-0.5 text-[10px] text-slate-400">
+                                  {secondaryOptions.map((opt) => (
+                                    <div key={opt.ownedUid} className="truncate font-mono-tabular">
+                                      or {opt.isFusion ? `Via ${opt.droidId}` : opt.droidId}
+                                      {typeof opt.upgradeChipsNeeded === 'number'
+                                        ? ` · ${formatChipCost(opt.upgradeChipsNeeded)}`
+                                        : ''}
+                                    </div>
+                                  ))}
+                                </div>
                               )}
                             </div>
-                            {secondaryOptions.length > 0 && (
-                              <div className="mt-1.5 ml-1.5 border-l-2 border-white/15 pl-2 space-y-0.5 text-[10px] text-slate-400">
-                                {secondaryOptions.map((opt) => (
-                                  <div key={opt.ownedUid} className="truncate font-mono-tabular">
-                                    or {opt.isFusion ? `Via ${opt.droidId}` : opt.droidId}
-                                    {typeof opt.upgradeChipsNeeded === 'number'
-                                      ? ` · ${formatChipCost(opt.upgradeChipsNeeded)}`
-                                      : ''}
-                                  </div>
-                                ))}
-                              </div>
-                            )}
-                          </div>
-                        ) : (
-                          <>
-                            <VariantBadge
-                              variant={slot.requiredTier}
-                              kyberColor={slot.requiredColour}
-                              compact
-                            />
-                            <span
-                              className={`text-[11px] font-semibold shrink-0 ${
-                                isMet ? 'text-emerald-300' : 'text-rose-300'
-                              }`}
-                            >
-                              {isMet
-                                ? slot.fulfilledViaShortcut
-                                  ? `Via ${slot.fulfilledViaShortcut}`
-                                  : 'Ready'
-                                : '+ Add'}
-                            </span>
-                          </>
-                        )}
-                      </div>
-                    </button>
+                          ) : (
+                            <>
+                              <VariantBadge
+                                variant={slot.requiredTier}
+                                kyberColor={slot.requiredColour}
+                                compact
+                              />
+                              <span
+                                className={`text-[11px] font-semibold shrink-0 ${
+                                  isMet ? 'text-emerald-300' : 'text-rose-300'
+                                }`}
+                              >
+                                {isMet
+                                  ? slot.fulfilledViaShortcut
+                                    ? `Via ${slot.fulfilledViaShortcut}`
+                                    : 'Ready'
+                                  : '+ Add'}
+                              </span>
+                            </>
+                          )}
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        title="Choose owned tier"
+                        aria-label={`Choose owned tier for ${slot.droid}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openTierPickerForDroid(e.currentTarget, slot.droid, slot.requiredTier);
+                        }}
+                        className="shrink-0 flex items-center px-1.5 border-l border-white/[0.08] text-slate-400 hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
+                      >
+                        <ChevronDown className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   );
                 })}
               </div>
@@ -868,31 +940,78 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
 
         {/* Upcoming Path Needs (Full Screen Height) */}
         <section className="glass-panel flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl">
-          <div className="flex shrink-0 items-baseline justify-between border-b border-white/[0.09] bg-white/[0.02] px-4 py-3">
-            <h2 className="font-display text-sm font-bold text-white">Upcoming Needs</h2>
-            <span className="font-mono-tabular text-xs font-semibold text-sky-300">
-              {remainingNeeds.length} left
-            </span>
+          <div className="shrink-0 space-y-2 border-b border-white/[0.09] bg-white/[0.02] px-4 py-2.5">
+            <div className="flex items-baseline justify-between gap-2">
+              <h2 className="font-display text-sm font-bold text-white">Upcoming Needs</h2>
+              <span className="font-mono-tabular text-xs font-semibold text-sky-300">
+                {filteredNeeds.length}
+                {filteredNeeds.length !== remainingNeeds.length ? ` / ${remainingNeeds.length}` : ''} left
+              </span>
+            </div>
+
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={needsQuery}
+                onChange={(e) => setNeedsQuery(e.target.value)}
+                placeholder="Filter needs (droid or RB #)..."
+                className="glass-input w-full rounded-xl py-1.5 pl-8 pr-2.5 text-xs text-white placeholder:text-slate-400 outline-none"
+              />
+            </div>
+
+            <div className="hud-scroll flex items-center gap-1 overflow-x-auto pb-0.5">
+              {(['ALL', 'GOLD', 'DIAMOND', 'RAINBOW', 'BESKAR', 'GALACTIC', 'STELLAR', 'KYBER'] as const).map(
+                (tier) => {
+                  const active = needsTierFilter === tier;
+                  return (
+                    <button
+                      key={tier}
+                      type="button"
+                      onClick={() => setNeedsTierFilter(tier)}
+                      className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold transition-all whitespace-nowrap cursor-pointer ${
+                        active
+                          ? 'bg-sky-400/25 text-sky-100 ring-1 ring-sky-300/40'
+                          : 'bg-white/[0.04] text-slate-400 hover:bg-white/[0.09] hover:text-slate-200'
+                      }`}
+                    >
+                      {tier === 'ALL' ? 'All' : VARIANT_STYLES[tier].short}
+                    </button>
+                  );
+                }
+              )}
+            </div>
           </div>
 
           <div className="hud-scroll min-h-[320px] flex-1 divide-y divide-white/[0.07] overflow-y-auto">
-            {remainingNeeds.length === 0 ? (
+            {filteredNeeds.length === 0 ? (
               <div className="px-4 py-8 text-center text-xs font-medium text-emerald-300">
-                All needed droids ready
+                {remainingNeeds.length === 0
+                  ? 'All needed droids ready'
+                  : 'No needs match that filter'}
               </div>
             ) : (
-              remainingNeeds.map((need) => (
+              filteredNeeds.map((need) => (
                 <UpcomingNeedRow
                   key={need.droidId}
                   need={need}
                   density="deck"
                   onFulfillRebirthReq={onFulfillRebirthReq}
+                  onOpenTierPicker={openTierPickerForDroid}
                 />
               ))
             )}
           </div>
         </section>
       </div>
+
+      <TierPickerPopover
+        picker={tierPicker}
+        onClose={() => setTierPicker(null)}
+        onAddDroid={onAddDroid}
+        onUpdateVariant={onUpdateVariant}
+        onRemoveDroid={onRemoveDroid}
+      />
     </div>
   );
 };

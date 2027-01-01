@@ -260,8 +260,23 @@ export const DeckSidebar: React.FC<DeckSidebarProps> = ({
   ];
 
   if (layout === 'topbar') {
+    const goalTargetRb =
+      state.advisorOptions.lookaheadScope === 'target'
+        ? state.advisorOptions.targetRebirth
+        : state.advisorOptions.lookaheadScope === 'next10'
+        ? Math.min(55, state.currentRebirth + 10)
+        : state.advisorOptions.lookaheadScope === 'next5'
+        ? Math.min(55, state.currentRebirth + 5)
+        : 55;
+    const goalPct =
+      goalTargetRb > 0
+        ? Math.min(100, Math.max(0, (state.currentRebirth / goalTargetRb) * 100))
+        : 100;
+    const goalMet = state.currentRebirth >= goalTargetRb;
+
     return (
-      <header className="shrink-0 border-b border-white/[0.09] bg-white/[0.025] backdrop-blur-xl">
+      <>
+        <header className="shrink-0 border-b border-white/[0.09] bg-white/[0.025] backdrop-blur-xl">
         {/* Row 1: Brand + Compact Path & RB Controls + Utility Icons */}
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2 border-b border-white/[0.07]">
           <div className="flex flex-wrap items-center gap-3 min-w-0">
@@ -411,10 +426,10 @@ export const DeckSidebar: React.FC<DeckSidebarProps> = ({
           </div>
         </div>
 
-        {/* Row 2: Full-Width Scrollable Navigation Tabs + Inline Sell Guard Popover */}
+        {/* Row 2: Full-Width Scrollable Navigation Tabs (md+) + Inline Sell Guard Popover */}
         <div className="flex items-center justify-between gap-2 px-4 py-1.5">
           <nav
-            className="hud-scroll flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
+            className="hud-scroll hidden md:flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
             aria-label="Primary sections"
           >
             {navItems.map((item) => {
@@ -442,6 +457,10 @@ export const DeckSidebar: React.FC<DeckSidebarProps> = ({
               );
             })}
           </nav>
+
+          <span className="md:hidden text-[11px] font-semibold text-slate-400">
+            {navItems.find((i) => i.id === activeTab)?.label ?? 'Tracker'}
+          </span>
 
           {onUpdateAdvisorOptions && (
             <div ref={sellGuardRef} className="relative shrink-0">
@@ -475,7 +494,49 @@ export const DeckSidebar: React.FC<DeckSidebarProps> = ({
             </div>
           )}
         </div>
+
+        {/* Thin Goal RB Progress Strip */}
+        <div
+          className="h-[3px] w-full bg-white/[0.06]"
+          title={`Progress toward RB ${goalTargetRb}: ${Math.round(goalPct)}%`}
+        >
+          <div
+            className={`h-full transition-all duration-300 ${
+              goalMet
+                ? 'bg-gradient-to-r from-emerald-500 via-emerald-300 to-teal-200'
+                : 'bg-gradient-to-r from-sky-500 via-sky-300 to-cyan-200'
+            }`}
+            style={{ width: `${goalPct}%` }}
+          />
+        </div>
       </header>
+
+        {/* Portrait Tablet / Mobile Fixed Bottom Tab Bar */}
+        <nav
+          aria-label="Mobile sections"
+          className="md:hidden fixed bottom-0 inset-x-0 z-40 flex items-center justify-around border-t border-white/[0.12] bg-slate-950/92 px-1.5 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] backdrop-blur-xl"
+        >
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onTabChange(item.id)}
+                className={`flex flex-1 flex-col items-center gap-0.5 rounded-xl px-1 py-1.5 transition-colors cursor-pointer ${
+                  active ? 'bg-sky-400/15 text-sky-200' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                <Icon className="h-4 w-4 shrink-0" />
+                <span className="truncate text-[10px] font-semibold">
+                  {item.label === 'Rebirth Path' ? 'Rebirths' : item.label === 'Fusion Lab' ? 'Fusion' : item.label}
+                </span>
+              </button>
+            );
+          })}
+        </nav>
+      </>
     );
   }
 

@@ -19,6 +19,13 @@ interface ChangelogEntry {
 
 const CHANGELOG_ITEMS: ChangelogEntry[] = [
   {
+    title: 'Web/Tablet Landscape Overhaul, Tier Pickers & Goal RB Controls',
+    detail:
+      'Replaced the bulky left bar on web/tablet with a sleek full-width top bar (plus a fixed bottom tab bar on narrow/portrait screens) and added a Goal RB progress strip underneath. Moved Sell Guard into the nav panel, stretched Upcoming Needs full height with search & tier filter chips, added right-click / ⌄ tier pickers across Rebirth Path, Next Rebirth slots, and Upcoming Needs, and made the Rebirth Path toolbar sticky with a Jump-to-RB dropdown.',
+    icon: Sparkles,
+    accent: 'text-sky-300 bg-sky-500/15 border-sky-400/35',
+  },
+  {
     title: 'Show Later Max Needed Tier on Need & Buddy Rows',
     detail:
       'Need rows in Compact HUD / Command Deck now show "Max: <Tier>" and Buddy Tracker rows show "<Next> → <Max>" whenever a droid is needed again at a higher tier within your target scope.',

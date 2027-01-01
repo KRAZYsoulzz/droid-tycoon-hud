@@ -1,9 +1,7 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, ChevronDown, Compass, Search, Trash2 } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Check, ChevronDown, Compass, Search } from 'lucide-react';
 import {
   GAME_DATA,
-  VARIANT_ORDER,
-  VARIANT_STYLES,
   formatChipCost,
   getVariantLabel,
   getVariantTextClass,
@@ -18,6 +16,11 @@ import type {
   VariantId,
 } from '../../types/game';
 import { VariantBadge } from '../Badges';
+import {
+  TierPickerPopover,
+  computeTierPickerPosition,
+  type TierPickerState,
+} from '../TierPickerPopover';
 
 interface RebirthRoadmapViewProps {
   state: TrackerState;
@@ -33,14 +36,6 @@ interface RebirthRoadmapViewProps {
   onOpenCycleFinder: () => void;
 }
 
-interface TierMenuState {
-  droidId: string;
-  requiredTier: VariantId;
-  ownedUid: string | null;
-  ownedVariant: VariantId | null;
-  left: number;
-  top: number;
-}
 
 export const RebirthRoadmapView: React.FC<RebirthRoadmapViewProps> = ({
   state,
@@ -58,29 +53,7 @@ export const RebirthRoadmapView: React.FC<RebirthRoadmapViewProps> = ({
   const [rbSearch, setRbSearch] = useState('');
   const [onlyRemainingRb, setOnlyRemainingRb] = useState(true);
   const [onlyMissingRb, setOnlyMissingRb] = useState(false);
-  const [tierMenu, setTierMenu] = useState<TierMenuState | null>(null);
-  const menuRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (!tierMenu) return;
-    const handlePointerDown = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        setTierMenu(null);
-      }
-    };
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setTierMenu(null);
-    };
-    const handleScroll = () => setTierMenu(null);
-    window.addEventListener('mousedown', handlePointerDown);
-    window.addEventListener('keydown', handleKey);
-    window.addEventListener('scroll', handleScroll, true);
-    return () => {
-      window.removeEventListener('mousedown', handlePointerDown);
-      window.removeEventListener('keydown', handleKey);
-      window.removeEventListener('scroll', handleScroll, true);
-    };
-  }, [tierMenu]);
+  const [tierMenu, setTierMenu] = useState<TierPickerState | null>(null);
 
   const openTierMenu = (
     anchorEl: HTMLElement,
@@ -89,17 +62,20 @@ export const RebirthRoadmapView: React.FC<RebirthRoadmapViewProps> = ({
     ownedUid: string | null,
     ownedVariant: VariantId | null
   ) => {
-    const rect = anchorEl.getBoundingClientRect();
-    const menuWidth = 212;
-    const menuHeight = 330;
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    const left = Math.min(Math.max(8, rect.right - menuWidth), Math.max(8, vw - menuWidth - 8));
-    const top =
-      rect.bottom + menuHeight + 8 <= vh
-        ? rect.bottom + 6
-        : Math.max(8, rect.top - menuHeight - 6);
+    const { left, top } = computeTierPickerPosition(anchorEl);
     setTierMenu({ droidId, requiredTier, ownedUid, ownedVariant, left, top });
+  };
+
+  const handleJumpToRb = (targetRb: number) => {
+    if (targetRb <= state.currentRebirth && onlyRemainingRb) {
+      setOnlyRemainingRb(false);
+    }
+    if (onlyMissingRb) setOnlyMissingRb(false);
+    if (rbSearch.trim()) setRbSearch('');
+    requestAnimationFrame(() => {
+      const el = document.getElementById(`rb-step-${targetRb}`);
+      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
   };
 
   const currentCycle = useMemo(
@@ -179,7 +155,7 @@ export const RebirthRoadmapView: React.FC<RebirthRoadmapViewProps> = ({
         <div className="glass-tile rounded-2xl px-4 py-3">
           <div className="text-xs font-medium text-slate-400">Left</div>
           <div className="font-mono-tabular mt-1 text-2xl font-bold text-white">
-            {Math.max(0, 50 - state.currentRebirth)}
+            {Math.max(0, 55 - state.currentRebirth)}
           </div>
         </div>
         <div className="glass-tile rounded-2xl px-4 py-3">
@@ -197,9 +173,9 @@ export const RebirthRoadmapView: React.FC<RebirthRoadmapViewProps> = ({
       </div>
 
 
-      {/* 50-Step Roadmap Table */}
-      <section className="glass-panel overflow-hidden rounded-2xl">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.09] bg-white/[0.02] px-4 py-3">
+      {/* 55-Step Roadmap Table */}
+      <section className="glass-panel rounded-2xl">
+        <div className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 rounded-t-2xl border-b border-white/[0.09] bg-slate-950/75 px-4 py-3 backdrop-blur-xl">
           <div className="flex items-center gap-2">
             <div className="glass-track flex items-center gap-0.5 rounded-full p-1">
               {GAME_DATA.cycles.map((c) => (
@@ -229,6 +205,27 @@ export const RebirthRoadmapView: React.FC<RebirthRoadmapViewProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
+            <select
+              aria-label="Jump to Rebirth step"
+              defaultValue=""
+              onChange={(e) => {
+                const val = Number(e.target.value);
+                if (Number.isFinite(val) && val > 0) handleJumpToRb(val);
+                e.target.value = '';
+              }}
+              className="glass-input rounded-xl px-2.5 py-1.5 text-xs text-slate-200 outline-none cursor-pointer"
+            >
+              <option value="" className="bg-slate-900">Jump to RB…</option>
+              <option value={Math.min(55, state.currentRebirth + 1)} className="bg-slate-900">
+                Next (RB {Math.min(55, state.currentRebirth + 1)})
+              </option>
+              {[10, 20, 30, 40, 50, 55].map((rb) => (
+                <option key={rb} value={rb} className="bg-slate-900">
+                  RB {rb}
+                </option>
+              ))}
+            </select>
+
             <div className="relative">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
               <input
@@ -270,6 +267,7 @@ export const RebirthRoadmapView: React.FC<RebirthRoadmapViewProps> = ({
             return (
               <div
                 key={step.to}
+                id={`rb-step-${step.to}`}
                 className={`grid grid-cols-12 items-center gap-3 px-4 py-2.5 transition-colors hover:bg-white/[0.03] ${
                   isNext ? 'bg-sky-400/[0.07]' : isDone ? 'opacity-45' : ''
                 }`}
@@ -436,73 +434,13 @@ export const RebirthRoadmapView: React.FC<RebirthRoadmapViewProps> = ({
         </div>
       </section>
 
-      {tierMenu && (
-        <div
-          ref={menuRef}
-          style={{ left: tierMenu.left, top: tierMenu.top }}
-          className="fixed z-50 w-[212px] rounded-2xl border border-white/15 bg-slate-950/95 p-1.5 shadow-2xl backdrop-blur-xl"
-        >
-          <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] px-2.5 py-1.5">
-            <div className="min-w-0">
-              <div className="font-display truncate text-xs font-bold text-white">
-                {tierMenu.droidId}
-              </div>
-              <div className="text-[10px] text-slate-400">Select owned tier</div>
-            </div>
-            {tierMenu.ownedUid && onRemoveDroid && (
-              <button
-                type="button"
-                title="Remove owned copy"
-                onClick={() => {
-                  onRemoveDroid(tierMenu.ownedUid!);
-                  setTierMenu(null);
-                }}
-                className="rounded-lg p-1 text-rose-300/80 hover:bg-rose-500/20 hover:text-rose-200 transition-colors cursor-pointer"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </div>
-
-          <div className="mt-1 space-y-0.5">
-            {VARIANT_ORDER.map((variant) => {
-              const style = VARIANT_STYLES[variant];
-              const isOwned = tierMenu.ownedVariant === variant;
-              const isRequired = tierMenu.requiredTier === variant;
-              return (
-                <button
-                  key={variant}
-                  type="button"
-                  onClick={() => {
-                    if (tierMenu.ownedUid) {
-                      onUpdateVariant?.(tierMenu.ownedUid, variant);
-                    } else {
-                      onAddDroid?.(tierMenu.droidId, variant, 'work');
-                    }
-                    setTierMenu(null);
-                  }}
-                  className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs transition-colors cursor-pointer ${
-                    isOwned
-                      ? 'bg-emerald-500/18 text-white ring-1 ring-emerald-400/40'
-                      : 'hover:bg-white/[0.08] text-slate-200'
-                  }`}
-                >
-                  <span className="flex items-center gap-2 min-w-0">
-                    <span className={`h-2 w-2 rounded-full shrink-0 ${style.swatch}`} />
-                    <span className={`truncate font-semibold ${style.text}`}>{style.label}</span>
-                  </span>
-                  <span className="flex items-center gap-1 shrink-0">
-                    {isRequired && (
-                      <span className="text-[10px] font-medium text-sky-300/90">Need</span>
-                    )}
-                    {isOwned && <Check className="h-3.5 w-3.5 text-emerald-300" />}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
+      <TierPickerPopover
+        picker={tierMenu}
+        onClose={() => setTierMenu(null)}
+        onAddDroid={onAddDroid}
+        onUpdateVariant={onUpdateVariant}
+        onRemoveDroid={onRemoveDroid}
+      />
     </div>
   );
 };
