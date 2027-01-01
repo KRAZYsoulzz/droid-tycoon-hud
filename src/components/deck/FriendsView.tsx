@@ -412,7 +412,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 2xl:grid-cols-3 items-start">
           {sortedFriends.map((link) => {
             const profile = friendProfiles[link.code];
             const label = link.nickname || profile?.displayName || link.code;

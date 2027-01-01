@@ -86,9 +86,9 @@ export const FloatingBuddyApp: React.FC = () => {
       </header>
 
       {/* Scrollable Live Buddy Cards */}
-      <div className="hud-scroll flex-1 overflow-y-auto px-3 py-2.5 space-y-2.5">
+      <div className="hud-scroll flex-1 overflow-y-auto px-3 py-2.5">
         {payload?.syncError && (
-          <div className="rounded-lg border border-rose-400/30 bg-rose-500/10 px-2.5 py-1.5 text-[10.5px] text-rose-200">
+          <div className="mb-2.5 rounded-lg border border-rose-400/30 bg-rose-500/10 px-2.5 py-1.5 text-[10.5px] text-rose-200">
             {payload.syncError}
           </div>
         )}
@@ -104,7 +104,14 @@ export const FloatingBuddyApp: React.FC = () => {
             </p>
           </div>
         ) : (
-          friends.map((link) => {
+          <div
+            className={
+              friends.length > 1
+                ? 'grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3 items-start'
+                : 'space-y-2.5'
+            }
+          >
+          {friends.map((link) => {
             const prof = friendProfiles[link.code];
             const label = link.nickname || prof?.displayName || link.code;
             const cycleObj = prof ? GAME_DATA.cycles.find((c) => c.id === prof.cycleId) : null;
@@ -217,13 +224,14 @@ export const FloatingBuddyApp: React.FC = () => {
                 ) : null}
               </div>
             );
-          })
+          })}
+          </div>
         )}
       </div>
 
       <WindowResizeHandles
         minWidth={250}
-        maxWidth={720}
+        maxWidth={1400}
         minHeight={220}
         maxHeight={2000}
         label="Buddy window"
