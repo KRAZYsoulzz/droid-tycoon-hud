@@ -131,6 +131,8 @@ export function App() {
     restoreDroids,
     promoteDroidByNameAndVariant,
     toggleDroidexVariant,
+    toggleScourgedex,
+    resetScourgedexPrestige,
     syncScourgedexPage,
     syncDroidexPage,
     updateAdvisorOptions,
@@ -160,6 +162,7 @@ export function App() {
         tabParam === 'inventory' ||
         tabParam === 'rebirths' ||
         tabParam === 'droidex' ||
+        tabParam === 'scourgedex' ||
         tabParam === 'fusion' ||
         tabParam === 'friends'
       ) {
@@ -3122,6 +3125,8 @@ export function App() {
           onRemoveDroid={handleRemoveWithUndo}
           onSellAllSafe={handleSellAllSafe}
           onToggleDroidex={toggleDroidexVariant}
+          onToggleScourgedex={toggleScourgedex}
+          onResetScourgedexPrestige={resetScourgedexPrestige}
           onUpdateAdvisorOptions={updateAdvisorOptions}
           onScanNow={() => runLiveScan(true)}
           onTestScreenshot={handleTestScreenshot}

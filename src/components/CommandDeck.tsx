@@ -41,6 +41,9 @@ const CycleFinderModal = lazy(() =>
 const DroidexView = lazy(() =>
   import('./deck/DroidexView').then((m) => ({ default: m.DroidexView }))
 );
+const ScourgedexView = lazy(() =>
+  import('./deck/ScourgedexView').then((m) => ({ default: m.ScourgedexView }))
+);
 const FriendsView = lazy(() =>
   import('./deck/FriendsView').then((m) => ({ default: m.FriendsView }))
 );
@@ -91,6 +94,8 @@ interface CommandDeckProps {
   onRemoveDroid: (uid: string) => void;
   onSellAllSafe: (uids: string[]) => void;
   onToggleDroidex: (droidId: string, variant: VariantId) => void;
+  onToggleScourgedex?: (droidId: string) => void;
+  onResetScourgedexPrestige?: () => void;
   onUpdateAdvisorOptions: (patch: Partial<AdvisorOptions>) => void;
   onScanNow: () => void;
   onTestScreenshot: () => void;
@@ -142,6 +147,7 @@ const TAB_TITLES: Record<DeckTab, string> = {
   inventory: 'Overview',
   rebirths: 'Rebirth Path',
   droidex: 'Droidex',
+  scourgedex: 'Scourgedex',
   fusion: 'Fusion Lab',
   friends: 'Friends',
   scanner: 'Watcher',
@@ -230,6 +236,8 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
   onRemoveDroid,
   onSellAllSafe,
   onToggleDroidex,
+  onToggleScourgedex,
+  onResetScourgedexPrestige,
   onUpdateAdvisorOptions,
   onScanNow,
   onTestScreenshot,
@@ -519,6 +527,14 @@ export const CommandDeck: React.FC<CommandDeckProps> = ({
 
               {activeTab === 'droidex' && (
                 <DroidexView state={state} onToggleDroidex={onToggleDroidex} />
+              )}
+
+              {activeTab === 'scourgedex' && (
+                <ScourgedexView
+                  state={state}
+                  onToggleScourgedex={onToggleScourgedex}
+                  onResetScourgedexPrestige={onResetScourgedexPrestige}
+                />
               )}
 
               {activeTab === 'fusion' && <FusionLabView state={state} />}

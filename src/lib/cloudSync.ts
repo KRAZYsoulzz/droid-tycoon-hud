@@ -19,6 +19,7 @@ export type CloudSavePayload = Pick<
   | 'inventory'
   | 'droidex'
   | 'scourgedex'
+  | 'scourgePrestige'
   | 'advisorOptions'
   | 'superRebirth'
   | 'telemetry'
@@ -120,6 +121,7 @@ export function extractCloudPayload(state: TrackerState): CloudSavePayload {
     inventory: state.inventory,
     droidex: state.droidex,
     scourgedex: state.scourgedex,
+    scourgePrestige: state.scourgePrestige ?? 0,
     advisorOptions: state.advisorOptions,
     superRebirth: state.superRebirth,
     telemetry: state.telemetry,

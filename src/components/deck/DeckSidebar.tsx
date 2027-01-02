@@ -11,6 +11,7 @@ import {
   Radar,
   Route,
   ShieldCheck,
+  Skull,
   Target,
   Users,
 } from 'lucide-react';
@@ -21,7 +22,7 @@ import type { AdvisorOptions, CycleId } from '../../types/game';
 import type { StreamMetricsEvent } from '../../types/global';
 import { BrandMark, ToggleSwitch } from '../Badges';
 
-export type DeckTab = 'inventory' | 'rebirths' | 'droidex' | 'fusion' | 'friends' | 'scanner';
+export type DeckTab = 'inventory' | 'rebirths' | 'droidex' | 'scourgedex' | 'fusion' | 'friends' | 'scanner';
 
 interface DeckSidebarProps {
   state: TrackerState;
@@ -223,6 +224,13 @@ export const DeckSidebar: React.FC<DeckSidebarProps> = ({
       icon: Grid3X3,
       meta: `${droidexPct}%`,
       metaTone: 'text-slate-400',
+    },
+    {
+      id: 'scourgedex',
+      label: 'Scourgedex',
+      icon: Skull,
+      meta: `${state.scourgedex.length}/101`,
+      metaTone: state.scourgedex.length >= 101 ? 'text-emerald-300' : 'text-rose-300',
     },
     {
       id: 'fusion',
@@ -530,7 +538,13 @@ export const DeckSidebar: React.FC<DeckSidebarProps> = ({
               >
                 <Icon className="h-4 w-4 shrink-0" />
                 <span className="truncate text-[10px] font-semibold">
-                  {item.label === 'Rebirth Path' ? 'Rebirths' : item.label === 'Fusion Lab' ? 'Fusion' : item.label}
+                  {item.label === 'Rebirth Path'
+                    ? 'Rebirths'
+                    : item.label === 'Fusion Lab'
+                    ? 'Fusion'
+                    : item.label === 'Scourgedex'
+                    ? 'Scourge'
+                    : item.label}
                 </span>
               </button>
             );

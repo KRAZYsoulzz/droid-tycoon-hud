@@ -34,6 +34,7 @@ export interface TrackerState {
   inventory: OwnedDroid[];
   droidex: Record<string, VariantId[]>;
   scourgedex: string[];
+  scourgePrestige?: number;
   advisorOptions: AdvisorOptions;
   telemetry: HudTelemetry;
   alerts: SandcrawlerAlert[];
@@ -119,6 +120,7 @@ export function createInitialState(isDesktopOverride?: boolean): TrackerState {
     inventory: [],
     droidex: {},
     scourgedex: [],
+    scourgePrestige: 0,
     advisorOptions: DEFAULT_ADVISOR_OPTIONS,
     telemetry: {
       creditsText: '—',
@@ -849,6 +851,26 @@ export function useTrackerStore() {
     });
   }, []);
 
+  const toggleScourgedex = useCallback((droidId: string) => {
+    setState((s) => {
+      const exists = s.scourgedex.includes(droidId);
+      return {
+        ...s,
+        scourgedex: exists
+          ? s.scourgedex.filter((id) => id !== droidId)
+          : [...s.scourgedex, droidId],
+      };
+    });
+  }, []);
+
+  const resetScourgedexPrestige = useCallback(() => {
+    setState((s) => ({
+      ...s,
+      scourgedex: [],
+      scourgePrestige: (s.scourgePrestige ?? 0) + 1,
+    }));
+  }, []);
+
   const syncScourgedexPage = useCallback(
     (entries: Array<{ droidId: string; submitted: boolean }>) => {
       if (entries.length === 0) return;
@@ -1157,6 +1179,9 @@ export function useTrackerStore() {
       ...(Array.isArray(snap.inventory) ? { inventory: snap.inventory } : {}),
       ...(snap.droidex && typeof snap.droidex === 'object' ? { droidex: snap.droidex } : {}),
       ...(Array.isArray(snap.scourgedex) ? { scourgedex: snap.scourgedex } : {}),
+      ...(typeof snap.scourgePrestige === 'number'
+        ? { scourgePrestige: Math.max(0, Math.floor(snap.scourgePrestige)) }
+        : {}),
       ...(snap.advisorOptions ? { advisorOptions: snap.advisorOptions } : {}),
       ...(snap.superRebirth ? { superRebirth: snap.superRebirth } : {}),
       ...(snap.telemetry ? { telemetry: snap.telemetry } : {}),
@@ -1181,6 +1206,8 @@ export function useTrackerStore() {
     restoreDroids,
     promoteDroidByNameAndVariant,
     toggleDroidexVariant,
+    toggleScourgedex,
+    resetScourgedexPrestige,
     syncScourgedexPage,
     syncDroidexPage,
     updateAdvisorOptions,

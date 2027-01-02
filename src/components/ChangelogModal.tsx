@@ -19,6 +19,13 @@ interface ChangelogEntry {
 
 const CHANGELOG_ITEMS: ChangelogEntry[] = [
   {
+    title: 'Standalone Scourgedex Tracker (101 Turn-Ins + Prestige)',
+    detail:
+      'Added a dedicated Scourgedex tab completely separate from your regular Droidex Scourge column. Tracks all 101 non-Iconic turn-ins with filters (All / Missing / Turned In / Ready in Base, Rarity, Type, Fusion), shows "In base" / "In Droidex" hints, syncs via Magic Sync Code, and includes a Prestige Reset button with Hive Mind (+1) tracking.',
+    icon: Sparkles,
+    accent: 'text-rose-300 bg-rose-500/15 border-rose-400/35',
+  },
+  {
     title: 'Web/Tablet Landscape Overhaul, Tier Pickers & Goal RB Controls',
     detail:
       'Replaced the bulky left bar on web/tablet with a sleek full-width top bar (plus a fixed bottom tab bar on narrow/portrait screens) and added a Goal RB progress strip underneath. Moved Sell Guard into the nav panel, stretched Upcoming Needs full height with search & tier filter chips, added right-click / ⌄ tier pickers across Rebirth Path, Next Rebirth slots, and Upcoming Needs, and made the Rebirth Path toolbar sticky with a Jump-to-RB dropdown.',
